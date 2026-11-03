@@ -793,6 +793,8 @@ _LOOSE_PART = re.compile(r"<\s*(?:function[ \t]*[=:]?\s*|=\s*)?[A-Za-z0-9_.\-]*\
 
 # a quoted call's opener in a value: `<function=NAME>` and its first parameter or close; a bare FUNC_START is text
 _QUOTED_OPEN = re.compile(r"<function=[^<>\s]+>\s*(?:<parameter=|</function>)")
+# an opener of a `<parameter ...>` element or of a quoted `<parameter=NAME>` in a value
+_PARAM_OPEN = re.compile(r"<parameter\b")
 
 
 #: #4701: how much text after a closing sequence is looked at before the value is taken as ended there (a call followed by a long sentence)
@@ -833,12 +835,17 @@ def param_end(text: str, final: bool = False, name: str | None = None, hold: boo
     PARAM_START or FUNC_END, or by the wrapper's CALL_END when the call's `</function>` was left out (#4427) - the
     same text inside a value (a file that documents the call format, #210) is
     part of the value.  #4078: a close inside a call the value itself quotes (more _QUOTED_OPEN than FUNC_END before
-    it), or one followed by the same parameter `name` again, is part of the value too.  `text` starts at the value.
+    it), or one followed by the same parameter `name` again, is part of the value too.  A close the model wrote twice
+    ends the value at the first one when the value has no `<parameter` element open: the rest of the run is judged
+    by what follows it; the walkers skip it.  `text` starts at the value.
     -1: none yet; -2: a candidate whose follower has not arrived (streaming; `final` accepts it)."""
     at = text.find(PARAM_END)
     while at >= 0:
         if len(_QUOTED_OPEN.findall(text, 0, at)) <= text.count(FUNC_END, 0, at):
             after = text[at + len(PARAM_END):].lstrip()
+            doubled = len(_PARAM_OPEN.findall(text, 0, at)) <= text.count(PARAM_END, 0, at)
+            while doubled and after.startswith(PARAM_END):
+                after = after[len(PARAM_END):].lstrip()
             if after.startswith(PARAM_START):
                 gt = after.find(">")
                 if gt < 0:
@@ -851,7 +858,8 @@ def param_end(text: str, final: bool = False, name: str | None = None, hold: boo
                     return at
                 if verdict == "hold":
                     return -2
-            elif not after or PARAM_START.startswith(after) or FUNC_END.startswith(after) or CALL_END.startswith(after):
+            elif (not after or PARAM_START.startswith(after) or FUNC_END.startswith(after) or CALL_END.startswith(after)
+                  or doubled and PARAM_END.startswith(after)):
                 return at if final else -2
         at = text.find(PARAM_END, at + 1)
     return -1
@@ -887,7 +895,9 @@ def call_end(text: str, final: bool = False, hold: bool = True) -> int:
             if s.startswith(CALL_END):
                 return pos + len(FUNC_END) + len(rest) - len(s)
             return -1 if CALL_END.startswith(s) else text.find(CALL_END, pos)
-        elif not s or "<parameter=".startswith(s) or FUNC_END.startswith(s):
+        elif s.startswith(PARAM_END):                # a doubled close: param_end ended the value at the first one
+            pos += len(PARAM_END)
+        elif not s or "<parameter=".startswith(s) or FUNC_END.startswith(s) or PARAM_END.startswith(s):
             return -1
         else:
             return text.find(CALL_END, pos)
@@ -965,6 +975,8 @@ def function_end(text: str) -> int:
             pos = gt + 1 + end + len(PARAM_END)
         elif s.startswith(FUNC_END):
             return pos + len(FUNC_END)
+        elif s.startswith(PARAM_END):                # a doubled close: param_end ended the value at the first one
+            pos += len(PARAM_END)
         else:
             return -1
 
@@ -1544,6 +1556,8 @@ class OutputParser:
                 elif stripped.startswith("</function>"):
                     self.sp += len("</function>")
                     self.ss = "function_done"
+                elif stripped.startswith(PARAM_END):     # a doubled close: param_end ended the value at the first one
+                    self.sp += len(PARAM_END)
                 else:
                     return out          # a tag still arriving (or trailing text): wait
             elif self.ss == "str":

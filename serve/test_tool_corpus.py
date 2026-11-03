@@ -183,6 +183,26 @@ add("qwen-quoted-in-a-fence", "Example:\n```\n" + qwen("read", path="a.txt") + "
     source="#1058: a call in a code fence is a quote")
 add("qwen-prose-names-the-format", "Calls are written as <tool_call> blocks.", content="Calls are written as <tool_call> blocks.",
     source="prose that names the tag")
+DOUBLED = "</parameter>\n</parameter>"
+XML_TAIL = '<parameter name="limit">\n10\n</parameter>'
+add("qwen-doubled-close-on-the-last-parameter", qwen("bash", command="ls -la").replace("</parameter>", DOUBLED),
+    [("bash", {"command": "ls -la"})], source="local Swift-Coder turns: 28 tool inputs ended with a stray close")
+add("qwen-doubled-close-on-a-middle-parameter",
+    qwen("write_file", path="out.txt", content="hello").replace("</parameter>", DOUBLED, 1),
+    [("write_file", {"path": "out.txt", "content": "hello"})], source="the same slip before the next parameter")
+add("qwen-doubled-close-on-a-typed-parameter",
+    qwen("run_command", command="make", timeout="30").replace("30\n</parameter>", "30\n" + DOUBLED),
+    [("run_command", {"command": "make", "timeout": 30})],
+    source="local Swift-Coder turns: Bash timeout and Read limit failed the client's type check (x7)")
+add("qwen-doubled-close-in-the-thinking", "Plan.\n\n" + qwen("read", path="a.txt").replace("</parameter>", DOUBLED),
+    [("read", {"path": "a.txt"})], thinking=True, reasoning="Plan.\n\n", source="the same slip in a call that ends the thinking")
+TAGS_DOC = "Close a call with:\n</parameter>\n</function>\n</tool_call>\nThen stop."
+add("qwen-doubled-close-before-a-value-that-lists-the-tags",
+    qwen("write_file", path="doc.md", content=TAGS_DOC).replace("</parameter>", DOUBLED, 1),
+    [("write_file", {"path": "doc.md", "content": TAGS_DOC})], source="the slip before a file that documents the call format")
+add("qwen-value-ends-with-its-own-parameter-element", qwen("write_file", path="a.xml", content=XML_TAIL),
+    [("write_file", {"path": "a.xml", "content": XML_TAIL})],
+    source="control: a file whose last line closes its own <parameter> element keeps that line")
 
 # ---- the drift shapes (tool_call_recovery on; the corpus of 1,462 agent turns) ----------------------------------
 PW = "<parameter=path>\na.md\n</parameter>\n<parameter=content>\nhi\n</parameter>\n</function>"
@@ -196,6 +216,9 @@ add("drift-bare-function", f"Writing it now.\n\n<function=write>\n{PW}", [("writ
 add("drift-batch-in-one-wrapper", f"<tool_call>\n<function=write>\n{PW}\n<function=write>\n{PW.replace('a.md', 'b.md')}\n</tool_call>",
     [("write", {"path": "a.md", "content": "hi"}), ("write", {"path": "b.md", "content": "hi"})], recover=True,
     tools=WRITE_TOOLS, source="corpus 0912870b / 51b155c9")
+add("drift-bare-function-doubled-close", f"Writing it now.\n\n<function=write>\n{PW.replace('</parameter>', DOUBLED, 1)}",
+    [("write", {"path": "a.md", "content": "hi"})], content="Writing it now.", recover=True, tools=WRITE_TOOLS,
+    source="the doubled close in a bare call (tool_call_recovery)")
 
 # ---- DeepSeek-V4.1 (DSML) ---------------------------------------------------------------------------------------
 add("dsml-one-call", dsml(("write_file", [("path", "out.txt", True), ("content", "hello\nworld", True)])),
