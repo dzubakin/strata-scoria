@@ -252,7 +252,9 @@ def reasoning_repeat_coverage(text):
     tail = text[-LOOP_TAIL_CHARS:].lower()
     if len(tail) == LOOP_TAIL_CHARS and any(tail[p:] == tail[:-p] for p in range(1, LOOP_TAIL_PERIOD + 1)):
         return 1.0
-    words = re.findall(r"\w+|[^\w\s]", text.lower())[-LOOP_HISTORY_WORDS:]
+    # local patch: words only - punctuation tokens made a command repeated while weighing variants
+    # read as a loop (coverage 0.35 vs 0.0); upstream issue pending
+    words = re.findall(r"\w+", text.lower())[-LOOP_HISTORY_WORDS:]
     width, window = 12, 2000
     if len(words) < window:
         return 0.0
@@ -280,6 +282,14 @@ def focused_recovery_prompt(tok, ids, generated):
     old, new = tok.encode(HIGH_EFFORT, parse_special=False), tok.encode(LOW_EFFORT, parse_special=False)
     for i in range(len(head) - len(old) + 1):
         if head[i:i + len(old)] == old:
+            # local patch: the low sentence goes in a system turn in front of the answer's turn, the
+            # xhigh one stays: the prompt up to its last <|im_start|> (the engine's checkpoint) is not read again
+            start = tok.encode("<|im_start|>", parse_special=True)
+            if len(start) == 1 and start[0] in ids:
+                k = len(ids) - 1 - ids[::-1].index(start[0])
+                if k > len(head) and tok.decode(ids[k:]).startswith("<|im_start|>assistant"):
+                    turn = tok.encode(EFFORT_TURN.format(LOW_EFFORT), parse_special=True)
+                    return ids[:k] + turn + ids[k:] + list(generated)
             return ids[:i] + new + ids[i + len(old):] + list(generated)
     return None
 
@@ -730,6 +740,9 @@ def echo_requests(log_path: str, offset: int) -> None:
             line = f.readline()
             if not line:
                 time.sleep(0.2)
+                continue
+            if "conversation cache:" in line:      # local patch: cache events reach the run log
+                print("[strata] engine: " + line.strip(), flush=True)
                 continue
             m = ENGINE_REQUEST.search(line)
             if m:
@@ -10475,5 +10488,26 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     return exit_code
 
 
+class LineTimes:
+    """local patch: each line of the run log starts with its wall-clock time."""
+
+    def __init__(self, out):
+        self.out, self.at_start = out, True
+
+    def write(self, text):
+        parts = []
+        for piece in text.splitlines(keepends=True):
+            if self.at_start:
+                parts.append(time.strftime("%m-%d %H:%M:%S "))
+            parts.append(piece)
+            self.at_start = piece.endswith("\n")
+        self.out.write("".join(parts))
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
 if __name__ == "__main__":
+    sys.stdout, sys.stderr = LineTimes(sys.stdout), LineTimes(sys.stderr)
     sys.exit(main())

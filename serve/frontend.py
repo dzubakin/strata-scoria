@@ -1124,6 +1124,9 @@ def coerce_value(value: str, declared, notes: list | None = None):
     try:
         v = json.loads(value)
     except ValueError:
+        # local patch: a Python-style boolean of a "boolean" parameter is that boolean
+        if declared == "boolean" and value.strip() in ("True", "False"):
+            return value.strip() == "True"
         if not value.lstrip().startswith(("[", "{", "`")) or (isinstance(declared, list) and "string" in declared):
             return value
         try:
