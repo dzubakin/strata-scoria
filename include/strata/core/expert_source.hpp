@@ -237,6 +237,10 @@ public:
     /// stays valid for the layer it was asked in and the next one or two; a consumer that keeps a blob longer (the
     /// prompt path's stager queues a whole chunk) copies it with `copy_blob` instead.
     virtual bool transient(int64_t layer, int64_t expert) const { (void) layer; (void) expert; return false; }
+    /// STRATA_EXPERT_MASK: whether this source has blob (layer, expert) at all.  The mask arena holds only the masked
+    /// experts; the masked router never picks the others, so a walk over every expert of a layer (the prompt path's
+    /// stream-all chunk, the layer-major prefetch) skips them instead of asking for a blob that is not there.
+    virtual bool holds(int64_t layer, int64_t expert) const { (void) layer; (void) expert; return true; }
     /// #1353: of the bytes `transient` experts would be copied from, the share whose pages are in RAM right now (a
     /// GGUF read in place whose page cache is warm), measured on a sample of up to `samples` experts; -1 when this
     /// source cannot tell (not a file source, or no residency query on this OS).  The prompt path's stager uses it to
@@ -1294,6 +1298,30 @@ public:
     /// Plan v0.3 P6: a native pack without experts.bin takes its experts from the model's GGUF: `native` is the
     /// --native shard, and native_experts.txt names the other shards beside it (per layer, or per role in v4).
     void set_gguf(const std::string& native) { gguf_ = native; }
+    /// STRATA_EXPERT_MASK: BEFORE open(), the experts the arena holds (`layer * n_expert + expert`, nonzero = kept).
+    /// open() then reads only these from the GGUF, packed layer by layer.  blob() and blob_at() return nullptr for
+    /// the others: the masked router never picks them.  An experts.bin pack, a shared arena file and STRATA_ARENA_MMAP
+    /// load every expert, as before.  Pin by need is off while the mask arena is on: both take the PadMap.
+    void set_keep(std::vector<uint8_t> keep) { keep_ = std::move(keep); }
+    /// The expert bytes the arena holds: the layout's total, or the kept experts' sum.
+    uint64_t arena_bytes() const { return arena_bytes_; }
+    ///  float extras, BEFORE open() and with set_keep: every layer of the mask arena gets `slots` slots.  The
+    /// kept experts fill the first ones; the rest start empty.  open() fails when a layer keeps more than `slots`.
+    void set_float_slots(int64_t slots) { float_slots_ = slots; }
+    /// After open(): the slots a layer (0 = no float extras), the expert in a slot (-1 = empty), the slot of an
+    /// expert (-1 = not in the arena).
+    int64_t float_slots() const { return compact_ ? float_slots_ : 0; }
+    int32_t expert_at(int64_t layer, int64_t slot) const { return slot_expert_[(size_t) (layer * float_slots_ + slot)]; }
+    int32_t slot_of(int64_t layer, int64_t expert) const { return pad_.slot[(size_t) (layer * n_expert_ + expert)]; }
+    /// The float round, on the decode thread at a window boundary (no window, no prompt chunk and no async adaptive
+    /// job reads the arena then).  float_evict takes the expert out of the arena at once: its slot is empty.
+    void float_evict(int64_t layer, int64_t expert);
+    /// Queues the read of `expert` into the empty `slot` on the I/O thread.  False: no read is queued.
+    bool float_read(int64_t layer, int64_t expert, int64_t slot);
+    /// `done_ns`: the steady clock (ns) when the I/O thread ended the read (the E7 aim trace).
+    struct FloatRead { int32_t layer, expert, slot; bool ok; uint64_t done_ns = 0; };
+    /// The finished reads since the last call.  A read that succeeded puts its expert in the arena now.
+    void float_done(std::vector<FloatRead>& out);
     void close();
 
     bool mapped() const { return base_ != nullptr; }
@@ -1304,6 +1332,10 @@ public:
     const uint8_t* blob_at(int64_t layer, int64_t expert) const;
     int64_t reads() const { return reads_.load(std::memory_order_relaxed); }
     bool pinned(int64_t layer, int64_t expert) const override;
+    bool holds(int64_t layer, int64_t expert) const override {
+        return !compact_ || (layer >= 0 && (size_t) layer < pad_.dst_off.size() && expert >= 0 && expert < n_expert_ &&
+                             pad_.has(layer, expert));
+    }
     const uint8_t* device_alias(int64_t layer, int64_t expert) const override;
     /// Prefix pinning: the old rule (device_alias(layer, 0)); pin by need: at least one pinned range in the layer.
     bool pcie_layer(int64_t layer) const override;
@@ -1382,6 +1414,15 @@ private:
     // pin by need: the arena's page-aligned blob stride (see PadMap); `padded_` false = the packed experts.bin layout
     bool padded_ = false;
     PadMap pad_;
+    // the mask arena (set_keep): pad_ holds a slot table, `padded_` is true, pin by need is off
+    std::vector<uint8_t> keep_;
+    bool compact_ = false;
+    uint64_t arena_bytes_ = 0;
+    // float extras: the slots a layer, the expert of each slot, and the I/O thread with its queue
+    int64_t float_slots_ = 0;
+    std::vector<int32_t> slot_expert_;
+    struct FloatIo;
+    FloatIo* float_io_ = nullptr;
     /// where blob (layer, expert) starts in the arena: the ONE address function of this class
     uint64_t arena_off(int64_t layer, int64_t expert) const;
     std::vector<std::pair<int32_t, int32_t>> pin_pairs_;

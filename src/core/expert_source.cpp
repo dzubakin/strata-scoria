@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <condition_variable>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -5719,6 +5720,9 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
     auto dst_blob = [&lay, pad](int64_t l, int64_t e) -> uint64_t {
         return pad != nullptr ? pad->blob_off(l, e) : lay.blob_offset(l, e);
     };
+    // the mask arena (PadMap::slot): only the kept blobs are written, and on Linux only they are read
+    auto keeps = [pad](int64_t l, int64_t e) { return pad == nullptr || pad->has(l, e); };
+    const uint64_t loaded = pad != nullptr && !pad->slot.empty() ? pad->total : lay.total;
     // `ready`: layer l is written only once *ready > l + 1 (a PinnedArena registering its slices meanwhile; the next
     // slice too, since its registration starts on the page that may hold this layer's tail)
     auto wait_ready = [ready](int64_t l) {
@@ -5795,6 +5799,7 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
                         const uint8_t* q = buf + (src + done - a0);
                         for (uint64_t k = 0; k < n / per[r]; ++k) {
                             const uint64_t e = done / per[r] + k;
+                            if (!keeps(l, (int64_t) e)) continue;
                             std::memcpy(dst + dst_blob(l, (int64_t) e) + at[r], q + k * per[r], (size_t) per[r]);
                         }
                     }
@@ -5813,7 +5818,7 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
             st.error = err.empty() ? "unreadable shard while reading the experts from the GGUF" : err;
             return st;
         }
-        st.bytes = lay.total;
+        st.bytes = loaded;
         st.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         return st;
     }
@@ -5849,18 +5854,19 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
                 }
                 FILE* const f = file.f;
                 const uint64_t src = lay.gguf_off[(size_t) (3 * l + r)];
-                const uint64_t total = per[r] * (uint64_t) lay.n_expert;
-                const uint64_t chunk = per[r] * 16;           // 16 experts per read
-                buf.resize((size_t) chunk);
-                for (uint64_t done = 0; done < total; done += chunk) {
-                    const uint64_t n = std::min<uint64_t>(chunk, total - done);
+                buf.resize((size_t) (per[r] * 16));
+                // one read per run of up to 16 kept experts (every expert kept: the 16-expert chunks as before)
+                for (int64_t e0 = 0; e0 < lay.n_expert;) {
+                    if (!keeps(l, e0)) { ++e0; continue; }
+                    int64_t e1 = e0 + 1;
+                    while (e1 < lay.n_expert && e1 - e0 < 16 && keeps(l, e1)) ++e1;
+                    const uint64_t n = (uint64_t) (e1 - e0) * per[r];
                     // 64-bit seek: a shard is tens of GB
-                    if (STRATA_FSEEK64(f, src + done) != 0) { bad = true; return; }
+                    if (STRATA_FSEEK64(f, src + (uint64_t) e0 * per[r]) != 0) { bad = true; return; }
                     if (std::fread(buf.data(), 1, (size_t) n, f) != (size_t) n) { bad = true; return; }
-                    for (uint64_t k = 0; k < n / per[r]; ++k) {
-                        const uint64_t e = done / per[r] + k;
-                        std::memcpy(dst + dst_blob(l, (int64_t) e) + at[r], buf.data() + k * per[r], (size_t) per[r]);
-                    }
+                    for (int64_t e = e0; e < e1; ++e)
+                        std::memcpy(dst + dst_blob(l, e) + at[r], buf.data() + (uint64_t) (e - e0) * per[r], (size_t) per[r]);
+                    e0 = e1;
                 }
             }
         }
@@ -5875,7 +5881,7 @@ LoadStats load_experts_gguf(const std::string& gguf, uint8_t* dst, const strata:
         st.error = "short read or unreadable shard while reading the experts from the GGUF";
         return st;
     }
-    st.bytes = lay.total;
+    st.bytes = loaded;
     st.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return st;
 }
@@ -5953,6 +5959,8 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
             blobs_ = n_layers * n_expert;
             n_expert_ = n_expert;
             reads_ = 0;
+            compact_ = padded_ = false;
+            arena_bytes_ = want;
             note_ = "mapped read-only from " + path + " (STRATA_ARENA_MMAP: not locked, not pinned)";
             gib_per_s_ = 0.0;
             load_seconds_ = load_read_s_ = load_copy_s_ = 0.0;
@@ -5961,6 +5969,57 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
         }
     }
 #endif
+
+    // STRATA_EXPERT_MASK (set_keep): the arena holds only the kept experts, packed per layer in expert order.  A
+    // 293-of-512 mask then needs the RAM of a 293-expert pack.  The address map is pad_ with a slot table.
+    compact_ = false;
+    padded_ = false;
+    pad_ = PadMap{};
+    std::string keep_note;
+    if (!keep_.empty()) {
+        if (keep_.size() != (size_t) (n_layers * n_expert)) {
+            err = "ArenaExpertSource: the kept-expert table does not match the geometry";
+            return false;
+        }
+        if (from_gguf && !arena_mmap && shared_arena_file.empty()) {
+            pad_.n_expert = n_expert;
+            pad_.slot.assign(keep_.size(), -1);
+            slot_expert_.assign(float_slots_ > 0 ? (size_t) (n_layers * float_slots_) : 0, -1);
+            uint64_t at = 0;
+            int64_t kept = 0;
+            for (int64_t l = 0; l < n_layers; ++l) {
+                const uint64_t b = lay.blob_bytes(l);
+                pad_.dst_off.push_back(at);
+                pad_.blob.push_back(b);
+                pad_.stride.push_back(b);
+                int32_t n = 0;
+                for (int64_t e = 0; e < n_expert; ++e)
+                    if (keep_[(size_t) (l * n_expert + e)] != 0) {
+                        if (float_slots_ > 0 && n < float_slots_) slot_expert_[(size_t) (l * float_slots_ + n)] = (int32_t) e;
+                        pad_.slot[(size_t) (l * n_expert + e)] = n++;
+                    }
+                if (float_slots_ > 0 && n > float_slots_) {
+                    err = "ArenaExpertSource: layer " + std::to_string(l) + " keeps " + std::to_string(n) +
+                          " experts, more than its " + std::to_string(float_slots_) + " float-arena slots";
+                    return false;
+                }
+                kept += n;
+                if (float_slots_ > 0) n = (int32_t) float_slots_;   // the empty slots get their bytes too
+                at += b * (uint64_t) n;
+            }
+            pad_.total = at;
+            compact_ = padded_ = true;
+            char buf[200];
+            std::snprintf(buf, sizeof buf, "STRATA_EXPERT_MASK: %lld of %lld experts in the arena, %.2f of %.2f GiB",
+                          (long long) kept, (long long) (n_layers * n_expert), (double) at / 1073741824.0,
+                          (double) want / 1073741824.0);
+            keep_note = buf;
+        } else {
+            keep_note = "STRATA_EXPERT_MASK: every expert in the arena (the mask arena needs the GGUF experts, no "
+                        "STRATA_ARENA_MMAP and no shared arena file)";
+        }
+    }
+    const uint64_t load_want = compact_ ? pad_.total : want;   // the expert bytes the load must write
 
     // #633: THE RAM BEFORE THE ALLOCATION.  On Linux the arena is an anonymous mapping that succeeds whatever the host
     // has; its pages are committed as the load writes them, so a container whose memory limit is below the arena was
@@ -5972,9 +6031,9 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     // (a shared arena, --shared-expert-arena, may already be in RAM for another engine: not checked)
     if (detail::HostMemory hm; shared_arena_file.empty() && detail::host_available_memory(hm)) {
         // --ram-keep-gib W: the arena is chosen only if W GiB stay free after it, so its need here is the arena plus W
-        const uint64_t need = arena_need_with_keep(want + (uint64_t) blob, ram_keep_bytes);
+        const uint64_t need = arena_need_with_keep(load_want + (uint64_t) blob, ram_keep_bytes);
         // under a hard limit the arena also needs the headroom (the engine's own memory comes on top of it, and the arena is never given back)
-        const uint64_t limit_need = arena_hard_limit_need(want + (uint64_t) blob, ram_keep_bytes, hard_limit_headroom_bytes, fall_back_when_ram_short);
+        const uint64_t limit_need = arena_hard_limit_need(load_want + (uint64_t) blob, ram_keep_bytes, hard_limit_headroom_bytes, fall_back_when_ram_short);
         const double gib = 1073741824.0;
         char buf[512];
         char keep_note[96] = "";
@@ -5983,7 +6042,7 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
         if (arena_ram_verdict(limit_need, ~uint64_t{0}, hm.cgroup_limit, fall_back_when_ram_short) != ArenaRamVerdict::Load) {
             if (fall_back_when_ram_short) {   // #4846: the caller reads the experts from the file instead of refusing
                 std::snprintf(buf, sizeof buf, "it needs %.2f GiB (with the %.2f GiB the engine's own memory and the RAM to keep take on top of it) and this process's memory limit is %.2f GiB",
-                              (double) limit_need / gib, (double) (limit_need - (want + (uint64_t) blob)) / gib, (double) hm.cgroup_limit / gib);
+                              (double) limit_need / gib, (double) (limit_need - (load_want + (uint64_t) blob)) / gib, (double) hm.cgroup_limit / gib);
                 err = buf;
                 ram_short_ = true;
                 return false;
@@ -6124,18 +6183,16 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     // longer than the file: a copy of a whole VRAM slot (the largest blob) may then start at any expert.
     std::vector<uint64_t> bounds, loff, lbytes;
     for (int64_t l = 0; l < n_layers; ++l) {
-        bounds.push_back(lay.layer_offset(l));
+        bounds.push_back(compact_ ? pad_.dst_off[(size_t) l] : lay.layer_offset(l));
         loff.push_back(lay.layer_offset(l));
         lbytes.push_back(lay.blob_bytes(l) * (uint64_t) n_expert);
     }
-    bounds.push_back(want);
+    bounds.push_back(load_want);
     // Pin by need: the arena gets a page-aligned blob STRIDE (blob rounded up to 4 KiB, ~+0.15 %), so every blob starts
     // on a page and any set of blobs can be registered exactly (a canonical blob is 337.5 pages: packed, an isolated
     // blob could never be registered without its neighbours' bytes).  Not with the mapped arena file (STRATA_ARENA_MMAP
     // writes experts.bin from the arena).  The file offsets (loff) stay packed; only the destination moves.
-    padded_ = false;
-    pad_ = PadMap{};
-    if (pin_by_need_ && !pin_pairs_.empty() && !arena_mmap && shared_arena_file.empty()) {   // (a shared arena file has one layout for every process: the packed one)
+    if (!compact_ && pin_by_need_ && !pin_pairs_.empty() && !arena_mmap && shared_arena_file.empty()) {   // (a shared arena file has one layout for every process: the packed one)
         padded_ = true;
         uint64_t at = 0;
         for (int64_t l = 0; l < n_layers; ++l) {
@@ -6152,7 +6209,7 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     // into one range that takes the best rank of its members, so the hottest experts are registered first and the
     // number of cudaHostRegister calls stays far below the number of pairs.
     std::vector<std::pair<uint64_t, uint64_t>> need_ranges;
-    const bool by_need = padded_;
+    const bool by_need = padded_ && !compact_;
     if (by_need) {
         // every blob starts on a page and owns its whole stride (pad included), so a run of adjacent blobs is one exact
         // range: [first start, last start + stride).  The best rank of a run's members is its priority.
@@ -6194,14 +6251,14 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
 #endif
     PinnedArena* a = by_need ? new PinnedArena(arena_bytes + (uint64_t) blob, PinnedArena::ByNeed{}, need_ranges,
                                                max_pinned_bytes, shared_arena_file, pack_hash)
-                   : deferred ? new PinnedArena(want + (uint64_t) blob, bounds, PinnedArena::Deferred{})
-                              : new PinnedArena(want + (uint64_t) blob, bounds, max_pinned_bytes,
+                   : deferred ? new PinnedArena(load_want + (uint64_t) blob, bounds, PinnedArena::Deferred{})
+                              : new PinnedArena(load_want + (uint64_t) blob, bounds, max_pinned_bytes,
                                                 shared_arena_file, pack_hash);
     if (!a->valid()) {
         const std::string why = a->note;
         delete a;
         err = "ArenaExpertSource: the arena could not be reserved (" +
-              std::to_string(want + (uint64_t) blob) + " B)" +
+              std::to_string(load_want + (uint64_t) blob) + " B)" +
               (why.empty() ? std::string{} : ": " + why);
         return false;
     }
@@ -6218,7 +6275,7 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
         files.push_back(path);
     }
     std::string why;
-    const bool unbuffered = experts_unbuffered(files, want + (uint64_t) blob, why);
+    const bool unbuffered = experts_unbuffered(files, load_want + (uint64_t) blob, why);
     const int readers = unbuffered ? std::max(threads, 16) : threads;   // 16 keep a PCIe 5 drive's queue full
     LoadStats st;
     // A shared arena (--shared-expert-arena, the replicas): ONE engine reads the experts into it, the others wait and skip the
@@ -6290,16 +6347,16 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
         err = "ArenaExpertSource: the expert load was refused: " + (st.error.empty() ? std::string("unknown") : st.error);
         return false;
     }
-    if (st.bytes != want) {
+    if (st.bytes != load_want) {
         if (arena_leader) arena_state->store(0, std::memory_order_release);
         delete a;
-        err = "ArenaExpertSource: the load read " + std::to_string(st.bytes) + " B of " + std::to_string(want);
+        err = "ArenaExpertSource: the load read " + std::to_string(st.bytes) + " B of " + std::to_string(load_want);
         return false;
     }
     if (arena_leader) arena_state->store(kArenaFilled, std::memory_order_release);   // the others may use (and skip reading) it
     if (std::getenv("STRATA_VERIFY_ARENA") != nullptr) {   // tests: the loaded arena's checksum, any loader
         std::fprintf(stderr, "strata generate: expert arena checksum %016llx (%.2f GiB)\n",
-                     (unsigned long long) fnv1a64(a->data(), want), (double) want / (1ull << 30));
+                     (unsigned long long) fnv1a64(a->data(), load_want), (double) load_want / (1ull << 30));
     }
     // the first start: write experts.bin for the mapped starts after this one - only when the drive has room for it
     // and 2 GiB more (a full drive fails other writes too); otherwise this start says so and runs pinned as before
@@ -6374,6 +6431,8 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     n_expert_ = n_expert;
     reads_ = 0;
     note_ = a->note;
+    if (!keep_note.empty()) note_ += "; " + keep_note;
+    arena_bytes_ = load_want;
     gib_per_s_ = st.gib_per_second();
     load_seconds_ = st.seconds;
     load_read_s_ = st.read_seconds;
@@ -6382,7 +6441,116 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     return true;
 }
 
+//  float extras: one thread reads an expert's three GGUF spans straight into its arena slot.  The slot is
+// empty while it reads: the masked router never picks the expert, and no reader asks for the slot.
+struct ArenaExpertSource::FloatIo {
+    struct Job { FloatRead r; uint8_t* dst; };
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<Job> todo;
+    std::vector<FloatRead> done;
+    bool stop = false;
+    std::thread th;
+    std::map<std::string, int> fds;   // (the thread's own)
+};
+
+void ArenaExpertSource::float_evict(int64_t layer, int64_t expert) {
+    const int32_t s = slot_of(layer, expert);
+    if (s < 0) return;
+    pad_.slot[(size_t) (layer * n_expert_ + expert)] = -1;
+    slot_expert_[(size_t) (layer * float_slots_ + s)] = -1;
+}
+
+bool ArenaExpertSource::float_read(int64_t layer, int64_t expert, int64_t slot) {
+#if defined(_WIN32)
+    (void) layer; (void) expert; (void) slot;
+    return false;
+#else
+    if (float_slots() == 0 || gguf_.empty() || slot < 0 || slot >= float_slots_ || slot_of(layer, expert) >= 0 ||
+        expert_at(layer, slot) >= 0)
+        return false;
+    if (float_io_ == nullptr) {
+        float_io_ = new FloatIo;
+        FloatIo* io = float_io_;
+        const std::string gguf = gguf_;
+        io->th = std::thread([io, gguf]() {
+            const auto& lay = strata::kernels::cpu::expert_layout();
+            for (;;) {
+                FloatIo::Job j;
+                {
+                    std::unique_lock<std::mutex> g(io->mu);
+                    io->cv.wait(g, [io] { return io->stop || !io->todo.empty(); });
+                    if (io->stop) return;
+                    j = io->todo.front();
+                    io->todo.pop_front();
+                }
+                const int64_t l = j.r.layer, e = j.r.expert;
+                const auto& fm = lay.fmt[(size_t) l];
+                const uint64_t blob = lay.bytes[(size_t) l];
+                const uint64_t per[3] = {fm.up_off, fm.up_off, blob - fm.down_off};
+                const uint64_t at[3] = {0, fm.up_off, fm.down_off};
+                bool ok = true;
+                for (int r = 0; r < 3 && ok; ++r) {
+                    const std::string path = expert_gguf_file(gguf, lay, l, r);
+                    auto it = io->fds.find(path);
+                    if (it == io->fds.end()) it = io->fds.emplace(path, ::open(path.c_str(), O_RDONLY)).first;
+                    uint64_t got = 0;
+                    const uint64_t off = lay.gguf_off[(size_t) (3 * l + r)] + (uint64_t) e * per[r];
+                    while (ok && got < per[r]) {
+                        const ssize_t n = it->second < 0 ? -1 : ::pread(it->second, j.dst + at[r] + got, (size_t) (per[r] - got),
+                                                                       (off_t) (off + got));
+                        if (n <= 0) ok = false;
+                        else got += (uint64_t) n;
+                    }
+                }
+                j.r.ok = ok;
+                j.r.done_ns = (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count();
+                std::lock_guard<std::mutex> g(io->mu);
+                io->done.push_back(j.r);
+            }
+        });
+    }
+    // the slot is reserved for this read: it stays empty (expert_at -1) until float_done takes the read
+    uint8_t* dst = const_cast<uint8_t*>(base_) + pad_.dst_off[(size_t) layer] + (uint64_t) slot * pad_.stride[(size_t) layer];
+    {
+        std::lock_guard<std::mutex> g(float_io_->mu);
+        float_io_->todo.push_back({{(int32_t) layer, (int32_t) expert, (int32_t) slot, false}, dst});
+    }
+    float_io_->cv.notify_one();
+    return true;
+#endif
+}
+
+void ArenaExpertSource::float_done(std::vector<FloatRead>& out) {
+    out.clear();
+    if (float_io_ == nullptr) return;
+    {
+        std::lock_guard<std::mutex> g(float_io_->mu);
+        out.swap(float_io_->done);
+    }
+    for (const FloatRead& r : out)
+        if (r.ok) {
+            pad_.slot[(size_t) (r.layer * n_expert_ + r.expert)] = r.slot;
+            slot_expert_[(size_t) (r.layer * float_slots_ + r.slot)] = r.expert;
+        }
+}
+
 void ArenaExpertSource::close() {
+    if (float_io_ != nullptr) {   // before the arena goes: a read may still write into it
+        {
+            std::lock_guard<std::mutex> g(float_io_->mu);
+            float_io_->stop = true;
+        }
+        float_io_->cv.notify_all();
+        if (float_io_->th.joinable()) float_io_->th.join();
+#if !defined(_WIN32)
+        for (auto& [path, fd] : float_io_->fds)
+            if (fd >= 0) ::close(fd);
+#endif
+        delete float_io_;
+        float_io_ = nullptr;
+    }
 #if !defined(_WIN32)
     if (map_ != nullptr) munmap(map_, (size_t) map_bytes_);
 #endif
@@ -6451,9 +6619,10 @@ bool ArenaExpertSource::pcie_layer(int64_t layer) const {
 
 bool ArenaExpertSource::pinned(int64_t layer, int64_t expert) const {
     if (base_ == nullptr || layer < 0 || expert < 0 || expert >= n_expert_) return false;
+    if (compact_ && ((size_t) layer >= pad_.dst_off.size() || !pad_.has(layer, expert))) return false;
     const auto& lay = strata::kernels::cpu::expert_layout();
     if (ranges_) return pin_range_of(arena_off(layer, expert), lay.blob_bytes(layer)) >= 0;   // the whole blob inside ONE registered range
-    return lay.blob_offset(layer, expert) + lay.blob_bytes(layer) <= pinned_bytes_;
+    return arena_off(layer, expert) + lay.blob_bytes(layer) <= pinned_bytes_;
 }
 
 const uint8_t* ArenaExpertSource::device_alias(int64_t layer, int64_t expert) const {
@@ -6466,10 +6635,11 @@ const uint8_t* ArenaExpertSource::device_alias(int64_t layer, int64_t expert) co
     }
     if (dev_slice_.empty() || !pinned(layer, expert)) return nullptr;
     const auto& lay = strata::kernels::cpu::expert_layout();
-    if (slice_bytes_ == 0) return dev_slice_[0] + lay.blob_offset(layer, expert);
+    if (slice_bytes_ == 0) return dev_slice_[0] + arena_off(layer, expert);
     // one registration slice per layer
     if ((size_t) layer >= dev_slice_.size()) return nullptr;
-    return dev_slice_[(size_t) layer] + (uint64_t) expert * lay.blob_bytes(layer);
+    const uint64_t layer_start = compact_ ? pad_.dst_off[(size_t) layer] : lay.layer_offset(layer);
+    return dev_slice_[(size_t) layer] + (arena_off(layer, expert) - layer_start);
 }
 
 const uint8_t* ArenaExpertSource::blob(int64_t layer, int64_t expert) {
@@ -6477,6 +6647,7 @@ const uint8_t* ArenaExpertSource::blob(int64_t layer, int64_t expert) {
     if (layer < 0 || expert < 0 || expert >= n_expert_) return nullptr;
     const int64_t idx = layer * n_expert_ + expert;
     if (idx < 0 || idx >= blobs_) return nullptr;
+    if (compact_ && !pad_.has(layer, expert)) return nullptr;
     reads_.fetch_add(1, std::memory_order_relaxed);
     // Pointer arithmetic into resident memory.  No fault, no copy, no mapping - which is the entire point of
     // this class over `FileExpertSource`.
@@ -6487,6 +6658,7 @@ const uint8_t* ArenaExpertSource::blob_at(int64_t layer, int64_t expert) const {
     if (base_ == nullptr || layer < 0 || expert < 0 || expert >= n_expert_) return nullptr;
     const int64_t idx = layer * n_expert_ + expert;
     if (idx < 0 || idx >= blobs_) return nullptr;
+    if (compact_ && !pad_.has(layer, expert)) return nullptr;
     return base_ + arena_off(layer, expert);   // (the padded layout of pin by need too)
 }
 

@@ -154,8 +154,17 @@ LoadStats load_experts(const std::string& path, uint8_t* dst, uint64_t blob_byte
 struct PadMap {
     std::vector<uint64_t> dst_off, blob, stride;   ///< per layer
     uint64_t total = 0;                            ///< arena bytes of the padded layout (without the spare blob)
+    /// The STRATA_EXPERT_MASK arena: the slot of blob (layer, expert) in its layer, at `layer * n_expert + expert`.
+    /// -1 = the blob is not in the arena.  Empty = every blob at its own index.  Only load_experts_gguf reads it.
+    std::vector<int32_t> slot;
+    int64_t n_expert = 0;
+    bool has(int64_t layer, int64_t expert) const {
+        return slot.empty() || slot[(size_t) (layer * n_expert + expert)] >= 0;
+    }
+    /// A blob that `has` refuses has no offset: ask `has` first.
     uint64_t blob_off(int64_t layer, int64_t expert) const {
-        return dst_off[(size_t) layer] + (uint64_t) expert * stride[(size_t) layer];
+        const int64_t s = slot.empty() ? expert : slot[(size_t) (layer * n_expert + expert)];
+        return dst_off[(size_t) layer] + (uint64_t) s * stride[(size_t) layer];
     }
 };
 /// Plan v0.3 P6: the same with one byte range per layer (`layer_off[L]`, `layer_bytes[L]`).

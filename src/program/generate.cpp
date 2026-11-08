@@ -71,6 +71,7 @@
 #include "strata/kernels/native_moe.hpp"
 #include "strata/kernels/native_gdn.hpp"
 #include "strata/kernels/native_router.hpp"
+#include "strata/kernels/route_prior.hpp"
 #include "strata/kernels/native_qsa.hpp"
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/native_rope.hpp"
@@ -255,6 +256,111 @@ static void emit_lp_line(const strata::core::Verifier& ver, int t, int32_t token
             std::printf(" %d:%.6f", ord[(size_t) j], (double) row[(size_t) ord[(size_t) j]] - lse);
     }
     std::printf("\n");
+}
+
+// STRATA_EOS_LOG=1: one stderr line per end token that the decode emits.  The line names the window
+// row of the token, the window size, the accepted drafts and the drafter's token there (-1: none).  Then it gives the
+// main head's three best tokens at that row with their probabilities.  Logging only: the output does not change.
+static bool eos_log_on() {
+    static const bool on = std::getenv("STRATA_EOS_LOG") != nullptr && std::getenv("STRATA_EOS_LOG")[0] == '1';
+    return on;
+}
+
+static void log_eos(const strata::core::Verifier& ver, int row, int T, int a, int64_t pos, int32_t token,
+                    int32_t drafted) {
+    static std::vector<float> lg;
+    lg.resize((size_t) ver.vocab());
+    if (!ver.copy_logits(row, lg.data())) {
+        std::fprintf(stderr, "strata eos: pos %lld row %d of %d accepted %d token %d drafted %d no logits\n",
+                     (long long) pos + row, row, T, a, (int) token, (int) drafted);
+        return;
+    }
+    float mx = -INFINITY;
+    for (const float v : lg) mx = std::max(mx, v);
+    double se = 0.0;
+    for (const float v : lg) se += std::exp((double) v - (double) mx);
+    int top[3] = {-1, -1, -1};
+    for (int j = 0; j < (int) lg.size(); ++j)
+        for (int k = 0; k < 3; ++k)
+            if (top[k] < 0 || lg[(size_t) j] > lg[(size_t) top[k]]) {
+                for (int m = 2; m > k; --m) top[m] = top[m - 1];
+                top[k] = j;
+                break;
+            }
+    auto pr = [&](int j) { return j < 0 ? 0.0 : std::exp((double) lg[(size_t) j] - (double) mx) / se; };
+    std::fprintf(stderr, "strata eos: pos %lld row %d of %d accepted %d token %d drafted %d p %.4f top %d %.4f %d %.4f "
+                         "%d %.4f\n", (long long) pos + row, row, T, a, (int) token, (int) drafted, pr(token),
+                 top[0], pr(top[0]), top[1], pr(top[1]), top[2], pr(top[2]));
+}
+
+// STRATA_EOS_MIN=<tau>[,<k>] (unset = off): the main head's end token below p tau is not emitted.  The row
+// takes the head's best token that is no end token instead, at most k times a request (8 when absent).  A mid-text
+// stop has p 0.25-0.89 and a clean end 0.999 (median).  The floor reads the head's logits plus the request's
+// logit_bias, as the sampler does (it adds the bias without writing the logits back): a banned token is never
+// swapped in, and an end token the bias raises over tau stays.
+struct EosFloor {
+    double tau = 0.0;
+    int k = 8;
+};
+
+static const EosFloor& eos_floor() {
+    static const EosFloor f = [] {
+        EosFloor e;
+        const char* s = std::getenv("STRATA_EOS_MIN");
+        if (s == nullptr || *s == '\0') return e;
+        char* end = nullptr;
+        const double tau = std::strtod(s, &end);
+        int k = e.k;
+        if (end != nullptr && *end == ',') k = std::atoi(end + 1);
+        if (end == s || !(tau > 0.0 && tau <= 1.0) || k < 1) {
+            std::fprintf(stderr, "strata generate: STRATA_EOS_MIN=%s: want <tau in (0, 1]>[,<k >= 1>]; off\n", s);
+            return e;
+        }
+        e.tau = tau;
+        e.k = k;
+        std::fprintf(stderr, "strata generate: STRATA_EOS_MIN=%g,%d is ON\n", e.tau, e.k);
+        return e;
+    }();
+    return f;
+}
+
+// The floor over a window's emitted rows: from row `first` up to the first output that differs from the next window
+// token (`next[i]` = window[i + 1]; the last row always ends it).  Returns the rows it changed, at most `left`.
+// `bias`: the request's logit_bias over the vocabulary (-inf = banned), empty when it sends none.
+static int eos_floor_apply(const strata::core::Verifier& ver, int first, int T, const int32_t* next, int32_t* out,
+                           const std::vector<int64_t>& eos_ids, int left, int64_t pos,
+                           const std::vector<float>& bias) {
+    const EosFloor& f = eos_floor();
+    if (f.tau <= 0.0 || left <= 0) return 0;
+    const auto is_eos = [&](int32_t y) { return std::find(eos_ids.begin(), eos_ids.end(), (int64_t) y) != eos_ids.end(); };
+    static std::vector<float> lg;
+    int n = 0;
+    for (int i = first; i < T && n < left; ++i) {
+        if (is_eos(out[(size_t) i])) {
+            lg.resize((size_t) ver.vocab());
+            if (ver.copy_logits(i, lg.data())) {
+                if (bias.size() == lg.size())
+                    for (size_t j = 0; j < lg.size(); ++j) lg[j] += bias[j];
+                float mx = -INFINITY;
+                for (const float v : lg) mx = std::max(mx, v);
+                double se = 0.0;
+                for (const float v : lg) se += std::exp((double) v - (double) mx);
+                const double p = std::exp((double) lg[(size_t) out[(size_t) i]] - (double) mx) / se;
+                int best = -1;
+                for (int j = 0; j < (int) lg.size(); ++j)
+                    if (!is_eos(j) && (best < 0 || lg[(size_t) j] > lg[(size_t) best])) best = j;
+                if (p < f.tau && best >= 0) {
+                    std::fprintf(stderr, "strata eos floor: pos %lld row %d of %d end %d p %.4f -> %d p %.4f\n",
+                                 (long long) pos + i, i, T, (int) out[(size_t) i], p, best,
+                                 std::exp((double) lg[(size_t) best] - (double) mx) / se);
+                    out[(size_t) i] = best;
+                    ++n;
+                }
+            }
+        }
+        if (i == T - 1 || out[(size_t) i] != next[(size_t) i]) break;
+    }
+    return n;
 }
 
 namespace {
@@ -962,6 +1068,7 @@ struct Options {
     /// result) goes through the verify windows, S tokens at a time, instead of the batched prompt path (0 = always
     /// the batched path)
     int64_t short_read = 64;
+    int64_t float_extras = 37;   ///<  --float-extras: slots a layer for the float extras (with STRATA_FLOAT_BASE)
     bool prefill_head_alias = false;   // lend the native output head's VRAM to prompt buffers between request phases
     /// --pipeline-windows N (--serve, a layer split on exactly two GPUs; opt-in): 1 = a prompt's short reads through
     /// the verify windows run with the stages overlapped (stage 0 reads window K+1 while stage 1 reads window K);
@@ -1147,6 +1254,8 @@ void usage() {
                  "                       the conversation checkpoint (a trailing effort turn; default -1 = off)\n"
                  "  --short-read N       --serve: read at most N fresh text tokens through the decode windows instead\n"
                  "                       of the batched prompt path (default 64, 0 = off)\n"
+                 "  --float-extras N     --serve, STRATA_EXPERT_MASK + STRATA_FLOAT_BASE=<mask>: N extras a layer float\n"
+                 "                       on top of the base experts, swapped in the background by demand (default 37)\n"
                  "  --prefill-head-alias --serve: unload the native output head while each fresh prompt is read,\n"
                  "                       then release prompt buffers and reload it before decode\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
@@ -3271,6 +3380,489 @@ static void exit_if_gpu_fatal(const std::string& err) {
     }
 }
 
+//  float extras: N extras a layer float on top of the base experts of the mask arena (STRATA_FLOAT_BASE,
+// --float-extras).  The shadow router (route_prior.cu) sums each row's unmasked top-10 weights into a demand table.
+// A round every kRound tokens, at a window boundary, pairs the extras of least demand with the non-routable experts
+// of most demand.  The evicted extra leaves the mask at once.  The arena's I/O thread reads the new one into the
+// empty slot, and a later round makes it routable: decode never waits on a read.
+// STRATA_FLOAT_SWAPS: swaps a 1000 tokens, all layers (default 960, 0 = demand only); STRATA_FLOAT_HALF: the demand's
+// half-life in tokens (256); STRATA_TRACE_FLOAT=1: one line a round.  E7: STRATA_FLOAT_TABLES=<lang>:<file>,... names
+// the language tables; a request's `extras=<lang>` aims the extras at one before its prompt is read (aim()).
+// , the burst fast lane: STRATA_FLOAT_BURST=<delta>,<rounds>,<half>,<capx>[,<pairs>[,<khalf>]] (unset = off,
+// the rounds as before).  A decode round whose kept share falls below kbar - delta (kbar: an EMA of the decode rounds'
+// kept share, half-life <khalf> tokens, 512) opens a burst: this round and the next <rounds> - 1 decode rounds pair
+// by a short demand Ds (half-life <half> tokens, scaled to D's steady state), the credit grows and caps <capx> times
+// faster, and a layer takes up to <pairs> pairs (16).  A burst swap lifts the new extra's D to the evicted one's, so
+// the slow D does not swap it back once the burst ends.  A prompt read (rows > 4 kRound) ends a burst, opens none and
+// leaves kbar as it is.
+// , the recurring-rare reserve: STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>] (unset = off).  P holds the peak of
+// Dd, a decode-only copy of D, and decays with half-life <half> decode tokens (16384).  In each layer, the R
+// evictable extras with the largest kappa P - D score kappa P as eviction candidates.  So an extra that a burst made
+// hot stays through the stretch between bursts.  A newcomer still competes on D.
+//  guard: STRATA_FLOAT_BURST_GUARD=<g> (unset = off).  A burst round scores an eviction candidate by
+// max(Ds, g D), not by Ds alone.  So a burst evicts only extras that are idle now and cold over the session.  The set
+// that the next request's prompt read needs stays: without it a zh burst evicted the code experts of a later SQL read.
+//  boot prior: STRATA_FLOAT_BOOT_PRIOR=<c> (unset = off).  A boot extra (STRATA_EXPERT_MASK minus the base)
+// scores max(score, c) as an eviction candidate; c is in D's units (a steady D is a per-token share x half / ln 2).
+// So the boot set, which holds the rare domains of English text (SQL), leaves only for a newcomer of clear demand.
+//  read aim: STRATA_FLOAT_READ_AIM=<X> (unset = off).  The round of a prompt read (rows > 4 kRound) takes X swaps
+// over the credit and up to 64 pairs a layer.  D is the read's own demand then, so the set moves to the request at
+// once, as an E7 aim does with a table.
+struct FloatTier {
+    static constexpr int64_t kRound = 16;   // tokens between rounds
+    static constexpr size_t kPairs = 8;     // pairs a layer a round, at most
+    strata::core::ArenaExpertSource* src = nullptr;
+    int64_t L = 0, NE = 0, S = 0;
+    std::vector<uint8_t> base, busy, reserved;   // L x NE never evicted, L x NE a read in flight, L x S its slot
+    std::vector<float> D, dem;
+    double budget = 960.0, half = 256.0, credit = 0.0, kept_sum = 0.0, mass_sum = 0.0;
+    bool trace = false;
+    int64_t last_pos = -1, rounds = 0, landed = 0, failed = 0, evicted = 0, queued = 0, in_flight = 0, vram_out = 0;
+    std::vector<strata::core::ArenaExpertSource::FloatRead> done;
+    // E7: a table a language, a row a layer: the layer's non-base experts in rank order and the train mass of each
+    struct Table { std::vector<std::vector<int32_t>> ids; std::vector<std::vector<float>> mass; };
+    std::map<std::string, Table> tables;
+    std::string lang, aim_to;   // the table the extras follow ("" = none yet), the one the next round aims at
+    int64_t extras = 0, aims = 0;   // the prefix an aim takes (--float-extras), the aims so far
+    // E7 trace: the reads of the last aim (a flag a layer x expert; a newer aim drops the older one's flags), how many
+    // it queued and are still out, the round and the steady clock it queued them at, the latest end of one (I/O thread)
+    std::vector<uint8_t> aim_rd;
+    int64_t aim_q = 0, aim_left = 0, aim_landed = 0, aim_round = 0;
+    uint64_t aim_t0 = 0, aim_end = 0;
+    // C1: on, its parameters, kbar (< 0 before the first decode round), the burst rounds left, the bursts so far
+    bool burst_on = false;
+    double b_delta = 0.06, b_half = 32.0, b_capx = 4.0, b_khalf = 512.0, kbar = -1.0, b_guard = 0.0;
+    int64_t b_rounds = 8, b_pairs = 16, b_left = 0, bursts = 0;
+    std::vector<float> Ds;
+    // C2: on, its parameters, Dd and P (L x NE)
+    bool reserve_on = false;
+    double r_kappa = 0.5, r_half = 16384.0;
+    int64_t r_n = 16;
+    std::vector<float> Dd, P;
+    // the boot prior (c, the boot bits L x NE: set by the caller when c > 0) and the read aim's extra swaps
+    double bp = 0.0, ra = 0.0;
+    std::vector<uint8_t> boot;
+
+    static uint64_t now_ns() {
+        return (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    bool on() const { return src != nullptr; }
+
+    // E7: the request's language.  A table other than the current one: true, and the next round aims the extras at
+    // it.  An unknown language (or no STRATA_FLOAT_TABLES) keeps the current extras.
+    bool aim(const std::string& l) {
+        if (!on() || l == lang || tables.find(l) == tables.end()) return false;
+        aim_to = l;
+        last_pos = -1;   // the next round runs at once
+        return true;
+    }
+
+    // E7: STRATA_FLOAT_TABLES=<lang>:<file>,... (data/extras-<lang>.txt, the mask file format): `#` lines are
+    // comments, a line a layer `<layer>: <id> <id> ... # mass <m> <m> ...` - the layer's non-base experts in rank
+    // order and the train mass of each (the mean renormalised top-10 router weight a token).  `n`: the prefix an aim
+    // takes.  After init(): an id of the base, a layer missing or fewer than `n` ids is an error.
+    bool load_tables(const std::string& spec, int64_t n, std::string& err) {
+        extras = n;
+        std::stringstream all(spec);
+        std::string one;
+        while (std::getline(all, one, ',')) {
+            if (one.empty()) continue;
+            const size_t colon = one.find(':');   // the first one: a Windows path keeps its drive letter
+            if (colon == 0 || colon == std::string::npos) {
+                err = "STRATA_FLOAT_TABLES: \"" + one + "\" is not <lang>:<file>";
+                return false;
+            }
+            const std::string lg = one.substr(0, colon), path = one.substr(colon + 1);
+            std::ifstream f(path);
+            if (!f) {
+                err = "STRATA_FLOAT_TABLES: cannot read " + path;
+                return false;
+            }
+            Table t;
+            t.ids.resize((size_t) L);
+            t.mass.resize((size_t) L);
+            std::vector<uint8_t> has((size_t) L, 0), seen((size_t) NE, 0);
+            std::string line;
+            for (int64_t ln = 1; std::getline(f, line); ++ln) {
+                if (line.empty() || line[0] == '#') continue;
+                const std::string at = "STRATA_FLOAT_TABLES: " + path + ":" + std::to_string(ln) + ": ";
+                std::istringstream in(line);
+                int64_t la = -1;
+                char c = 0;
+                if (!(in >> la >> c) || c != ':' || la < 0 || la >= L || has[(size_t) la]) {
+                    err = at + "not the line of a new layer";
+                    return false;
+                }
+                has[(size_t) la] = 1;
+                std::fill(seen.begin(), seen.end(), 0);
+                std::string w;
+                while (in >> w && w != "#") {
+                    char* q = nullptr;
+                    const long e = std::strtol(w.c_str(), &q, 10);
+                    if (q == w.c_str() || *q != '\0' || e < 0 || e >= NE || base[(size_t) (la * NE + e)] || seen[(size_t) e]) {
+                        err = at + "\"" + w + "\" is not a new non-base expert";
+                        return false;
+                    }
+                    seen[(size_t) e] = 1;
+                    t.ids[(size_t) la].push_back((int32_t) e);
+                }
+                float m = 0.0f;
+                if (in >> w && w == "mass")
+                    while (in >> m) t.mass[(size_t) la].push_back(m);
+                if (t.mass[(size_t) la].size() != t.ids[(size_t) la].size() || (int64_t) t.ids[(size_t) la].size() < n) {
+                    err = at + "the ids and the `# mass` values differ in count, or fewer ids than --float-extras";
+                    return false;
+                }
+            }
+            for (int64_t l = 0; l < L; ++l)
+                if (!has[(size_t) l]) {
+                    err = "STRATA_FLOAT_TABLES: " + path + " has no line for layer " + std::to_string(l);
+                    return false;
+                }
+            tables[lg] = std::move(t);
+        }
+        return true;
+    }
+
+    void init(strata::core::ArenaExpertSource* s, int64_t layers, int64_t experts, std::vector<uint8_t> b) {
+        src = s;
+        L = layers;
+        NE = experts;
+        S = s->float_slots();
+        base = std::move(b);
+        busy.assign((size_t) (L * NE), 0);
+        reserved.assign((size_t) (L * S), 0);
+        D.assign((size_t) (L * NE), 0.0f);
+        dem.assign((size_t) (L * NE), 0.0f);
+        aim_rd.assign((size_t) (L * NE), 0);
+        if (const char* v = std::getenv("STRATA_FLOAT_SWAPS")) budget = std::max(0.0, std::atof(v));
+        if (const char* v = std::getenv("STRATA_FLOAT_HALF")) half = std::max(1.0, std::atof(v));
+        const char* t = std::getenv("STRATA_TRACE_FLOAT");
+        trace = t != nullptr && std::atoi(t) != 0;
+        const char* bv = std::getenv("STRATA_FLOAT_BURST");
+        if (bv != nullptr && *bv != '\0') {   // an empty field keeps its default
+            double f[6] = {b_delta, (double) b_rounds, b_half, b_capx, (double) b_pairs, b_khalf};
+            std::stringstream all(bv);
+            std::string one;
+            for (int i = 0; i < 6 && std::getline(all, one, ','); ++i)
+                if (!one.empty()) f[i] = std::atof(one.c_str());
+            b_delta = std::max(0.0, f[0]);
+            b_rounds = std::max<int64_t>(1, (int64_t) f[1]);
+            b_half = std::max(1.0, f[2]);
+            b_capx = std::max(1.0, f[3]);
+            b_pairs = std::max<int64_t>(1, (int64_t) f[4]);
+            b_khalf = std::max(1.0, f[5]);
+            burst_on = true;
+            Ds.assign((size_t) (L * NE), 0.0f);
+            std::fprintf(stderr, "strata float: burst delta %.3f rounds %lld half %.0f capx %.2f pairs %lld khalf %.0f\n", b_delta,
+                         (long long) b_rounds, b_half, b_capx, (long long) b_pairs, b_khalf);
+            const char* gv = std::getenv("STRATA_FLOAT_BURST_GUARD");
+            if (gv != nullptr && *gv != '\0') {
+                b_guard = std::max(0.0, std::atof(gv));
+                std::fprintf(stderr, "strata float: burst guard %.2f\n", b_guard);
+            }
+        }
+        const char* rv = std::getenv("STRATA_FLOAT_RESERVE");
+        if (rv != nullptr && *rv != '\0') {   // an empty field keeps its default
+            double f[3] = {(double) r_n, r_kappa, r_half};
+            std::stringstream all(rv);
+            std::string one;
+            for (int i = 0; i < 3 && std::getline(all, one, ','); ++i)
+                if (!one.empty()) f[i] = std::atof(one.c_str());
+            r_n = std::max<int64_t>(0, (int64_t) f[0]);
+            r_kappa = std::max(0.0, f[1]);
+            r_half = std::max(1.0, f[2]);
+            reserve_on = true;
+            Dd.assign((size_t) (L * NE), 0.0f);
+            P.assign((size_t) (L * NE), 0.0f);
+            std::fprintf(stderr, "strata float: reserve %lld kappa %.2f half %.0f\n", (long long) r_n, r_kappa, r_half);
+        }
+        if (const char* v = std::getenv("STRATA_FLOAT_BOOT_PRIOR"); v != nullptr && *v != '\0') {
+            bp = std::max(0.0, std::atof(v));
+            std::fprintf(stderr, "strata float: boot prior %.3f\n", bp);
+        }
+        if (const char* v = std::getenv("STRATA_FLOAT_READ_AIM"); v != nullptr && *v != '\0') {
+            ra = std::max(0.0, std::atof(v));
+            std::fprintf(stderr, "strata float: read aim %.0f\n", ra);
+        }
+    }
+
+    // `res`: the VRAM residency (layer * NE + expert -> slot, -1 = not in VRAM); `vram_busy`: the VRAM swaps in
+    // flight (residency index, slot); `usage`: the adaptive tier's counts.  An evicted extra's count goes to 0, so the
+    // VRAM tier never copies its empty slot.  The caller makes sure that nothing else reads the arena now.  An aim
+    // fences the device before it empties a slot and after the mask upload: the request-start round uploads on
+    // `stream` (the verifier's), and the prompt read that follows runs on the main stream, with no order between them.
+    bool round(int64_t pos, const int32_t* res, const std::vector<std::pair<int32_t, int32_t>>& vram_busy, float* usage,
+               void* stream, std::string& err) {
+        if (last_pos >= 0 && pos >= last_pos && pos - last_pos < kRound) return true;
+        last_pos = pos;
+        ++rounds;
+        int64_t rows = 0;
+        if (!strata::kernels::expert_mask_live_demand(dem.data(), rows, stream, err)) return false;
+        double mass = 0.0, kept = 0.0;   // the shadow mass of these rows, and its share on routable experts
+        for (int64_t l = 0; l < L; ++l)
+            for (int64_t e = 0; e < NE; ++e) {
+                const double x = dem[(size_t) (l * NE + e)];
+                mass += x;
+                if (src->slot_of(l, e) >= 0) kept += x;
+            }
+        kept_sum += kept;
+        mass_sum += mass;
+        // trace: experts out of the arena that the VRAM tier holds or copies in.  It must stay 0: the VRAM tier
+        // copies from the arena slot, which an evicted expert no longer has.
+        int64_t r_vram_out = 0;
+        if (trace) {
+            for (int64_t i = 0; res != nullptr && i < L * NE; ++i)
+                if (res[i] >= 0 && src->slot_of(i / NE, i % NE) < 0) ++r_vram_out;
+            for (const auto& pr : vram_busy)
+                if (pr.first >= 0 && pr.first < L * NE && src->slot_of(pr.first / NE, pr.first % NE) < 0) ++r_vram_out;
+            vram_out += r_vram_out;
+        }
+        src->float_done(done);
+        int64_t r_landed = 0, r_failed = 0, r_evicted = 0, r_queued = 0;
+        for (const auto& r : done) {
+            busy[(size_t) (r.layer * NE + r.expert)] = 0;
+            reserved[(size_t) (r.layer * S + r.slot)] = 0;
+            --in_flight;
+            if (r.ok) {
+                strata::kernels::expert_mask_live_set(r.layer, r.expert, true);
+                ++r_landed;
+            } else {
+                ++r_failed;
+            }
+            uint8_t& ar = aim_rd[(size_t) (r.layer * NE + r.expert)];
+            if (ar) {   // E7 trace: a read of the last aim; its last one prints the aim's read time
+                ar = 0;
+                --aim_left;
+                aim_landed += r.ok ? 1 : 0;
+                aim_end = std::max(aim_end, r.done_ns);
+                if (aim_left == 0 && trace)
+                    std::fprintf(stderr, "strata float: aim-landed %s %lld of %lld read %.1f ms mask %.1f ms rounds %lld\n",
+                                 lang.c_str(), (long long) aim_landed, (long long) aim_q,
+                                 (double) (int64_t) (aim_end - aim_t0) / 1e6, (double) (int64_t) (now_ns() - aim_t0) / 1e6,
+                                 (long long) (rounds - aim_round));
+            }
+        }
+        const float dec = (float) std::pow(0.5, (double) rows / half);
+        for (size_t i = 0; i < D.size(); ++i) D[i] = D[i] * dec + dem[i];
+        bool burst = false;   // C1: this round pairs by Ds
+        if (burst_on) {
+            const float decs = (float) std::pow(0.5, (double) rows / b_half);
+            for (size_t i = 0; i < Ds.size(); ++i) Ds[i] = Ds[i] * decs + dem[i];
+            if (rows > 4 * kRound) {
+                b_left = 0;
+            } else if (rows > 0 && mass > 0.0) {
+                const double k = kept / mass;
+                if (kbar >= 0.0 && k < kbar - b_delta) {
+                    if (b_left == 0) ++bursts;
+                    b_left = b_rounds;
+                }
+                const double w = std::pow(0.5, (double) rows / b_khalf);
+                kbar = kbar < 0.0 ? k : kbar * w + k * (1.0 - w);
+            }
+            if (b_left > 0) {
+                burst = true;
+                --b_left;
+            }
+        }
+        if (reserve_on && rows > 0 && rows <= 4 * kRound) {   // C2: a prompt read moves neither Dd nor P
+            const float decp = (float) std::pow(0.5, (double) rows / r_half);
+            for (size_t i = 0; i < Dd.size(); ++i) {
+                Dd[i] = Dd[i] * dec + dem[i];
+                P[i] = std::max(P[i] * decp, Dd[i]);
+            }
+        }
+        // E7: aim at the table of the request's language.  D takes the table's mass at the EMA's steady state, so the
+        // later rounds keep the new set until the request's own demand moves it.  The table's prefix missing from the
+        // arena is read into the empty slots, then into the slots of the extras of least D (never the base, an expert
+        // the VRAM tier holds or copies, or a read in flight).  No credit: one batch a switch, this round's pairs only.
+        bool aimed = false;
+        if (!aim_to.empty()) {
+            const Table& t = tables.at(aim_to);
+            const float steady = (float) (half / std::log(2.0));
+            for (int64_t l = 0; l < L; ++l)
+                for (size_t i = 0; i < t.ids[(size_t) l].size(); ++i)
+                    D[(size_t) (l * NE + t.ids[(size_t) l][i])] = t.mass[(size_t) l][i] * steady;
+            int64_t a_queued = 0, a_evicted = 0;
+            if (budget > 0.0) {
+                // no window or prompt chunk, on any stream, still reads a slot this aim empties and reads into
+                if (cudaDeviceSynchronize() != cudaSuccess) {
+                    err = "the float extras: the device fence before an aim failed";
+                    return false;
+                }
+                aimed = true;
+                std::fill(aim_rd.begin(), aim_rd.end(), 0);   // the older aim's reads still out count as pair reads
+                aim_left = aim_landed = 0;
+                aim_round = rounds;
+                aim_t0 = aim_end = now_ns();
+                std::vector<uint8_t> hold((size_t) (L * NE), 0), want((size_t) NE, 0);
+                for (int64_t i = 0; res != nullptr && i < L * NE; ++i) hold[(size_t) i] = res[i] >= 0 ? 1 : 0;
+                for (const auto& pr : vram_busy)
+                    if (pr.first >= 0 && pr.first < L * NE) hold[(size_t) pr.first] = 1;
+                std::vector<int32_t> in;
+                std::vector<std::pair<float, int32_t>> out;   // (D, slot); an empty slot -1
+                for (int64_t l = 0; l < L; ++l) {
+                    const std::vector<int32_t>& ids = t.ids[(size_t) l];
+                    const size_t k = std::min(ids.size(), (size_t) std::max<int64_t>(0, extras));
+                    std::fill(want.begin(), want.end(), 0);
+                    in.clear();
+                    out.clear();
+                    for (size_t i = 0; i < k; ++i) {
+                        want[(size_t) ids[i]] = 1;
+                        if (src->slot_of(l, ids[i]) < 0 && !busy[(size_t) (l * NE + ids[i])]) in.push_back(ids[i]);
+                    }
+                    if (in.empty()) continue;
+                    for (int64_t sl = 0; sl < S; ++sl) {
+                        const int32_t x = src->expert_at(l, sl);
+                        if (x < 0) {
+                            if (!reserved[(size_t) (l * S + sl)]) out.emplace_back(-1.0f, (int32_t) sl);
+                            continue;
+                        }
+                        const size_t i = (size_t) (l * NE + x);
+                        if (base[i] || want[(size_t) x] || hold[i]) continue;
+                        out.emplace_back(D[i], (int32_t) sl);
+                    }
+                    std::sort(out.begin(), out.end());   // the empty slots first, then the least D (ties by slot)
+                    for (size_t i = 0; i < std::min(in.size(), out.size()); ++i) {
+                        const int32_t sl = out[i].second, x = src->expert_at(l, sl);
+                        if (x >= 0) {
+                            strata::kernels::expert_mask_live_set(l, x, false);
+                            src->float_evict(l, x);
+                            if (usage != nullptr) usage[(size_t) (l * NE + x)] = 0.0f;
+                            ++a_evicted;
+                        }
+                        if (src->float_read(l, in[i], sl)) {
+                            busy[(size_t) (l * NE + in[i])] = 1;
+                            reserved[(size_t) (l * S + sl)] = 1;
+                            aim_rd[(size_t) (l * NE + in[i])] = 1;
+                            ++aim_left;
+                            ++in_flight;
+                            ++a_queued;
+                        }
+                    }
+                }
+                aim_q = a_queued;
+            }
+            r_evicted += a_evicted;
+            r_queued += a_queued;
+            ++aims;
+            if (trace)
+                std::fprintf(stderr, "strata float: aim %s queued %lld evicted %lld (from %s, aim %lld)\n", aim_to.c_str(),
+                             (long long) a_queued, (long long) a_evicted, lang.empty() ? "the boot set" : lang.c_str(),
+                             (long long) aims);
+            lang = aim_to;
+            aim_to.clear();
+        }
+        if (budget > 0.0 && !aimed) {
+            const double bud = burst ? budget * b_capx : budget;
+            credit = std::min(credit + bud * (double) rows / 1000.0, std::max(1.0, 4.0 * bud * (double) kRound / 1000.0));
+            // C1: a burst round pairs by Ds at D's scale (an EMA's steady state is its rate x half / ln 2)
+            const float* dt = burst ? Ds.data() : D.data();
+            const float sc = burst ? (float) (half / b_half) : 1.0f;
+            double extra = ra > 0.0 && rows > 4 * kRound ? ra : 0.0;   // the read aim: this round only
+            const size_t np = burst ? (size_t) b_pairs : extra > 0.0 ? (size_t) 64 : kPairs;
+            std::vector<uint8_t> vb;
+            if (!vram_busy.empty()) {
+                vb.assign((size_t) (L * NE), 0);
+                for (const auto& pr : vram_busy)
+                    if (pr.first >= 0 && pr.first < L * NE) vb[(size_t) pr.first] = 1;
+            }
+            struct Pair { float gain; int32_t layer, in, out, slot; };
+            std::vector<Pair> pairs;
+            std::vector<std::pair<float, int32_t>> cin, cout;   // (demand, expert), (demand, slot); an empty slot -1
+            std::vector<std::pair<float, int32_t>> rk;          // C2: (P, index into cout)
+            for (int64_t l = 0; l < L; ++l) {
+                const float* d = dt + l * NE;
+                cin.clear();
+                cout.clear();
+                for (int64_t e = 0; e < NE; ++e)
+                    if (src->slot_of(l, e) < 0 && !busy[(size_t) (l * NE + e)]) cin.emplace_back(d[e] * sc, (int32_t) e);
+                for (int64_t sl = 0; sl < S; ++sl) {
+                    const int32_t x = src->expert_at(l, sl);
+                    if (x < 0) {
+                        if (!reserved[(size_t) (l * S + sl)]) cout.emplace_back(-1.0f, (int32_t) sl);
+                        continue;
+                    }
+                    const size_t i = (size_t) (l * NE + x);
+                    if (base[i] || (res != nullptr && res[i] >= 0) || (!vb.empty() && vb[i])) continue;
+                    float so = d[x] * sc;
+                    if (burst && b_guard > 0.0) so = std::max(so, (float) b_guard * D[i]);   // C1 guard
+                    if (bp > 0.0 && boot[i]) so = std::max(so, (float) bp);                  // the boot prior
+                    cout.emplace_back(so, (int32_t) sl);
+                }
+                if (reserve_on && r_n > 0) {   // C2: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P)
+                    rk.clear();
+                    for (size_t j = 0; j < cout.size(); ++j) {
+                        const int32_t x = src->expert_at(l, cout[j].second);
+                        const float lift = x < 0 ? 0.0f : (float) r_kappa * P[(size_t) (l * NE + x)] - cout[j].first;
+                        if (lift > 0.0f) rk.emplace_back(lift, (int32_t) j);
+                    }
+                    const size_t r = std::min(rk.size(), (size_t) r_n);
+                    std::partial_sort(rk.begin(), rk.begin() + (std::ptrdiff_t) r, rk.end(), std::greater<>());
+                    for (size_t j = 0; j < r; ++j) cout[(size_t) rk[j].second].first += rk[j].first;
+                }
+                const size_t k = std::min({np, cin.size(), cout.size()});
+                if (k == 0) continue;
+                std::partial_sort(cin.begin(), cin.begin() + (std::ptrdiff_t) k, cin.end(),
+                                  [](const auto& a, const auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+                std::partial_sort(cout.begin(), cout.begin() + (std::ptrdiff_t) k, cout.end(),
+                                  [](const auto& a, const auto& b) { return a.first < b.first || (a.first == b.first && a.second < b.second); });
+                for (size_t i = 0; i < k; ++i) {
+                    const float din = cin[i].first, dout = std::max(0.0f, cout[i].first);
+                    if (din <= dout * 1.25f + 0.5f) break;
+                    pairs.push_back({din - dout, (int32_t) l, cin[i].second, src->expert_at(l, cout[i].second), cout[i].second});
+                }
+            }
+            std::sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.gain > b.gain; });
+            for (const Pair& pr : pairs) {
+                if (credit + extra < 1.0) break;
+                if (pr.out >= 0) {
+                    if (burst) {   // C1: the slow D keeps the new extra once the burst ends
+                        float& di = D[(size_t) (pr.layer * NE + pr.in)];
+                        di = std::max(di, D[(size_t) (pr.layer * NE + pr.out)]);
+                    }
+                    strata::kernels::expert_mask_live_set(pr.layer, pr.out, false);
+                    src->float_evict(pr.layer, pr.out);
+                    if (usage != nullptr) usage[(size_t) (pr.layer * NE + pr.out)] = 0.0f;
+                    ++r_evicted;
+                }
+                if (src->float_read(pr.layer, pr.in, pr.slot)) {
+                    busy[(size_t) (pr.layer * NE + pr.in)] = 1;
+                    reserved[(size_t) (pr.layer * S + pr.slot)] = 1;
+                    ++in_flight;
+                    ++r_queued;
+                }
+                if (extra >= 1.0)
+                    extra -= 1.0;
+                else
+                    credit -= 1.0;
+            }
+        }
+        landed += r_landed;
+        failed += r_failed;
+        evicted += r_evicted;
+        queued += r_queued;
+        if (!strata::kernels::expert_mask_live_upload(stream, err)) return false;
+        if (aimed && cudaDeviceSynchronize() != cudaSuccess) {   // the new mask is on the device before any stream runs
+            err = "the float extras: the device fence after an aim failed";
+            return false;
+        }
+        if (trace)
+            std::fprintf(stderr, "strata float: round %lld pos %lld rows %lld kept %.4f (all %.4f) landed %lld failed %lld "
+                                 "evicted %lld queued %lld in flight %lld vram-out %lld (total landed %lld failed %lld evicted %lld vram-out %lld)\n",
+                         (long long) rounds, (long long) pos, (long long) rows, mass > 0.0 ? kept / mass : 1.0,
+                         mass_sum > 0.0 ? kept_sum / mass_sum : 1.0, (long long) r_landed, (long long) r_failed,
+                         (long long) r_evicted, (long long) r_queued, (long long) in_flight, (long long) r_vram_out,
+                         (long long) landed, (long long) failed, (long long) evicted, (long long) vram_out);
+        if (trace && burst)
+            std::fprintf(stderr, "strata float: burst-round %lld left %lld kbar %.4f (bursts %lld)\n", (long long) rounds,
+                         (long long) b_left, kbar, (long long) bursts);
+        return true;
+    }
+};
+
 #if defined(STRATA_USE_HIP) && defined(_WIN32)
 static int engine_main(int argc, char** argv) {   // main() is at the end of this file (#3431)
 #else
@@ -3641,6 +4233,7 @@ int main(int argc, char** argv) {
         else if (a == "--turn-token") o.turn_token = std::atoll(next("--turn-token"));
         else if (a == "--tail-role-token") o.tail_role_token = std::atoll(next("--tail-role-token"));
         else if (a == "--short-read") o.short_read = std::max(0LL, std::atoll(next("--short-read")));
+        else if (a == "--float-extras") o.float_extras = std::max(0LL, std::atoll(next("--float-extras")));
         else if (a == "--prefill-head-alias") o.prefill_head_alias = true;
         else if (a == "--pipeline-windows") o.pipeline_windows = std::max(0, std::min(2, std::atoi(next("--pipeline-windows"))));
         else if (a == "--suffix-draft") o.suffix_draft = std::max(0, std::atoi(next("--suffix-draft")));
@@ -5941,6 +6534,18 @@ int main(int argc, char** argv) {
         // file).  `--expert-cache 0` used to take the count the profile was built for; the profile now ranks
         // every pair (issue #46: a card that holds more than the old 8,000 used to stop there), so it means auto.
         if (o.expert_cache == 0) o.expert_cache = -1;
+        // STRATA_EXPERT_MASK: the router never picks a masked-out expert, and the expert arena does not hold it.
+        // So no tier fills one from the profile.
+        if (strata::kernels::expert_mask_on() && g.n_expert == 512) {
+            const size_t before = profile.size();
+            profile.erase(std::remove_if(profile.begin(), profile.end(),
+                                         [](const std::pair<int32_t, int32_t>& p) {
+                                             return !strata::kernels::expert_mask_allows(p.first, p.second);
+                                         }),
+                          profile.end());
+            std::fprintf(stderr, "strata generate: STRATA_EXPERT_MASK: %zu of the %zu profile pairs dropped\n",
+                         before - profile.size(), before);
+        }
         // Multi-GPU: STRATA_PEER_HOT=<f> gives the peer card a share f of the HOT pairs, so both cards
         // compute routed experts every layer (the primary alone did ~25 of ~30 per layer-window).  Of the first
         // STRATA_PEER_HOT_AT (default 8700, ~ the primary's slots) ranks, every pair with floor((r+1)f) > floor(rf)
@@ -7495,6 +8100,8 @@ int main(int argc, char** argv) {
     }
     strata::core::ArenaExpertSource arena_src;
     strata::core::ExpertSource* srcp = nullptr;
+    FloatTier ftier;
+    std::vector<uint8_t> float_base_bits, float_keep;   // STRATA_FLOAT_BASE and the boot table, for ftier
     // #4846 (owner 11-01): the arena first, and when the RAM is still short after the wait and the give-back, the --mmap-experts source
     // for this run (o.mmap_experts is set here, before anything below sizes the experts' tier from it; nothing was sized for the arena
     // by now: the PLE table's lock, priced against it, was just given back).  A hand-set `--ple-io ram` and a shared arena file are kept
@@ -7735,6 +8342,36 @@ int main(int argc, char** argv) {
                 ple_lock_by_policy = false;   // (given back: the conversation cache's give-back has nothing left to do)
                 return held;
             };
+        if (strata::kernels::expert_mask_on() && g.n_expert == 512) {   // the arena holds the routable experts only
+            std::vector<uint8_t> keep((size_t) (g.n_layers * g.n_expert));
+            for (int64_t l = 0; l < g.n_layers; ++l)
+                for (int64_t e = 0; e < g.n_expert; ++e)
+                    keep[(size_t) (l * g.n_expert + e)] = strata::kernels::expert_mask_allows(l, e) ? 1 : 0;
+            //  float extras: STRATA_FLOAT_BASE names the base experts; every layer gets base + --float-extras
+            // slots.  STRATA_EXPERT_MASK is the boot set: the base and the first extras.
+            const char* fb = std::getenv("STRATA_FLOAT_BASE");
+            if (fb != nullptr && *fb != '\0' && o.float_extras > 0 && !multi_gpu) {
+                strata::kernels::expert_mask_read(fb, g.n_layers, float_base_bits);
+                int64_t slots = 0;
+                for (int64_t l = 0; l < g.n_layers; ++l) {
+                    int64_t nb = 0;
+                    for (int64_t e = 0; e < g.n_expert; ++e) {
+                        const size_t i = (size_t) (l * g.n_expert + e);
+                        if (float_base_bits[i] == 0) continue;
+                        ++nb;
+                        if (keep[i] == 0) {
+                            std::fprintf(stderr, "strata generate: STRATA_FLOAT_BASE: layer %lld expert %lld is not in "
+                                                 "STRATA_EXPERT_MASK (the boot set holds the base)\n", (long long) l, (long long) e);
+                            return 1;
+                        }
+                    }
+                    slots = std::max(slots, nb + o.float_extras);
+                }
+                arena_src.set_float_slots(slots);
+                float_keep = keep;
+            }
+            arena_src.set_keep(std::move(keep));
+        }
         strata::core::pin_reserve_take();
         arena_src.fall_back_when_ram_short = ram_fallback_ok && !ram_fallback_failed;
         arena_src.notices_on_stdout = o.serve;   // #5327: the RAM notices also on stdout in --serve mode only
@@ -7808,8 +8445,35 @@ int main(int argc, char** argv) {
         if (!arena_src.ram_warning().empty())   // #633: said before the load's numbers, which it explains
             std::fprintf(stderr, "strata generate: WARNING: %s\n", arena_src.ram_warning().c_str());
         std::fprintf(stderr, "strata generate: expert arena: %s\n", arena_src.note().c_str());
+        if (!float_keep.empty()) {
+            if (arena_src.float_slots() == 0) {
+                std::fprintf(stderr, "strata generate: STRATA_FLOAT_BASE: off - the mask arena is not in force "
+                                     "(it needs the GGUF experts)\n");
+            } else if (!strata::kernels::expert_mask_live_init(g.n_layers, float_keep, err)) {
+                std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                return 1;
+            } else {
+                ftier.init(&arena_src, g.n_layers, g.n_expert, std::move(float_base_bits));
+                if (ftier.bp > 0.0) ftier.boot = float_keep;   // the boot prior's bits: base + boot extras
+                std::fprintf(stderr, "strata generate: float extras: %lld slots a layer, %lld extras over the base, "
+                                     "%g swaps a 1000 tokens, demand half-life %g tokens\n",
+                             (long long) ftier.S, (long long) o.float_extras, ftier.budget, ftier.half);
+                const char* float_tables = std::getenv("STRATA_FLOAT_TABLES");   // E7: the language tables
+                if (float_tables != nullptr && *float_tables != '\0') {
+                    if (!ftier.load_tables(float_tables, o.float_extras, err)) {
+                        std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                        return 1;
+                    }
+                    std::string names;
+                    for (const auto& kv : ftier.tables) names += " " + kv.first;
+                    std::fprintf(stderr, "strata generate: the float extras' language tables:%s (an aim takes the first "
+                                         "%lld of a layer)\n", names.c_str(), (long long) o.float_extras);
+                }
+            }
+            float_keep.clear();
+        }
         std::fprintf(stderr, "strata generate: loaded %.2f GiB at %.2f GiB/s\n",
-                     (double) strata::kernels::cpu::expert_layout().total / (1024.0 * 1024 * 1024),
+                     (double) arena_src.arena_bytes() / (1024.0 * 1024 * 1024),
                      arena_src.load_gib_per_second());
         // A rate under ~0.2 GiB/s is not the hardware.  Task Scheduler / service contexts throttle this
         // read+fill about 24x (measured 0.05 vs 1.42 GiB/s for the same binary, args and cache state; the
@@ -13155,7 +13819,7 @@ int main(int argc, char** argv) {
                 const float* u = drive.d.usage.data() + l * g.n_expert;
                 const int32_t* r = host_res.data() + l * g.n_expert;
                 for (int32_t e = 0; e < (int32_t) g.n_expert; ++e) {
-                    if (r[e] < 0) { if (u[e] >= 2.0f && !(peer.valid() && peer.has(l, e)) && !(remote_opt && remote_opt->owns(l, e)) && !helper_holds(l, e) && !(fetched && srcp->pinned(l, e))) cand.emplace_back(u[e], e); }
+                    if (r[e] < 0) { if (u[e] >= 2.0f && srcp->holds(l, e) && !(peer.valid() && peer.has(l, e)) && !(remote_opt && remote_opt->owns(l, e)) && !helper_holds(l, e) && !(fetched && srcp->pinned(l, e))) cand.emplace_back(u[e], e); }
                     else vict.emplace_back(u[e], e);
                 }
                 if (cand.empty() || vict.empty()) continue;
@@ -13437,7 +14101,7 @@ int main(int argc, char** argv) {
                 const float* u = a_usage.data() + l * g.n_expert;
                 const int32_t* r = a_res.data() + l * g.n_expert;
                 for (int32_t e = 0; e < (int32_t) g.n_expert; ++e) {
-                    if (r[e] < 0) { if (u[e] >= 2.0f && !helper_holds(l, e)) cand.emplace_back(u[e], e); }
+                    if (r[e] < 0) { if (u[e] >= 2.0f && srcp->holds(l, e) && !helper_holds(l, e)) cand.emplace_back(u[e], e); }
                     else vict.emplace_back(u[e], e);
                 }
                 if (cand.empty() || vict.empty()) continue;
@@ -13975,7 +14639,9 @@ int main(int argc, char** argv) {
                         (long long) slots_primary, (long long) mib_primary,
                         o.spec, o.mtp_max_t,
                         o.suffix_draft, (long long) (free_b >> 20), cvec_summary.c_str(),
-                        (long long) ((o.mmap_experts ? src.resident_bytes() : strata::kernels::cpu::expert_layout().total) >> 20),
+                        (long long) ((o.mmap_experts ? src.resident_bytes()
+                                      : srcp == &arena_src ? arena_src.arena_bytes()
+                                                           : strata::kernels::cpu::expert_layout().total) >> 20),
                         pool.workers(), o.pcie_frac,
                         o.spec_min_p, (long long) o.conversation_cache_mib, o.conversation_cache_slots,
                         (long long) o.conversation_cache_min_free_mib, (long long) o.conversation_cache_min_tokens,
@@ -14094,6 +14760,13 @@ int main(int argc, char** argv) {
         const int S_mtp_narrow = o.draft_auto ? std::min(S_mtp_wide, std::max(2, o.draft_mtp_spec)) : S_mtp_wide;
         int S_mtp = S_mtp_wide;   // this request's (set when it starts)
         int S_look = S;   // --draft auto: the widest window a prompt-lookup draft may make for this request (the MTP requests keep the MTP's width, as without DFlash2)
+        //  float extras: a round before a window (FloatTier).  One GPU, and no async adaptive job reads the arena.
+        auto float_round = [&](int64_t pos, std::string& e) -> bool {
+            if (!ftier.on() || (ajob && astate != AState::Idle) || multi_gpu || peer.valid() || remote_opt || o.batch != 0)
+                return true;
+            return ftier.round(pos, host_res.empty() ? nullptr : host_res.data(), pending,
+                               drive.d.usage.empty() ? nullptr : drive.d.usage.data(), ver.stream(), e);
+        };
         if (use_mtp && S_mtp < S) mtp.set_max_drafts(S_mtp - 1);
         // --pipeline-windows 2 loads the drafter with 8 rows: the serial loop's chain keeps its own length
         else if (use_mtp && mtp.max_t() > S_mtp) mtp.set_max_drafts(S_mtp - 1);
@@ -15829,6 +16502,10 @@ int main(int argc, char** argv) {
             // a parked conversation holding it stays parked) and a later request that resumes from it does not park the
             // branch it leaves: N queries cost one prefix, not N.  Absent = as before.
             int64_t req_pin = 0;
+            //  extras=<lang>: the request's language (the server's guess from the last human turn).  With
+            // STRATA_FLOAT_TABLES the float extras aim at that table before the prompt is read; an unknown one, or no
+            // key, keeps them.
+            std::string req_extras;
             // tuning keys (setup's calibration measures settings without restarting the engine): the PCIe share of
             // the missed experts and the draft-probability floor, for this request only
             double req_pcie_frac = o.pcie_frac, req_spec_min_p = o.spec_min_p;
@@ -15859,6 +16536,7 @@ int main(int argc, char** argv) {
                     else if (key == "ckpt") req_ckpt = std::atoi(tok.c_str() + eq + 1) != 0;
                     else if (key == "prefill") req_prefill_only = std::atoi(tok.c_str() + eq + 1) != 0;
                     else if (key == "pin") req_pin = std::max<long long>(0, std::atoll(tok.c_str() + eq + 1));
+                    else if (key == "extras") req_extras = tok.substr(eq + 1);
                     else if (key == "temperature") req_temperature = fv;
                     else if (key == "top_p") req_top_p = fv;
                     else if (key == "top_k") req_top_k = std::atoi(tok.c_str() + eq + 1);
@@ -16054,6 +16732,13 @@ int main(int argc, char** argv) {
             bool bad = false;
             for (int64_t t : ids) bad = bad || t < 0 || t >= n_vocab;
             if (bad) { std::printf("ERR a token id is outside the vocabulary\n"); continue; }
+            if (!req_extras.empty() && ftier.aim(req_extras)) {   // a round now, between requests
+                std::string fe;   // a round its guards skip keeps the aim for the next one
+                if (!float_round(0, fe)) {
+                    std::printf("ERR the float extras: %s\n", fe.c_str());
+                    return 1;
+                }
+            }
             std::array<int64_t, 3> remote_before{};
             std::array<int64_t, 3> launches_before{};
             std::array<uint64_t, 3> compact_before{}, full_before{};
@@ -16983,6 +17668,7 @@ int main(int argc, char** argv) {
                     drive.d.layers = 0;
                     drive.d.experts = 0;
                     drive.d.failed = false;
+                    if (!float_round(q, e)) return false;
                     if (!ver.run(T, win.data(), q, win_pool_fn, win_pool_user, outw.data(), e) || drive.d.failed) {
                         if (drive.d.failed && drive.d.fail) e = drive.d.fail;
                         return false;
@@ -18163,6 +18849,7 @@ int main(int argc, char** argv) {
                 if (fol_next < fol_sets.size() && !fol_sets[fol_next].empty()) fol = &fol_sets[fol_next];
                 ++fol_next;
             }
+            int eos_floor_n = 0;   // STRATA_EOS_MIN: the end tokens this request did not emit
 #if defined(STRATA_USE_HIP)
             // on by default (HIP, where it was measured: 4 x R9700, Qwen3.8-Flash-Next IQ3_S, 0 of 16 continuations fell back to the older
             // checkpoint against 4 of 16 without it, #4677); STRATA_SERVE_STOP_BOUND=0 turns it off
@@ -18724,6 +19411,8 @@ int main(int argc, char** argv) {
                         if (mtp.chain_poll(err) < 0) return die(err);
                     if (chain_kind != 0 && !B.launched && !B.made) B = PW{};
                     chain_kind = 0;
+                    eos_floor_n += eos_floor_apply(V1(A), 0, A.T, A.tok + 1, outp.data(), o.eos_ids,
+                                                   eos_floor().k - eos_floor_n, A.p, req_bias);
                     int a = 0;
                     while (a < A.T - 1 && A.tok[a + 1] == outp[(size_t) a]) ++a;
 #if defined(STRATA_USE_HIP)
@@ -18749,6 +19438,7 @@ int main(int argc, char** argv) {
                         ++produced_n;
                         if (o.suffix_draft > 0) sfx.append(outp[(size_t) i]);
                         eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outp[(size_t) i]) != o.eos_ids.end();
+                        if (eos && eos_log_on()) log_eos(V1(A), i, A.T, a, A.p, outp[(size_t) i], i + 1 < A.T ? A.tok[i + 1] : -1);
                     }
                     std::fflush(stdout);
                     if (nf) finish = "nonfinite";
@@ -19197,6 +19887,10 @@ int main(int argc, char** argv) {
                         if (file_left > 0) { --file_left; src.replace_resident(x.layer, x.in, x.out); }
                     }
                 }
+                if (!float_round(p, err)) {
+                    std::printf("ERR the float extras: %s\n", err.c_str());
+                    return 1;
+                }
                 if (!adapt_tick(false)) {   // --adapt-async: the round in flight moves on a step when it can
                     std::printf("ERR an adaptive refill failed\n");
                     return 1;
@@ -19249,6 +19943,8 @@ int main(int argc, char** argv) {
                         if (f) std::fclose(f);
                     }
                 }
+                eos_floor_n += eos_floor_apply(ver, merged ? T - 1 : 0, T, window.data() + 1, outv.data(),
+                                               o.eos_ids, eos_floor().k - eos_floor_n, p, req_bias);
                 if (fol != nullptr) {   // STRATA_FOLLOW: the forced continuation stands in for the argmax (row i answers continuation index produced_n + i)
                     for (int i = 0; i < T; ++i) {
                         const int64_t fi = produced_n + i - (merged ? T - 1 : 0);
@@ -19344,6 +20040,7 @@ int main(int argc, char** argv) {
                     if (sfx_on) sfx.append(outv[(size_t) i]);
                     if (o.lookup_chain > 0) extra_sources_append(&outv[(size_t) i], 1);
                     eos = std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) outv[(size_t) i]) != o.eos_ids.end();
+                    if (eos && eos_log_on()) log_eos(ver, i, T, a, p, outv[(size_t) i], i + 1 < T ? window[(size_t) i + 1] : -1);
                 }
                 std::fflush(stdout);
                 ++rounds;
@@ -20686,7 +21383,7 @@ int main(int argc, char** argv) {
                 const float* u = drive.d.usage.data() + l * g.n_expert;
                 const int32_t* r = host_res.data() + l * g.n_expert;
                 for (int32_t e = 0; e < (int32_t) g.n_expert; ++e) {
-                    if (r[e] < 0) { if (u[e] >= 2.0f && !helper_holds(l, e) && !(fetched && srcp->pinned(l, e))) cand.emplace_back(u[e], e); }
+                    if (r[e] < 0) { if (u[e] >= 2.0f && srcp->holds(l, e) && !helper_holds(l, e) && !(fetched && srcp->pinned(l, e))) cand.emplace_back(u[e], e); }
                     else vict.emplace_back(u[e], e);
                 }
                 if (cand.empty() || vict.empty()) continue;
