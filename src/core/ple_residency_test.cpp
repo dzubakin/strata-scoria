@@ -213,6 +213,36 @@ int main() {
         check(verdict(54ull * GiB, 8 * GiB, head4, true) == ArenaRamVerdict::FallBack, "54 GiB limit, 8 GiB to keep: the copy");
         check(verdict(std::numeric_limits<uint64_t>::max(), 0, head4, true) == ArenaRamVerdict::Load, "no limit: the arena");
     }
+    // a 22 GiB limit where the engine pinned 2.5-4.3 GiB before the arena (the KV copy, the staging buffers).  The arena
+    // and what the engine takes after it must fit the ROOM left in the limit, not the limit; the float arena is sized to both.
+    {
+        const uint64_t none = std::numeric_limits<uint64_t>::max(), head1 = GiB, after = GiB, slot = GiB / 16;
+        const uint64_t arena = 20ull * GiB + 470ull * (1ull << 20);   // live IQ2_XS with 10 extras: 20.46 GiB
+        const uint64_t room = 19ull * GiB;                            // 22 GiB less the 3 GiB held when the arena is checked
+        check(arena_room_need(arena, 0, after) == arena + after, "the room needs the arena and what comes after it");
+        check(arena_room_need(arena, 2 * GiB, after) == arena + 2 * GiB, "the RAM to keep counts when it is larger");
+        check(arena_ram_verdict(arena_hard_limit_need(arena, 0, head1, true), none, 22ull * GiB, true) == ArenaRamVerdict::Load,
+              "the 22 GiB limit alone admits the 20.46 GiB arena with 1 GiB of headroom (the OOM-killed start)");
+        check(arena_ram_verdict(arena_room_need(arena, 0, after), room, none, true) == ArenaRamVerdict::FallBack,
+              "the room left in it does not: the copy");
+        // the float arena: base 256 + 56 extras = 312 slots of 1/16 GiB asked, 4 GiB headroom, 1 GiB after it
+        const uint64_t lim = 22ull * GiB, head4 = 4 * GiB;
+        check(float_slots_for_limit(312, 257, slot, 0, lim, none, 0, head4, after) == 288, "the limit alone: (22 - 4) x 16 slots");
+        check(float_slots_for_limit(312, 257, slot, 0, lim, 18 * GiB + GiB / 2, 0, head4, after) == 280,
+              "the room binds: (18.5 - 1) x 16 slots");
+        check(float_slots_for_limit(312, 257, slot, 0, lim, 18 * GiB + GiB / 2 - 1, 0, head4, after) == 279, "one byte less: a slot less");
+        check(float_slots_for_limit(312, 257, slot, GiB / 32, lim, 18 * GiB + GiB / 2, 0, head4, after) == 279,
+              "the spare blob comes off the room");
+        check(float_slots_for_limit(312, 257, slot, 0, lim, 18 * GiB + GiB / 2, 2 * GiB, head4, after) == 264,
+              "the RAM to keep beside the arena when larger than the after-room");
+        check(float_slots_for_limit(270, 257, slot, 0, lim, 18 * GiB + GiB / 2, 0, head4, after) == 270, "what fits is kept as asked");
+        check(float_slots_for_limit(312, 257, slot, 0, lim, 16 * GiB + GiB / 2, 0, head4, after) == 0,
+              "the base and one extra do not fit: 0, the arena falls back as before");
+        check(float_slots_for_limit(312, 257, slot, 0, 20ull * GiB, none, 0, head4, after) == 0, "a limit under base + 1 + headroom: 0");
+        check(float_slots_for_limit(312, 257, slot, 0, none, none, 0, head4, after) == 312, "no limit: as asked");
+        check(float_slots_for_limit(312, 257, slot, 0, lim, GiB / 2, 0, head4, after) == 0, "a room under the after-room: 0");
+        check(float_slots_for_limit(312, 0, slot, 0, lim, 16 * GiB + GiB / 2, 0, head4, after) == 0, "no floor given: 0, not a guess");
+    }
     std::printf("ple_residency_test: %d checks passed\n", checks);
     return 0;
 }

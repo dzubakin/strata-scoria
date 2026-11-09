@@ -8368,6 +8368,18 @@ int main(int argc, char** argv) {
                     slots = std::max(slots, nb + o.float_extras);
                 }
                 arena_src.set_float_slots(slots);
+                // under a hard memory limit open() may size the extras down to what fits, the base kept.  The
+                // boot extras leave coldest first by the expert profile; one it does not rank goes before every
+                // ranked one, the higher expert id first.
+                std::vector<int32_t> drop_order(keep.size(), -1);
+                const int32_t unranked = (int32_t) profile.size() + (int32_t) g.n_expert;
+                for (size_t i = 0; i < keep.size(); ++i)
+                    if (keep[i] != 0 && float_base_bits[i] == 0) drop_order[i] = unranked + (int32_t) (i % (size_t) g.n_expert);
+                for (size_t r = 0; r < profile.size(); ++r) {
+                    const size_t i = (size_t) profile[r].first * (size_t) g.n_expert + (size_t) profile[r].second;
+                    if (i < drop_order.size() && drop_order[i] >= 0) drop_order[i] = (int32_t) r;
+                }
+                arena_src.set_float_fit(std::move(drop_order), slots - o.float_extras + 1);
                 float_keep = keep;
             }
             arena_src.set_keep(std::move(keep));
@@ -8377,6 +8389,13 @@ int main(int argc, char** argv) {
         arena_src.notices_on_stdout = o.serve;   // #5327: the RAM notices also on stdout in --serve mode only
         arena_src.ram_keep_bytes = o.ram_keep;
         arena_src.hard_limit_headroom_bytes = ram_fallback_headroom;
+        // the RAM the engine takes after the arena, checked in the room left under a hard limit (0.6-0.75 GiB measured
+        // on a 22 GiB group with a 17 GiB arena); STRATA_ARENA_AFTER_GIB changes the 1 GiB
+        arena_src.after_arena_bytes = [] {
+            const char* v = std::getenv("STRATA_ARENA_AFTER_GIB");
+            const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.0;
+            return (uint64_t) (gib * 1073741824.0);
+        }();
         if (o.ram_keep > 0)
             std::fprintf(stderr, "strata generate: --ram-keep-gib %.2f: the expert arena is used only if %.2f GiB of RAM stay available after it; "
                                  "otherwise the RAM copy of the hottest experts leaves %.2f GiB free (the larger of that and the %.0f GiB safety headroom, "
@@ -8445,6 +8464,22 @@ int main(int argc, char** argv) {
         if (!arena_src.ram_warning().empty())   // #633: said before the load's numbers, which it explains
             std::fprintf(stderr, "strata generate: WARNING: %s\n", arena_src.ram_warning().c_str());
         std::fprintf(stderr, "strata generate: expert arena: %s\n", arena_src.note().c_str());
+        if (!float_keep.empty() && arena_src.float_slots() > 0 && arena_src.float_slots() < arena_src.float_slots_asked()) {
+            // open() sized the float arena to the hard memory limit; the boot set lost the extras that did not fit,
+            // and no tier fills one of them from the profile
+            const int64_t asked = o.float_extras, cut = arena_src.float_slots_asked() - arena_src.float_slots();
+            o.float_extras -= cut;
+            float_keep = arena_src.kept();
+            profile.erase(std::remove_if(profile.begin(), profile.end(),
+                                         [&](const std::pair<int32_t, int32_t>& p) {
+                                             return float_keep[(size_t) p.first * (size_t) g.n_expert + (size_t) p.second] == 0;
+                                         }),
+                          profile.end());
+            std::fprintf(stderr, "strata generate: float sized to the cap: base %lld + %lld extras (asked for %lld: the memory "
+                                 "limit and the room left in it hold %lld slots a layer, STRATA_ARENA_AFTER_GIB %.2f)\n",
+                         (long long) (arena_src.float_slots() - o.float_extras), (long long) o.float_extras, (long long) asked,
+                         (long long) arena_src.float_slots(), (double) arena_src.after_arena_bytes / 1073741824.0);
+        }
         if (!float_keep.empty()) {
             if (arena_src.float_slots() == 0) {
                 std::fprintf(stderr, "strata generate: STRATA_FLOAT_BASE: off - the mask arena is not in force "

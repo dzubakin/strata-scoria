@@ -68,6 +68,7 @@ struct CgroupMemoryStat {
     uint64_t file_writeback = 0;
     bool valid = false;
     uint64_t file = 0;   ///< 149: memory.stat "file" (active + inactive page cache); 0 when not reported
+    uint64_t shmem = 0;  ///< memory.stat "shmem" (tmpfs and shared memory, counted in "file"); 0 when not reported
 };
 
 /// Calculate additional bytes under a finite cgroup limit after reclaiming the group's clean page cache, as
@@ -75,15 +76,22 @@ struct CgroupMemoryStat {
 /// inactive_file), less a low-watermark share the kernel keeps (min(half the clean cache, limit / 64)).  A process
 /// whose own reads (a GPU cache fill, a read-ahead) left gigabytes of active cache in its group was judged short of
 /// RAM before (149: 1.2 GiB "available" of a 32 GiB group, the file tier then switched to unbuffered reads).
+/// Shared memory is not page cache: "file" counts it, but it is reclaimable only to swap, as MemAvailable says (it
+/// keeps Shmem out).  The pinned host buffers live there (the KV copy, the staging buffers: 2.5-4.3 GiB at a start),
+/// so counting them as reclaimable let an arena through that the group could not hold (a 22 GiB group, the
+/// 20.46 GiB arena admitted next to the 2.5 GiB already pinned, the load OOM-killed).
 /// Returns false when the required memory.stat counters were unavailable.
 bool cgroup_available_bytes(uint64_t limit, const CgroupMemoryStat& stat, uint64_t& bytes);
 
 /// #633: the RAM this process can get.  `available`: MemAvailable (Windows: the available physical memory), lowered
 /// to the room under the tightest cgroup limit; `cgroup_limit`: that tightest limit itself (v2 memory.max of the group
-/// and its ancestors, or v1 memory.limit_in_bytes), ~0 when there is none - what a container can never exceed.
+/// and its ancestors, or v1 memory.limit_in_bytes), ~0 when there is none - what a container can never exceed;
+/// `cgroup_room`: what is left under those limits now, after what the groups already hold that cannot be reclaimed
+/// (~0 when there is no limit) - unlike `available`, MemAvailable plays no part in it.
 struct HostMemory {
     uint64_t available = 0;
     uint64_t cgroup_limit = ~uint64_t{0};
+    uint64_t cgroup_room = ~uint64_t{0};
     uint64_t commit = ~uint64_t{0};   ///< available Windows commit capacity; ~0 when not reported
 };
 
@@ -1308,6 +1316,19 @@ public:
     ///  float extras, BEFORE open() and with set_keep: every layer of the mask arena gets `slots` slots.  The
     /// kept experts fill the first ones; the rest start empty.  open() fails when a layer keeps more than `slots`.
     void set_float_slots(int64_t slots) { float_slots_ = slots; }
+    /// , BEFORE open() and with set_float_slots: let open() size the float arena to a hard memory limit.  When
+    /// the limit, or the room left in it, cannot hold `slots` slots a layer (float_slots_for_limit, ple_residency.hpp),
+    /// open() lowers them to the largest count that fits, not below `min_slots`, and drops the boot extras that no
+    /// longer fit: in each layer the kept experts with the highest `drop_order` (`layer * n_expert + expert`) go
+    /// first; an entry below 0 is a base expert and stays.  Only with fall_back_when_ram_short: nothing else changes.
+    void set_float_fit(std::vector<int32_t> drop_order, int64_t min_slots) {
+        float_order_ = std::move(drop_order);
+        float_min_slots_ = min_slots;
+    }
+    /// After open(): the slots a layer set_float_slots asked for (float_slots() is less when open() sized them down)
+    /// and the experts the arena holds (set_keep's table, without the dropped extras).
+    int64_t float_slots_asked() const { return float_slots_asked_; }
+    const std::vector<uint8_t>& kept() const { return keep_; }
     /// After open(): the slots a layer (0 = no float extras), the expert in a slot (-1 = empty), the slot of an
     /// expert (-1 = not in the arena).
     int64_t float_slots() const { return compact_ ? float_slots_ : 0; }
@@ -1377,6 +1398,11 @@ public:
     /// never sees stderr; the lines come before READY, which the server ignores).  Unset (a plain `generate` run): stderr only, so the token
     /// stream stays clean.  Set before `open`.
     bool notices_on_stdout = false;
+    /// the RAM the engine still takes after the arena (buffers allocated later, the page cache it reads through).  Under a hard
+    /// limit with the fallback allowed, the arena plus this (or the RAM to keep, when larger) must fit the room left in the limit now:
+    /// what was allocated before the arena (the pinned KV copy) is already charged there (ple_residency.hpp, arena_room_need).  0: the
+    /// arena alone.  Set before `open`.
+    uint64_t after_arena_bytes = 0;
     bool ram_short() const { return ram_short_; }
     /// #633: set by `open` when the RAM available is less than the arena needs (a recommendation; it still loads)
     const std::string& ram_warning() const { return ram_warning_; }
@@ -1420,6 +1446,9 @@ private:
     uint64_t arena_bytes_ = 0;
     // float extras: the slots a layer, the expert of each slot, and the I/O thread with its queue
     int64_t float_slots_ = 0;
+    int64_t float_slots_asked_ = 0;
+    int64_t float_min_slots_ = 0;
+    std::vector<int32_t> float_order_;   // set_float_fit: the drop order of the boot extras
     std::vector<int32_t> slot_expert_;
     struct FloatIo;
     FloatIo* float_io_ = nullptr;

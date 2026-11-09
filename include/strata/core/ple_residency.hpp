@@ -171,6 +171,34 @@ inline uint64_t arena_hard_limit_need(uint64_t base_need, uint64_t keep, uint64_
     return arena_need_with_keep(base_need, fallback_allowed ? (keep > headroom ? keep : headroom) : keep);
 }
 
+/// what the arena needs in the ROOM left under a hard limit now (HostMemory::cgroup_room): itself and `after`, the RAM the engine
+/// takes after it, or the RAM to keep when that is larger.  What the engine allocated before the arena (the pinned KV copy, the staging
+/// buffers) is charged to the group already, so the limit alone let an arena through that the group could not hold: a 22 GiB limit, a
+/// 20.46 GiB arena with 1 GiB of headroom passed it while 2.5 GiB was pinned, and the load was OOM-killed.
+inline uint64_t arena_room_need(uint64_t base_need, uint64_t keep, uint64_t after) {
+    return arena_need_with_keep(base_need, keep > after ? keep : after);
+}
+
+/// the float arena's slots a layer under a hard limit.  An arena of `s` slots is `s * slot_bytes` (one slot of every layer) plus
+/// `fixed` (the spare blob).  It must pass both checks with the fallback allowed: arena_hard_limit_need against `limit` and
+/// arena_room_need against `room` (~0: no such bound).  Returns `want` when it passes, else the largest count from `min_slots` (1 or
+/// more) up that does; 0 when not even `min_slots` does: the caller keeps `want`, and the arena falls back as before.
+inline int64_t float_slots_for_limit(int64_t want, int64_t min_slots, uint64_t slot_bytes, uint64_t fixed, uint64_t limit,
+                                     uint64_t room, uint64_t keep, uint64_t headroom, uint64_t after) {
+    if (want <= 0 || slot_bytes == 0) return want;
+    auto slots_in = [&](uint64_t total, uint64_t beside) -> int64_t {   // the slots that fit `total` with `beside` next to them
+        if (total == ~uint64_t{0}) return want;
+        if (total < beside || total - beside < fixed) return 0;
+        const uint64_t s = (total - beside - fixed) / slot_bytes;
+        return s > (uint64_t) want ? want : (int64_t) s;
+    };
+    const int64_t on_limit = slots_in(limit, keep > headroom ? keep : headroom);
+    const int64_t on_room = slots_in(room, keep > after ? keep : after);
+    const int64_t fit = on_limit < on_room ? on_limit : on_room;
+    if (fit >= want) return want;
+    return fit >= min_slots && min_slots > 0 ? fit : 0;
+}
+
 /// The headroom the RAM-copy fallback leaves free.  `env_headroom`: STRATA_RESIDENT_HEADROOM_GIB when it is set (wins, even below the safety headroom).
 inline uint64_t fallback_headroom(std::optional<uint64_t> env_headroom, uint64_t keep, uint64_t safety) {
     if (env_headroom) return *env_headroom;

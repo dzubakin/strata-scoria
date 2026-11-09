@@ -111,7 +111,10 @@ bool cgroup_available_bytes(uint64_t limit, const CgroupMemoryStat& stat, uint64
 
     // memory.stat's counters can race memory.current, so bound them to charged usage first.  The whole clean page
     // cache is reclaimable (149: MemAvailable counts active file pages too); the kernel keeps a low-watermark share.
-    uint64_t reclaimable = std::min(std::max(stat.file, stat.inactive_file), stat.current);
+    // "file" counts shared memory too, which only swap can reclaim (the pinned host buffers); inactive_file
+    // does not (shared memory sits on the anonymous lists).
+    const uint64_t page_cache = stat.file > stat.shmem ? stat.file - stat.shmem : 0;
+    uint64_t reclaimable = std::min(std::max(page_cache, stat.inactive_file), stat.current);
     reclaimable = stat.file_dirty >= reclaimable ? 0 : reclaimable - stat.file_dirty;
     reclaimable = stat.file_writeback >= reclaimable ? 0 : reclaimable - stat.file_writeback;
     reclaimable -= std::min(reclaimable / 2, limit / 64);
@@ -363,7 +366,7 @@ bool read_cgroup_memory_stat(const std::filesystem::path& path, uint64_t current
     std::ifstream input(path / "memory.stat");
     if (!input) return false;
 
-    bool inactive_file = false, file_dirty = false, file_writeback = false, file = false;
+    bool inactive_file = false, file_dirty = false, file_writeback = false, file = false, shmem = false;
     std::string line;
     while (std::getline(input, line)) {
         std::istringstream fields(line);
@@ -389,6 +392,10 @@ bool read_cgroup_memory_stat(const std::filesystem::path& path, uint64_t current
             if (file) return false;
             file = true;
             stat.file = value;
+        } else if (key == "shmem") {   // optional; the part of "file" that is not page cache
+            if (shmem) return false;
+            shmem = true;
+            stat.shmem = value;
         }
     }
     if (!input.eof() || !inactive_file || !file_dirty || !file_writeback) return false;
@@ -465,6 +472,7 @@ bool host_available_memory(HostMemory& m, const std::string& meminfo, const std:
                     if (!cgroup_available_bytes(cap, stat, cgroup_available)) return false;
                     bytes = std::min(bytes, cgroup_available);
                     m.cgroup_limit = std::min(m.cgroup_limit, cap);
+                    m.cgroup_room = std::min(m.cgroup_room, cgroup_available);
                 } catch (...) { return false; }
             }
             if (path == root) break;
@@ -483,6 +491,7 @@ bool host_available_memory(HostMemory& m, const std::string& meminfo, const std:
             if (limit_file >> cap && usage_file >> usage && cap < (1ull << 62)) {
                 bytes = std::min(bytes, usage < cap ? cap - usage : 0);
                 m.cgroup_limit = std::min(m.cgroup_limit, cap);
+                m.cgroup_room = std::min(m.cgroup_room, usage < cap ? cap - usage : 0);
             }
             if (path == mroot) break;
             path = path.parent_path();
@@ -5982,6 +5991,36 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
             return false;
         }
         if (from_gguf && !arena_mmap && shared_arena_file.empty()) {
+            //  (set_float_fit): under a hard limit the float arena takes the slots that the limit and the room left in
+            // it hold, the base kept; the boot extras that no longer fit leave the table, the coldest first
+            float_slots_asked_ = float_slots_;
+            if (float_slots_ > 0 && fall_back_when_ram_short && float_order_.size() == keep_.size()) {
+                detail::HostMemory hm;
+                if (detail::host_available_memory(hm) && hm.cgroup_limit != ~uint64_t{0}) {
+                    uint64_t slot_bytes = 0;   // one slot of every layer
+                    for (int64_t l = 0; l < n_layers; ++l) slot_bytes += lay.blob_bytes(l);
+                    const int64_t fit = float_slots_for_limit(float_slots_, float_min_slots_, slot_bytes, (uint64_t) blob,
+                                                              hm.cgroup_limit, hm.cgroup_room, ram_keep_bytes,
+                                                              hard_limit_headroom_bytes, after_arena_bytes);
+                    if (fit > 0 && fit < float_slots_) {
+                        std::vector<std::pair<int32_t, int64_t>> extras;   // a layer's kept extras: (drop order, expert)
+                        for (int64_t l = 0; l < n_layers; ++l) {
+                            extras.clear();
+                            int64_t n = 0;
+                            for (int64_t e = 0; e < n_expert; ++e) {
+                                const size_t i = (size_t) (l * n_expert + e);
+                                if (keep_[i] == 0) continue;
+                                ++n;
+                                if (float_order_[i] >= 0) extras.emplace_back(float_order_[i], e);
+                            }
+                            std::sort(extras.begin(), extras.end(), std::greater<>());
+                            for (size_t k = 0; n > fit && k < extras.size(); ++k, --n)
+                                keep_[(size_t) (l * n_expert + extras[k].second)] = 0;
+                        }
+                        float_slots_ = fit;
+                    }
+                }
+            }
             pad_.n_expert = n_expert;
             pad_.slot.assign(keep_.size(), -1);
             slot_expert_.assign(float_slots_ > 0 ? (size_t) (n_layers * float_slots_) : 0, -1);
@@ -6054,6 +6093,17 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
                           "--resident-budget-gib N keeps only the hottest experts in RAM",
                           (double) need / gib, (double) hm.cgroup_limit / gib);
             err = buf;
+            return false;
+        }
+        // and the room left in the limit now, where what the engine allocated before the arena is already charged
+        const uint64_t room_need = arena_room_need(load_want + (uint64_t) blob, ram_keep_bytes, after_arena_bytes);
+        if (fall_back_when_ram_short && hm.cgroup_limit != ~uint64_t{0} && hm.cgroup_room < room_need) {
+            std::snprintf(buf, sizeof buf, "it needs %.2f GiB (with the %.2f GiB the engine takes after it and the RAM to keep) and %.2f GiB is "
+                                           "left under this process's memory limit of %.2f GiB (the rest is held already: the pinned buffers, the KV copy)",
+                          (double) room_need / gib, (double) (room_need - (load_want + (uint64_t) blob)) / gib,
+                          (double) hm.cgroup_room / gib, (double) hm.cgroup_limit / gib);
+            err = buf;
+            ram_short_ = true;
             return false;
         }
         if (hm.available < need) {

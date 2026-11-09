@@ -545,6 +545,11 @@ void test_cgroup_memory_budget() {
     CgroupMemoryStat racy{4 * GiB, 1 * GiB, 0, 0, true, 9 * GiB};
     require(cgroup_available_bytes(32 * GiB, racy, bytes) && bytes == 32 * GiB - GiB / 2,
             "a file counter above memory.current escaped the bound");
+    // "file" counts shared memory (the pinned host buffers), which is not reclaimable: 9 GiB of "file", 8 of it
+    // shared memory, leaves 1 GiB of page cache, half of it kept (32 GiB / 64)
+    CgroupMemoryStat pinned_shmem{20 * GiB, 1 * GiB, 0, 0, true, 9 * GiB, 8 * GiB};
+    require(cgroup_available_bytes(32 * GiB, pinned_shmem, bytes) && bytes == 32 * GiB - (20 * GiB - GiB / 2),
+            "shared memory in \"file\" was counted as reclaimable page cache");
 
     const uint64_t max = std::numeric_limits<uint64_t>::max();
     CgroupMemoryStat large_counters{max, max, max - 1, max, true};
@@ -668,9 +673,16 @@ void test_host_memory() {
                               "\nfile_dirty 0\nfile_writeback 0\n");
     require(probe("0::/box\n") && m.available == 44 * GiB - 48 * GiB / 64 && m.cgroup_limit == 48 * GiB,
             "v2 limit, the active page cache credited");
+    // 8 GiB of that "file" is shared memory (pinned buffers): only the 4 GiB of page cache is credited, and the room
+    // left in the limit says the same with MemAvailable out of it
+    put("fs/box/memory.stat", "file " + std::to_string(12 * GiB) + "\ninactive_file " + std::to_string(4 * GiB) +
+                              "\nfile_dirty 0\nfile_writeback 0\nshmem " + std::to_string(8 * GiB) + "\n");
+    require(probe("0::/box\n") && m.available == 36 * GiB - 48 * GiB / 64 && m.cgroup_room == m.available &&
+                m.cgroup_limit == 48 * GiB,
+            "v2 limit, shared memory not credited, the room reported");
     put("fs/box/memory.stat", "inactive_file " + std::to_string(4 * GiB) + "\nfile_dirty 0\nfile_writeback 0\n");
     put("fs/box/memory.max", "max\n");
-    require(probe("0::/box\n") && m.available == 100 * GiB && m.cgroup_limit == ~0ull, "v2 max");
+    require(probe("0::/box\n") && m.available == 100 * GiB && m.cgroup_limit == ~0ull && m.cgroup_room == ~0ull, "v2 max");
     put("fs/box/memory.max", "48G\n");
     require(!probe("0::/box\n"), "v2 malformed limit accepted");
     fs::remove(t.path / "fs/box/memory.max");
@@ -681,7 +693,7 @@ void test_host_memory() {
     put("fs/memory/memory.limit_in_bytes", "9223372036854771712\n");   // the root: unlimited
     put("fs/memory/memory.usage_in_bytes", std::to_string(50 * GiB) + "\n");
     require(probe("12:cpu,cpuacct:/docker/abc\n4:memory:/docker/abc\n1:name=systemd:/docker/abc\n") &&
-            m.available == 22 * GiB && m.cgroup_limit == 32 * GiB, "v1 limit");
+            m.available == 22 * GiB && m.cgroup_limit == 32 * GiB && m.cgroup_room == 22 * GiB, "v1 limit");
     put("fs/memory/docker/abc/memory.limit_in_bytes", "9223372036854771712\n");
     require(probe("4:memory:/docker/abc\n") && m.available == 100 * GiB && m.cgroup_limit == ~0ull, "v1 unlimited");
     // a v1 group not visible here (another namespace): MemAvailable alone
