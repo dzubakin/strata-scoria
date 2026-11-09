@@ -506,6 +506,87 @@ struct PcieModel {
     }
 };
 
+/// STRATA_PCIE_ROWS=1|2 (opt-in): WHICH of a verify layer's missed experts the GPU reads over PCIe
+/// and, at =1, HOW MANY.  After Avalon's split dispatcher, ggml-cuda/moe-cache.cu moe_hosted_split.  A miss
+/// costs the CPU pool a part per distinct expert (its blob read from RAM) and a part per row (each token of the window
+/// that routes it), and every blob of a layer has one size, so the misses with the most rows are the ones to move:
+/// they go most rows first (equal rows: the later in routing order first, as the fixed share takes them).  =1 also
+/// sets the count: the prefix of that order that ends the layer's window soonest.  The candidates differ only by
+/// their rows, so Avalon's best one, best pair and one more while it gains are this order's prefixes (up to the
+/// GPU's 1.5 us a moved row).  The model, in us:
+///   CPU  s (2.0 + (55.8 d + 14.5 r) 8 / workers + 5.2 n)     d, r: the misses the CPU computes and their rows
+///   GPU  before = 23.3 + 2.97 r_vram, after = 66.4 + 1.5 r_moved, copy = blob bytes / link
+///        pcie mode 0 (DMA, beside the VRAM rows): max(before, 9.1 + n (11.4 + copy)) + after
+///        modes 1, 2 (the GPU reads the link after its VRAM rows, on the same stream): before + n copy + after
+///   window = max(CPU, GPU) for n = 0 .. the candidates (pinned blobs, at most the staging slots)
+/// The terms are Avalon's fit (moe-cache.cu:8876-8902: Ryzen 7 3800XT with 8 threads, 3-token MTP windows); the link
+/// is this card's probe (probe_pcie_h2d_gbps); s, this CPU against that fit, is measured here: each verify layer's
+/// CPU time from its plan to the end of its rows against the model's, a ratio of sums with forgetting.  Host only:
+/// no GPU stamps, so the captured graph stays the one without it (STRATA_PCIE_BALANCE's stamps unfuse its waits).
+/// Until s has kWarm + kCal layers, without a link reading, while a request names its own pcie_frac (`held`), and
+/// always at =2, the count is the fixed share's (or STRATA_PCIE_BALANCE's) and only the order is this one's.
+struct PcieRows {
+    int mode = 0;                             ///< 0 off, 1 the order and the count, 2 the order at the share's count
+    bool held = false;                        ///< a request's own pcie_frac: its count holds
+    bool logged = false;                      ///< the line that s is measured was printed
+    double link_bpus = 0.0;                   ///< the probed host->device link, bytes per microsecond (0: no reading)
+    double scale = 1.0;                       ///< s: the measured CPU time over the model's
+    double sum_meas = 0.0, sum_model = 0.0;   ///< s's sums (us), with forgetting
+    int64_t seen = 0;                         ///< CPU samples, the warm ones included
+    static constexpr int64_t kWarm = 500, kCal = 1000;
+    static constexpr double kCpuFixed = 2.0, kCpuExpert = 55.8, kCpuRow = 14.5, kCpuCopy = 5.2, kFitThreads = 8.0;
+    static constexpr double kGpuBefore = 23.3, kGpuRow = 2.97, kGpuAfter = 66.4, kGpuMovedRow = 1.5;
+    static constexpr double kCopyStart = 9.1, kCopyEach = 11.4;
+    /// The model's CPU time (us, before s) of `nd` distinct experts with `nr` rows beside `nc` PCIe copies.  The
+    /// expert and row terms are shared by the pool's workers, the fixed one and the copies' DRAM reads are not.
+    static double cpu_us(int nd, int nr, int nc, int workers) {
+        if (nd <= 0) return 0.0;
+        const double share = kFitThreads / (double) std::max(1, workers);
+        return kCpuFixed + (kCpuExpert * nd + kCpuRow * nr) * share + kCpuCopy * nc;
+    }
+    bool ready() const { return mode == 1 && !held && link_bpus > 0.0 && seen >= kWarm + kCal; }
+    /// Adds candidate `q` with `r` rows to the first `n` of `cand_q` / `cand_rows`, most rows first; at equal rows
+    /// the earlier added stays first.  Returns the new count.
+    static int insert(int* cand_q, int* cand_rows, int n, int q, int r) {
+        int at = n;
+        for (; at > 0 && cand_rows[at - 1] < r; --at) {
+            cand_q[at] = cand_q[at - 1];
+            cand_rows[at] = cand_rows[at - 1];
+        }
+        cand_q[at] = q;
+        cand_rows[at] = r;
+        return n + 1;
+    }
+    /// One verify layer's CPU part: `nd` experts with `nr` rows beside `nc` copies took `us`.
+    void sample(int nd, int nr, int nc, int workers, double us) {
+        if (nd <= 0 || !(us > 0.0)) return;
+        if (++seen <= kWarm) return;          // the first layers warm the caches
+        constexpr double lam = 0.999;         // ~1000 layers' memory: ~20 windows of a 48-layer model
+        const double mod = cpu_us(nd, nr, nc, workers);
+        sum_meas = lam * sum_meas + std::min(us, 20.0 * scale * mod);   // one stalled layer moves s by little
+        sum_model = lam * sum_model + mod;
+        if (sum_model > 0.0) scale = sum_meas / sum_model;
+    }
+    /// The count of a layer: `rows` its `nc` candidates' rows, most first; `dmiss` / `rmiss` the misses the CPU
+    /// would compute with none moved and their rows; `rvram` the rows the GPU computes from VRAM; `bytes` a blob.
+    int count(const int* rows, int nc, int dmiss, int rmiss, int rvram, double bytes, int pcie_mode, int workers) const {
+        const double before = kGpuBefore + kGpuRow * rvram;
+        const double copy = bytes / link_bpus;
+        double best = 0.0;
+        int best_n = 0, moved_rows = 0;
+        for (int n = 0; n <= nc; ++n) {
+            if (n > 0) moved_rows += rows[n - 1];
+            const double cpu = scale * cpu_us(dmiss - n, rmiss - moved_rows, n, workers);
+            const double landed = n == 0 ? before
+                                : pcie_mode == 0 ? std::max(before, kCopyStart + n * (kCopyEach + copy))
+                                                 : before + n * copy;
+            const double t = std::max(cpu, landed + kGpuAfter + kGpuMovedRow * moved_rows);
+            if (n == 0 || t < best - 1e-9) { best = t; best_n = n; }   // a move must end the window sooner
+        }
+        return best_n;
+    }
+};
+
 /// The adapter's own state.  One per session, reused every layer so the token path allocates nothing (P2.T10).
 struct ForesightSwap;
 
@@ -630,6 +711,7 @@ struct ExpertDispatch {
     GpuPlanSink* plan = nullptr;
     int pcie_num = 0;
     PcieModel pcie_model;          ///< Verifier::set_pcie_balance: the PCIe count from measured costs
+    PcieRows pcie_rows;            ///< STRATA_PCIE_ROWS: the misses with the most rows go over PCIe first (=1: the count too)
     int64_t pcie_experts = 0;      ///< distinct experts the GPU read over PCIe in verify windows
     /// #588: routed (token, expert) entries the GPU computed from outside its cache in verify windows: read over PCIe
     /// (--pcie-frac, kind 1) or on another GPU (kind 2).  In neither cache_hits nor cache_refused.

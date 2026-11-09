@@ -1048,10 +1048,40 @@ void test_replace_resident(bool pin) {
     std::cout << "replace_resident: pinned=" << pin << " exact_bytes=PASS\n";
 }
 
+void test_pcie_rows() {
+    using strata::core::PcieRows;
+    // The dispatcher adds the misses later in routing order first.
+    int cq[8], cr[8], n = 0;
+    const int arrive_q[5] = {4, 3, 2, 1, 0}, arrive_r[5] = {1, 3, 1, 3, 2}, want_q[5] = {3, 1, 0, 4, 2};
+    for (int i = 0; i < 5; ++i) n = PcieRows::insert(cq, cr, n, arrive_q[i], arrive_r[i]);
+    require(n == 5, "pcie rows: 5 candidates");
+    for (int i = 0; i < 5; ++i)
+        require(cq[i] == want_q[i], "pcie rows: place " + std::to_string(i) + " holds q" + std::to_string(cq[i]) +
+                                        ", want q" + std::to_string(want_q[i]));
+
+    PcieRows pr;
+    pr.mode = 1;
+    pr.link_bpus = 1000.0;
+    require(!pr.ready(), "pcie rows: not ready before kWarm + kCal samples");
+    pr.seen = PcieRows::kWarm + PcieRows::kCal;
+    require(pr.ready(), "pcie rows: ready after kWarm + kCal samples");
+    // 3 misses with 5, 1, 1 rows and 10 VRAM rows on 8 workers.  A copy takes 20 us after the VRAM rows (mode 1).
+    // Moving 0..3: CPU 270.9, 147.8, 82.7, 0 us; GPU 119.4, 146.9, 168.4, 189.9 us.  One move ends the window soonest.
+    const int rows[3] = {5, 1, 1};
+    require(pr.count(rows, 3, 3, 7, 10, 20000.0, 1, 8) == 1, "pcie rows: the miss with 5 rows moves alone");
+    require(pr.count(rows, 3, 3, 7, 10, 400000.0, 1, 8) == 0, "pcie rows: a 400 us copy moves nothing");
+    pr.held = true;
+    require(!pr.ready(), "pcie rows: a request's own pcie_frac holds the count");
+    pr.held = false;
+    pr.mode = 2;
+    require(!pr.ready(), "pcie rows: mode 2 keeps the share's count");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
+        test_pcie_rows();
         test_complement_plan();
         test_resident_lend_region();
         test_split_lend_regions();

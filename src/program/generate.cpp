@@ -5414,6 +5414,53 @@ int main(int argc, char** argv) {
         const char* e = std::getenv("STRATA_PCIE_BALANCE");
         return !pcie_given && native_pack && !multi_gpu && o.batch <= 0 && e != nullptr && std::strcmp(e, "1") == 0;
     };
+    // STRATA_PCIE_ROWS=1|2 (opt-in; PcieRows in expert_source.hpp): a verify layer's misses with the
+    // most rows go over PCIe first; =1 also takes their count from a cost model (Avalon's split dispatcher) once this
+    // CPU is measured, =2 keeps the share's count.  It works beside --pcie-frac: the share stays the count until the
+    // model is ready and while a request names its own pcie_frac, and a share of 0 still reads nothing over PCIe.  The
+    // model's copy term needs the link, so =1 runs the probe that --pcie-frac skips.  Host only (no GPU stamps): the
+    // captured graph is the one without it.  One GPU, no batch slots, a native pack.
+    int pcie_rows_mode = 0;
+    double pcie_rows_gbps = 0.0;
+    if (const char* e = std::getenv("STRATA_PCIE_ROWS"); e != nullptr && std::atoi(e) != 0) {
+        const int v = std::atoi(e);
+        char count_of[48];
+        if (pcie_balance()) std::snprintf(count_of, sizeof(count_of), "STRATA_PCIE_BALANCE's");
+        else std::snprintf(count_of, sizeof(count_of), "pcie_frac %.2f's", o.pcie_frac);
+        if (v != 1 && v != 2) {
+            std::fprintf(stderr, "strata generate: STRATA_PCIE_ROWS=%s ignored: 1 (the order and the count) or 2 (the "
+                                 "order alone)\n", e);
+        } else if (!native_pack || multi_gpu || o.batch > 0) {
+            std::fprintf(stderr, "strata generate: STRATA_PCIE_ROWS=%d ignored: a native pack, one GPU and no batch slots "
+                                 "only\n", v);
+        } else if (v == 2) {
+            pcie_rows_mode = 2;
+            std::fprintf(stderr, "strata generate: STRATA_PCIE_ROWS=2: a verify layer's misses with the most rows go over "
+                                 "PCIe first, at %s count\n", count_of);
+        } else {
+            pcie_rows_mode = 1;
+            std::string bursts;
+            const bool probed = g_last_h2d_gbps > 0.0;   // the share's own probe above ran
+            if (probed) {
+                pcie_rows_gbps = g_last_h2d_gbps;
+            } else {
+                // the prompt planner reads g_last_h2d_gbps (12 GB/s when no probe ran): this model's own probe leaves it
+                // as it was, so the prompt plan stays the one without STRATA_PCIE_ROWS
+                const double keep = g_last_h2d_gbps;
+                pcie_rows_gbps = probe_pcie_h2d_gbps(&bursts);
+                g_last_h2d_gbps = keep;
+            }
+            if (pcie_rows_gbps > 0.0)
+                std::fprintf(stderr, "strata generate: STRATA_PCIE_ROWS=1: a verify layer's misses with the most rows go "
+                                     "over PCIe first, %s count until %lld verify layers measure this CPU, then the split "
+                                     "cost model's (link %.1f GB/s, %s%s)\n", count_of,
+                             (long long) (strata::core::PcieRows::kWarm + strata::core::PcieRows::kCal), pcie_rows_gbps,
+                             probed ? "the start-up probe" : "probed for it: best of ", bursts.c_str());
+            else
+                std::fprintf(stderr, "strata generate: STRATA_PCIE_ROWS=1: a verify layer's misses with the most rows go "
+                                     "over PCIe first; no link reading (the probe failed), so the count stays %s\n", count_of);
+        }
+    }
     // the canonical Q2_0 pack's CPU kernels are AVX-512 only; a native pack runs on AVX2 CPUs as well
     if (!native_pack) {
         // #2347: an NVFP4 / i-quant / Unsloth pack IS a native pack and runs on an AVX2 CPU (its rows have AVX2
@@ -9640,6 +9687,8 @@ int main(int argc, char** argv) {
     drive.d.hit_cpu_order = o.expert_cache_cpu_order;
     drive.d.split_rows = !o.no_split_rows;
     drive.d.pool = &pool;
+    drive.d.pcie_rows.mode = pcie_rows_mode;              // STRATA_PCIE_ROWS (see pcie_balance above)
+    drive.d.pcie_rows.link_bpus = pcie_rows_gbps * 1e3;   // GB/s -> bytes per microsecond
     drive.d.src = srcp;
     drive.d.n_expert = g.n_expert;
     drive.d.jobs.resize((size_t) K);
@@ -18627,6 +18676,7 @@ int main(int argc, char** argv) {
                                  want && !strata::aux_cpus::enabled() ? " (asked for, but no CPU is spare: see the start-up line)" : "");
             }
             ver.pause_pcie_balance(req_pcie_set);   // the measured costs keep across requests
+            drive.d.pcie_rows.held = req_pcie_set;  // STRATA_PCIE_ROWS: such a request's share holds its count too
             drive.d.pcie_num = std::max(0, std::min(256, (int) (req_pcie_frac * 256.0 + 0.5)));
             // a layer split: CUDA0's share as asked; a later GPU keeps its own (its link) unless the request sets one
             for (int st = 0; st < split_drive.n; ++st)

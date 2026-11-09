@@ -4948,6 +4948,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     // Distinct experts in routing order; resident ones and the last pcie_num/256 of the missed ones go to the GPU.
     const int64_t n = n_tok * k;
     int32_t kind[kMaxWindowEntries];       // per entry: -1 CPU, 0 VRAM, 1 PCIe
+    int rows_fetches = -1;                 // STRATA_PCIE_ROWS: this layer's PCIe copies (-1: no GPU plan)
     if (d.plan != nullptr && n <= kMaxWindowEntries && n <= d.plan->cap) {
         int64_t distinct[kMaxWindowEntries], first_of[kMaxWindowEntries];
         int nd = 0, nmiss = 0;
@@ -5017,6 +5018,39 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         // pinned (the fetch below checks), else it stays a CPU miss exactly as before.  Read once.
         static const bool pcie_min1 = [] { const char* v = std::getenv("STRATA_PCIE_MIN1"); return v && std::atoi(v) != 0; }();
         if (pcie_min1 && pcie_ok && m < 1 && nmiss >= 2) m = 1;
+        // STRATA_PCIE_ROWS (PcieRows) wins over STRATA_ADAPT_FETCH's most-used pick when both are on.
+        // STRATA_PCIE_ROWS (PcieRows): the misses with the most rows fly first, and at =1 the cost model sets how many
+        // once it has measured this CPU (until then `m`).  `fly` marks them by distinct index; the fetch below still
+        // wants a pinned blob and a staging slot.
+        bool fly[kMaxWindowEntries];
+        for (int q = 0; q < nd; ++q) fly[q] = false;
+        const bool rows_pick = d.pcie_rows.mode != 0 && pcie_ok && nmiss > 0;
+        if (rows_pick) {
+            int rows_at[kMaxWindowEntries];   // per expert's first entry: the window's rows that route it
+            for (int64_t i = 0; i < n; ++i) rows_at[i] = 0;
+            for (int64_t i = 0; i < n; ++i) ++rows_at[first_of[i]];
+            int cand_q[kMaxWindowEntries] = {}, cand_rows[kMaxWindowEntries] = {};
+            int ncand = 0, dmiss = 0, rmiss = 0, rvram = 0;
+            for (int q = nd - 1; q >= 0; --q) {   // the later in routing order first, so it stays first at equal rows
+                const int64_t i0 = distinct[q];
+                const int32_t e = ids[i0];
+                if (skip_d[q] || e < 0 || e >= d.n_expert) continue;
+                const int r = rows_at[i0];
+                if (d.host_res[(size_t) d.layers * (size_t) d.n_expert + (size_t) e] >= 0) { rvram += r; continue; }
+                if ((d.peer != nullptr && d.peer->has(d.layers, e)) || helper_holds(e)) continue;
+                ++dmiss;
+                rmiss += r;
+                if (!d.src->pinned(d.layers, e)) continue;   // only a pinned blob is read over PCIe
+                ncand = PcieRows::insert(cand_q, cand_rows, ncand, q, r);
+            }
+            const int slots = (int) std::min<int64_t>(std::min<int64_t>(d.plan->staging_cap, 64), ncand);
+            const int workers = d.pool != nullptr ? d.pool->workers() : 1;
+            const int nfly = d.pcie_rows.ready()
+                                 ? d.pcie_rows.count(cand_rows, slots, dmiss, rmiss, rvram, (double) lay.blob_bytes(d.layers),
+                                                     d.plan->pcie_mode, workers)
+                                 : std::min(m, slots);
+            for (int c = 0; c < nfly; ++c) fly[cand_q[c]] = true;
+        }
         int miss_rank = 0, groups = 0, entries = 0, fetches = 0;
         GpuPlanSink& P = *d.plan;
         const uint8_t* dma_src[64];
@@ -5063,7 +5097,8 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                     kd = 0;                        // Foresight: a landed swap-space slot holds it - a GPU group like a hit
                 } else {
                     if (d.fs != nullptr) d.fs->note_miss(d.src, d.layers, e);
-                    if ((fetch_on ? pick[q] : miss_rank >= nmiss - m) && fetches < P.staging_cap && fetches < 64) {
+                    if ((rows_pick ? fly[q] : fetch_on ? pick[q] : miss_rank >= nmiss - m) && fetches < P.staging_cap &&
+                        fetches < 64) {
                         const uint8_t* src = d.src->pinned(d.layers, e) ? d.src->blob(d.layers, e) : nullptr;
                         if (src != nullptr) {
                             kd = 1;
@@ -5155,6 +5190,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         if (P.publish) P.publish(P.ctx);
         pt("fetch", fetches);
         if (P.fetch) P.fetch(P.ctx, dma_src, P.pcie_mode != 0 ? 0 : fetches, (size_t) bb);   // the copy engine, beside the CPU's work
+        rows_fetches = fetches;
     } else {
         for (int64_t i = 0; i < n; ++i) {
             const int32_t e = ids[i];
@@ -5409,6 +5445,19 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     d.ms_actq += ms(c1, c2);
     d.ms_jobs += ms(c2, c3);
     d.ms_run += ms(c3, c4);
+    // STRATA_PCIE_ROWS: this layer's CPU part, from its plan to the end of its rows, into the model's scale s
+    if (d.pcie_rows.mode != 0 && rows_fetches >= 0 && njobs > 0) {
+        int cpu_rows = 0;
+        for (int64_t i = 0; i < n; ++i) cpu_rows += kind[i] == -1 ? 1 : 0;
+        PcieRows& pr = d.pcie_rows;
+        pr.sample(njobs, cpu_rows, rows_fetches, d.pool != nullptr ? d.pool->workers() : 1, 1000.0 * ms(c1, c4));
+        if (!pr.logged && pr.ready()) {
+            pr.logged = true;
+            std::fprintf(stderr, "strata: PCIe rows: this CPU's rows take %.2f x the split model's time (%lld verify layers "
+                                 "seen); a layer's PCIe count is the model's from here (link %.1f GB/s)\n",
+                         pr.scale, (long long) pr.seen, pr.link_bpus / 1e3);
+        }
+    }
     for (int64_t i = 0; i < n_tok * k; ++i) {
         const int64_t e = ids[i];
         if (e >= 0 && e < d.n_expert) d.job_of[(size_t) e] = -1;
