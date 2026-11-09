@@ -8426,7 +8426,8 @@ int main(int argc, char** argv) {
                     const size_t i = (size_t) profile[r].first * (size_t) g.n_expert + (size_t) profile[r].second;
                     if (i < drop_order.size() && drop_order[i] >= 0) drop_order[i] = (int32_t) r;
                 }
-                arena_src.set_float_fit(std::move(drop_order), slots - o.float_extras + 1);
+                arena_src.set_float_fit(std::move(drop_order),
+                                        strata::core::float_fit_min_slots(slots, o.float_extras, std::getenv("STRATA_FLOAT_FIT_BASE")));
                 float_keep = keep;
             }
             arena_src.set_keep(std::move(keep));
@@ -8435,7 +8436,17 @@ int main(int argc, char** argv) {
         arena_src.fall_back_when_ram_short = ram_fallback_ok && !ram_fallback_failed;
         arena_src.notices_on_stdout = o.serve;   // #5327: the RAM notices also on stdout in --serve mode only
         arena_src.ram_keep_bytes = o.ram_keep;
-        arena_src.hard_limit_headroom_bytes = ram_fallback_headroom;
+        // STRATA_ARENA_LIMIT_HEADROOM_GIB: the arena's headroom under a hard limit, apart from the RAM
+        // copy's.  The default 4 GiB caps a 22 GiB group's arena at 18 GiB; the  room check still measures the group.
+        arena_src.hard_limit_headroom_bytes = [&] {
+            const char* v = std::getenv("STRATA_ARENA_LIMIT_HEADROOM_GIB");
+            if (v == nullptr || *v == '\0' || !(std::atof(v) >= 0.0)) return ram_fallback_headroom;
+            const uint64_t h = (uint64_t) (std::atof(v) * 1073741824.0);
+            std::fprintf(stderr, "strata generate: STRATA_ARENA_LIMIT_HEADROOM_GIB %.2f: the arena's headroom under a hard "
+                                 "limit (the RAM copy keeps %.2f)\n",
+                         (double) h / 1073741824.0, (double) ram_fallback_headroom / 1073741824.0);
+            return h;
+        }();
         // the RAM the engine takes after the arena, checked in the room left under a hard limit (0.6-0.75 GiB measured
         // on a 22 GiB group with a 17 GiB arena); STRATA_ARENA_AFTER_GIB changes the 1 GiB
         arena_src.after_arena_bytes = [] {

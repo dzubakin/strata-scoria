@@ -117,7 +117,10 @@ bool cgroup_available_bytes(uint64_t limit, const CgroupMemoryStat& stat, uint64
     uint64_t reclaimable = std::min(std::max(page_cache, stat.inactive_file), stat.current);
     reclaimable = stat.file_dirty >= reclaimable ? 0 : reclaimable - stat.file_dirty;
     reclaimable = stat.file_writeback >= reclaimable ? 0 : reclaimable - stat.file_writeback;
-    reclaimable -= std::min(reclaimable / 2, limit / 64);
+    // STRATA_ROOM_CACHE_DIV (default 64): the kept share is limit / div; read each call for the tests
+    const char* div_env = std::getenv("STRATA_ROOM_CACHE_DIV");
+    const long long div = div_env != nullptr ? std::atoll(div_env) : 0;
+    reclaimable -= std::min(reclaimable / 2, limit / (div >= 1 ? (uint64_t) div : 64));
 
     // Reclaiming clean file pages reduces usage; saturating subtraction also handles a transient over-limit read.
     const uint64_t usage_after_reclaim = stat.current - reclaimable;

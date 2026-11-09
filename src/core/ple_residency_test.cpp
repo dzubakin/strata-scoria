@@ -242,6 +242,14 @@ int main() {
         check(float_slots_for_limit(312, 257, slot, 0, none, none, 0, head4, after) == 312, "no limit: as asked");
         check(float_slots_for_limit(312, 257, slot, 0, lim, GiB / 2, 0, head4, after) == 0, "a room under the after-room: 0");
         check(float_slots_for_limit(312, 0, slot, 0, lim, 16 * GiB + GiB / 2, 0, head4, after) == 0, "no floor given: 0, not a guess");
+        check(float_fit_min_slots(312, 56, nullptr) == 257, "the fit's floor: base + 1");
+        check(float_fit_min_slots(312, 56, "1") == 256, "STRATA_FLOAT_FIT_BASE=1: the base alone");
+        check(float_fit_min_slots(312, 56, "0") == 257, "STRATA_FLOAT_FIT_BASE=0: base + 1");
+        const uint64_t room256 = 256 * slot + after;   // the room holds the base alone
+        check(float_slots_for_limit(312, float_fit_min_slots(312, 56, nullptr), slot, 0, none, room256, 0, head4, after) == 0,
+              "a room for the base alone: the default floor falls back");
+        check(float_slots_for_limit(312, float_fit_min_slots(312, 56, "1"), slot, 0, none, room256, 0, head4, after) == 256,
+              "a room for the base alone: STRATA_FLOAT_FIT_BASE=1 keeps the base");
     }
     std::printf("ple_residency_test: %d checks passed\n", checks);
     return 0;

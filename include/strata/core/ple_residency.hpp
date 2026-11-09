@@ -199,6 +199,12 @@ inline int64_t float_slots_for_limit(int64_t want, int64_t min_slots, uint64_t s
     return fit >= min_slots && min_slots > 0 ? fit : 0;
 }
 
+/// The float fit's floor in slots a layer: base + 1, or the base alone (0 extras) when `fit_base` is "1"
+/// (STRATA_FLOAT_FIT_BASE).  `slots`: the base and the extras asked.
+inline int64_t float_fit_min_slots(int64_t slots, int64_t extras, const char* fit_base) {
+    return slots - extras + (fit_base != nullptr && fit_base[0] == '1' ? 0 : 1);
+}
+
 /// The headroom the RAM-copy fallback leaves free.  `env_headroom`: STRATA_RESIDENT_HEADROOM_GIB when it is set (wins, even below the safety headroom).
 inline uint64_t fallback_headroom(std::optional<uint64_t> env_headroom, uint64_t keep, uint64_t safety) {
     if (env_headroom) return *env_headroom;

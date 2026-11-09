@@ -577,6 +577,20 @@ void set_env(const char* name, const char* value) {
 #endif
 }
 
+void test_room_cache_div() {
+    using namespace strata::core::detail;
+    constexpr uint64_t GiB = 1ull << 30;
+    CgroupMemoryStat clean_cache{40 * GiB, 32 * GiB, 0, 0, true};
+    uint64_t bytes = 0, bytes0 = 0;
+    set_env("STRATA_ROOM_CACHE_DIV", "256");
+    const bool ok = cgroup_available_bytes(56 * GiB, clean_cache, bytes);
+    set_env("STRATA_ROOM_CACHE_DIV", "0");
+    const bool ok0 = cgroup_available_bytes(56 * GiB, clean_cache, bytes0);
+    set_env("STRATA_ROOM_CACHE_DIV", nullptr);
+    require(ok && bytes == 48 * GiB - 56 * GiB / 256, "STRATA_ROOM_CACHE_DIV=256 keeps limit / 256 of the cache");
+    require(ok0 && bytes0 == 48 * GiB - 56 * GiB / 64, "STRATA_ROOM_CACHE_DIV=0 keeps the default limit / 64");
+}
+
 // #286: the unbuffered file tier (Windows: FILE_FLAG_NO_BUFFERING; Linux: O_DIRECT + io_submit) hands out the same
 // bytes as the mapping - one blob at a time, a batch of adjacent experts (merged into one request), and copy_blob - and
 // never falls back to the mapping.  The pack lives in the working directory, not the temp directory: a tmpfs /tmp has
@@ -1091,6 +1105,7 @@ int main(int argc, char** argv) {
         test_wait_for_ram();
         test_numa_slice_ranges();
         test_cgroup_memory_budget();
+        test_room_cache_div();
         test_host_memory();
         test_canonical_layout();
         test_unbuffered_reads();
