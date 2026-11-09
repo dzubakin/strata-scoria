@@ -726,6 +726,57 @@ def transient_start_failure(log: str | None, offset: int, elapsed_s: float, rc: 
     return not engine_lines and rc != 1 and not engine_crashed(rc)
 
 
+def last_human_text(messages):
+    """local patch: the text of the last human turn, its <system-reminder> blocks cut; None without
+    one. A user message that carries a tool result, or follows the tool messages Anthropic's tool results become, is
+    not a human turn. Text parts only."""
+    messages = messages or []
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        if i > 0 and isinstance(messages[i - 1], dict) and messages[i - 1].get("role") == "tool":
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            if any(isinstance(p, dict) and p.get("type") == "tool_result" for p in content):
+                continue
+            content = " ".join(p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text")
+        if not isinstance(content, str):
+            return None
+        return re.sub(r"<system-reminder>.*?</system-reminder>", " ", content, flags=re.S)
+    return None
+
+
+def request_language(messages):
+    """local patch: the language of the last human turn (last_human_text) for the engine's
+    `extras=<lang>` key: "ru" when Cyrillic letters are over 0.3 of its letters, "en" otherwise, None without letters
+    (the engine keeps its extras)."""
+    letters = [c for c in last_human_text(messages) or "" if c.isalpha()]
+    if not letters:
+        return None
+    cyr = sum(1 for c in letters if "Ѐ" <= c <= "ӿ")
+    return "ru" if cyr > 0.3 * len(letters) else "en"
+
+
+# local patch: U+3000-U+D7FF, the range of cjk_ban_bias
+CJK_LETTER = re.compile("[%s-%s]" % (chr(0x3000), chr(0xD7FF)))
+
+
+def cjk_ban_bias(tok):
+    """local patch: {token id: -100.0} for every token whose bytes hold a lead byte of U+3000-U+DFFF
+    (0xE3-0xED). A continuation byte alone starts no letter, so a split letter is banned at its first part. Special
+    tokens stay free."""
+    types = getattr(tok, "token_types", None) or ()
+    out = {}
+    for i in range(len(getattr(tok, "tokens", ()))):
+        if i < len(types) and types[i] in (3, 4):
+            continue
+        if any(0xE3 <= b <= 0xED for b in tok.token_bytes(i)):
+            out[i] = -100.0
+    return out
+
+
 def echo_requests(log_path: str, offset: int) -> None:
     """STRATA_REQUEST_LINES=1: one stdout line per finished request, from the engine's own summary in its log.
 
@@ -1728,6 +1779,10 @@ class StrataEngine:
             pn = prefix.get("tokens")
             if isinstance(pn, int) and not isinstance(pn, bool) and pn > 0:
                 keys += f" pin={pn}"
+        # local patch: the request's language for the float extras (an older engine skips the key)
+        ex = sampling.get("strata_extras")
+        if isinstance(ex, str) and re.fullmatch(r"[a-z]{2,8}", ex):
+            keys += f" extras={ex}"
         # restore points (Service.prepare puts them in `_restore`; only the DeepSeek engine gets them)
         keys += StrataEngine.restore_keys(sampling)
         # logprobs: the engine writes an `LP` line after each `T` line (an engine without them ignores
@@ -4789,6 +4844,8 @@ class Service:
         self.queue_timeouts = 0
         self.client_disconnect_cancels = 0
         self.draining = False
+        self.eager_restart = False                      # local patch: STRATA_SERVE_EAGER_RESTART=1
+        self.stopping = threading.Event()               # local patch: main() sets it when a stop is asked
         self.active_cancels: set[threading.Event] = set()
         # #332: the API request monitor (/api-monitor) keeps the last 100 requests' prompts and answers in memory,
         # so it is off unless the config's "api_monitor" (or --api-monitor) turns it on
@@ -5491,6 +5548,76 @@ class Service:
                     print(f"[strata] idle unload: {e}", flush=True)
         threading.Thread(target=loop, daemon=True).start()
 
+    EAGER_POLL_S = 0.5          # local patch: how often the eager restart looks at the engine
+    EAGER_SETTLE_S = 2.0        # a systemd stop sends SIGTERM to the engine too: a death this close to a stop is that stop
+
+    def _eager_hold(self) -> str | None:
+        """local patch: why a dead engine waits for a request instead of an eager restart; None: no reason."""
+        if self.stopping.is_set():
+            return "the server is stopping"
+        if getattr(self.engine, "unloaded", False):
+            return "the model was unloaded"
+        if getattr(self.engine, "starting", False):
+            return "the engine is starting already"
+        if self.idle_unload_s and time.time() - (self.last_request_at or self.started_at) >= self.idle_unload_s:
+            return "the idle unload time has passed"
+        return None
+
+    def eager_restart_now(self) -> str:
+        """local patch: start a dead engine under the FIFO, the lock of every engine start, so a request that
+        comes meanwhile waits for this load.  -> "loaded", "held: <why>", "restarted" or "failed: <why>"."""
+        while not self.fifo.acquire(timeout=1.0):
+            if self.stopping.is_set():
+                return "held: the server is stopping"
+        try:
+            if self.loaded():
+                return "loaded"
+            hold = self._eager_hold()
+            now = time.time()
+            times = self.__dict__.setdefault("_eager_times", [])
+            times[:] = [t for t in times if now - t < self.FATAL_GPU_WINDOW_S]
+            if hold is None and len(times) >= self.FATAL_GPU_MAX:       # an engine that dies at every start
+                hold = f"{len(times)} eager restarts in {self.FATAL_GPU_WINDOW_S / 60:g} minutes already"
+                print(f"[strata] eager restart held: {hold}; the next request starts the engine", flush=True)
+            if hold:
+                return "held: " + hold
+            times.append(now)
+            code = self.engine.exit_code() if hasattr(self.engine, "exit_code") else None
+            why = getattr(self.engine, "silent_note", None) or getattr(self.engine, "last_err", None) or ""
+            print(f"[strata] eager restart after: exit code {code}{'; ' + str(why)[:200] if why else ''}", flush=True)
+            try:
+                self.ensure_loaded()            # its fatal-GPU breaker and VRAM checks refuse here as for a request
+            except Exception as e:  # noqa: BLE001 - the next request starts the engine, as without the switch
+                print(f"[strata] eager restart failed: {e}; the next request starts the engine", flush=True)
+                return f"failed: {e}"
+            return "restarted"
+        finally:
+            self.fifo.release()
+
+    def start_eager_restart(self):
+        """local patch (STRATA_SERVE_EAGER_RESTART=1): a dead engine starts again at once, so its load
+        overlaps the client's retry pause.  One try per death; a stop or an unload keeps it down."""
+        if not self.eager_restart:
+            return
+        why_not = ("this engine cannot restart" if not hasattr(self.engine, "restart") else
+                   "before_load is set, so only a request takes the GPU" if self.before_load else "")
+        if why_not:
+            print(f"[strata] STRATA_SERVE_EAGER_RESTART=1 is OFF: {why_not}", flush=True)
+            return
+        print("[strata] STRATA_SERVE_EAGER_RESTART=1 is ON: a dead engine starts again at once, not with the next request "
+              "", flush=True)
+
+        def loop():
+            armed = False                               # the engine ran since the last eager decision
+            while not self.stopping.wait(self.EAGER_POLL_S):
+                if self.loaded():
+                    armed = True
+                    continue
+                if armed and self._eager_hold() is None and not self.stopping.wait(self.EAGER_SETTLE_S):
+                    self.eager_restart_now()
+                armed = False                           # one decision a death: a held or failed one waits for a request
+        threading.Thread(target=loop, daemon=True, name="strata-eager-restart").start()
+
     def set_shared(self, defaults) -> dict:
         """The Chat settings every client gets for what it leaves out; {} / None = clients use their own again."""
         self.shared = clean_shared_defaults(defaults)
@@ -5979,6 +6106,13 @@ class Service:
             lead = self.deepseek_shared_start(messages)
             if lead:
                 req["strata_prefix"] = {"messages": lead}
+        if req is not None:                     # local patch: the float extras' language
+            extras_lang = request_language(messages)
+            if extras_lang is not None:
+                req["strata_extras"] = extras_lang
+        ban = getattr(self, "cjk_ban", None)    # local patch: the CJK ban of a request that asks none
+        if req is not None and ban and not req.get("logit_bias") and not CJK_LETTER.search(last_human_text(messages) or ""):
+            req["logit_bias"] = ban
         if req is not None and req.get("strata_prefix") is not None:
             req["strata_prefix"] = self.resolve_prefix(req["strata_prefix"], messages, tools, kwargs, ids, bool(images) or ds_pics)
         if req is not None:
@@ -9961,10 +10095,12 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     # loads is not the default "die at once". SIGINT keeps Python's own handler (a second Ctrl+C stops waiting).
     termination = "sigint"
     finished = threading.Event()                        # set when the clean stop is over (a Windows console handler waits for it)
+    stopping = threading.Event()                        # local patch: a stop was asked; Service.stopping
 
     def request_stop(reason: str):
         nonlocal termination
         termination = reason
+        stopping.set()
         if threading.current_thread() is threading.main_thread():
             raise KeyboardInterrupt
         import _thread
@@ -10214,6 +10350,17 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
             svc.vision = _dsp
             print("[strata] pictures: on (DeepSeek-V4.1 reads them with the engine's own vision tower; --vision off turns them off)", flush=True)
     svc.offline = a.offline
+    if str((cfg.get("env") or {}).get("STRATA_SERVE_CJK_BAN", "")) == "1":   # local patch
+        if hasattr(tok, "token_bytes"):
+            svc.cjk_ban = cjk_ban_bias(tok)
+            print(f"[strata] STRATA_SERVE_CJK_BAN=1 is ON: {len(svc.cjk_ban)} CJK tokens banned for a request whose last "
+                  "human turn has no CJK letter", flush=True)
+        else:
+            print("[strata] STRATA_SERVE_CJK_BAN=1: this tokenizer has no token bytes; the ban is off",
+                  flush=True)
+    eager_key = "STRATA_SERVE_EAGER_RESTART"           # local patch: the config's env, else the server's
+    svc.eager_restart = str((cfg.get("env") or {}).get(eager_key, os.environ.get(eager_key, ""))) == "1"
+    svc.stopping = stopping
     svc.max_queue = max_queue
     svc.queue_timeout_s = float(queue_timeout) if queue_timeout is not None else None
     if a.engine == "strata":                            # the model card's sampling when nothing else is said (see MODEL_CARD_SAMPLING)
@@ -10392,6 +10539,7 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     bound_port = httpd.server_address[1]               # --port 0: report the port the OS actually assigned
     svc.start_idle_unload()
     svc.start_vision_idle()
+    svc.start_eager_restart()                           # local patch
     here = "[::1]" if a.host == "::" else "127.0.0.1" if a.host in ("0.0.0.0", "") else f"[{a.host}]" if ":" in a.host else a.host
     print(f"ready: http://{here}:{bound_port}/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/messages, "
           f"context {engine.max_context} tokens{', images on' if vision else ''}"
@@ -10441,10 +10589,12 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
         while True:
             time.sleep(1)                               # Windows never delivers Ctrl+C to an untimed Event.wait()
     except KeyboardInterrupt:
+        stopping.set()                                  # local patch: Ctrl+C takes no request_stop
         interrupted = True
         notify_lifecycle("stopping", {"reason": termination, "instance_id": svc.instance_id})
         print("\n[strata] stopping (Ctrl+C again to end the engine at once) ...", flush=True)
     finally:
+        stopping.set()                                  # local patch: before the engine is closed
         cancelled = 0
         if a.shutdown_timeout is not None:
             pending = svc.begin_drain()
