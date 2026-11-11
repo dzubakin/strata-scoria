@@ -8012,6 +8012,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     bool prefill_head_alias_bound = false;
+    [[maybe_unused]] bool df2_bound_early = false;   // DFlash2 bound before the head became prompt workspace
     const void* prefill_head_alias_at = nullptr;   // where the head came back the first time
     if (o.prefill_head_alias) {
         const char* why = !o.serve ? "it needs --serve"
@@ -8020,17 +8021,29 @@ int main(int argc, char** argv) {
                         : o.pipeline_windows > 0 ? "it does not support --pipeline-windows"
                         : o.short_read > 0 ? "it needs --short-read 0"
                         : o.expert_cache != 1 && o.expert_cache >= 0 ? "it needs --expert-cache 1 or auto"
-                        : o.mtp.empty() ? "it needs --mtp"
+                        : o.mtp.empty() && !use_df2 ? "it needs --mtp or --draft dflash2"
                         : !native_head.loaded() ? "it needs the native output head"
                         : nullptr;
         if (why != nullptr) {
             std::fprintf(stderr, "strata generate: --prefill-head-alias is unavailable: %s\n", why);
             return 2;
         }
-        if (!mtp.bind(wt, &native_head, nullptr, err)) {
+        if (!o.mtp.empty() && !mtp.bind(wt, &native_head, nullptr, err)) {
             std::fprintf(stderr, "strata generate: --prefill-head-alias: %s\n", err.c_str());
             return 1;
         }
+#if defined(STRATA_HAVE_DFLASH2)
+        // DFlash2 gathers its draft head from the output head: bind it while the head is still loaded
+        if (use_df2) {
+            df2.set_max_drafts((o.mtp_max_t > 0 ? std::min(o.mtp_max_t, o.spec) : o.spec) - 1);
+            df2_offer_head();
+            if (!df2.bind(wt, &native_head, df2_vocab_path(), err)) {
+                std::fprintf(stderr, "strata generate: --prefill-head-alias: --draft dflash2: %s\n", err.c_str());
+                return 1;
+            }
+            df2_bound_early = true;
+        }
+#endif
         native_head.unload();
         // every restore after a prompt maps the head at one reserved address: cudaMalloc may place it elsewhere once the
         // prompt buffers came and went, and the verify and draft graphs captured over it keep the first address
@@ -8345,6 +8358,7 @@ int main(int argc, char** argv) {
                                             ? (int64_t) mtp.bind_bytes(native_head.row_bytes(), n_vocab) : 0;
 #if defined(STRATA_HAVE_DFLASH2)
                         if (use_df2 && native_head.loaded()) mtp_b += df2_head_bytes() + (48 << 20) + (o.serve ? (112 << 20) : 0);   // DFlash2's own draft head and logits (serve: and the prompt staging)
+                        else if (use_df2 && df2_bound_early && o.serve) mtp_b += 112 << 20;   // bound early: only the prompt staging comes after the caches
 #endif
                         if (stages.empty())
                             for (const auto& d : slot_mtp) mtp_b += (int64_t) d->bind_bytes(native_head.row_bytes(), n_vocab);
@@ -8753,6 +8767,7 @@ int main(int argc, char** argv) {
                 mtp_bind += (int64_t) d->bind_bytes(native_head.row_bytes(), n_vocab);
 #if defined(STRATA_HAVE_DFLASH2)
         if (use_df2 && native_head.loaded()) mtp_bind += df2_head_bytes() + (48 << 20) + (o.serve ? (112 << 20) : 0);   // DFlash2's own draft head and logits (serve: and the prompt staging), bound after this
+        else if (use_df2 && df2_bound_early && o.serve) mtp_bind += 112 << 20;   // bound early: only the prompt staging comes after the caches
 #endif
         const int64_t reserve = (((int64_t) o.vram_reserve_mib + prefill_mib) << 20) + mtp_bind + pipe_first;
         const int64_t blob = (int64_t) nibble_max_slot_bytes();   // max_blob (STRATA_EXPERT_NIBBLE: or a larger 4-bit slot)
@@ -11840,10 +11855,16 @@ int main(int argc, char** argv) {
             borrow_bytes = lend_first >= 0 ? part_bytes(pf_parts[0], lend_first) : 0;
             size_t free_b = 0, total_b = 0;
             cudaMemGetInfo(&free_b, &total_b);
-            static constexpr int64_t candidates[] = {2048, 1536, 1024, 512};
+            // STRATA_ALIAS_MARGIN_MIB: the room kept beside the prompt buffers (default 512). The 2560 rung fits only with a
+            // smaller margin or a smaller loan; DFlash2's prompt taps hold 2048 rows, so a DFlash2 start stops at 2048.
+            static const uint64_t margin = [] {
+                const char* v = std::getenv("STRATA_ALIAS_MARGIN_MIB");
+                return (uint64_t) (v != nullptr && std::atoi(v) > 0 ? std::atoi(v) : 512) << 20;
+            }();
+            static constexpr int64_t candidates[] = {2560, 2048, 1536, 1024, 512};
             for (const int64_t candidate : candidates)
-                if (strata::prefill::Prefill::bytes_needed(g, ss, candidate) + (512ull << 20) <=
-                    free_b + borrow_bytes) {
+                if ((candidate <= 2048 || !use_df2) &&
+                    strata::prefill::Prefill::bytes_needed(g, ss, candidate) + margin <= free_b + borrow_bytes) {
                     o.prefill_chunk = candidate;
                     break;
                 }
@@ -12433,7 +12454,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
-        if (prefill_head_alias_bound) mtp.set_window_R(ver.final_R_all());
+        if (prefill_head_alias_bound && !o.mtp.empty()) mtp.set_window_R(ver.final_R_all());
 #if defined(STRATA_HAVE_DFLASH2)
 #if defined(STRATA_HAVE_DFLASH2)
         // DFlash2 prompt taps on a layer split.  Every stage's prompt path taps the requested layers it runs into its own staging and hands them to its
@@ -12517,13 +12538,13 @@ int main(int argc, char** argv) {
         if (use_df2) {   // DFlash2 in the serve loop: one card or a layer split (taps gathered onto the drafter's card), one request at a time
             std::string why_not;
             df2.set_max_drafts((o.mtp_max_t > 0 ? std::min(o.mtp_max_t, o.spec) : o.spec) - 1);   // the widest window - 1: the head and the walk run for that many rows
-            df2_offer_head();
+            if (!df2_bound_early) df2_offer_head();
             // where the drafter's weights come from: the last stage's card by default (its head rows and embedding path), as the MTP's
             const bool df2_on_last = multi_gpu && last_st != nullptr && !df2_first;
             const bool df2_chain = n_stages > 1;   // the taps come from several verifiers (gather_taps lands them on the drafter's card)
             if (df2.device() != 0 && strata::core::native_embed() != nullptr && strata::core::native_embed()->in_vram()) why_not = "the embedding table sits in CUDA0's VRAM (STRATA_EMBED_VRAM), out of reach of the drafter's card";
             else if (!(df2_chain ? ver.tapping_chain() : ver.tapping())) why_not = "the verifier keeps no taps here";
-            else if (!df2.bind(df2_on_last ? last_st->wt : wt, multi_gpu ? &last_st->head : &native_head, df2_vocab_path(), why_not, df2_first ? last_st->dev : -1) ||
+            else if ((!df2_bound_early && !df2.bind(df2_on_last ? last_st->wt : wt, multi_gpu ? &last_st->head : &native_head, df2_vocab_path(), why_not, df2_first ? last_st->dev : -1)) ||
                      !df2.prepare(df2_chain ? df2.landing() : ver.tap_dev(), why_not) ||
                      !(multi_gpu ? df2_stage_prompt_taps_reserve(why_not) : sp.reserve_taps(df2.tap_layers(), 2048, g.n_embd, why_not))) {
                 if (why_not.empty()) why_not = "the drafter could not be set up";
