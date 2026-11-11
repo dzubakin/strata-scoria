@@ -602,12 +602,14 @@ bool MtpDrafter::experts_lend(std::string& err) {
         experts_host_bytes_ = bytes;
     }
     // The block stays in VRAM, where it is: the prompt path's room slots ARE these bytes (set_ring_room_base), so
-    // this snapshot is what they are worth again once the prompt has read over them.
-    if (cudaMemcpy(experts_host_, experts_, (size_t) bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+    // this snapshot is what they are worth again once the prompt has read over them.  The experts are weights and
+    // every reclaim writes this same snapshot back, so one copy serves every later loan.
+    if (!experts_snapped_ && cudaMemcpy(experts_host_, experts_, (size_t) bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
         (void) cudaGetLastError();
         err = "mtp: copying the 512 experts to host memory failed (they stay the decode's)";
         return false;
     }
+    experts_snapped_ = true;
     experts_lent_ = true;
     return true;
 }

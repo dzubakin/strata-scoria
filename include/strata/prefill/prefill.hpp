@@ -149,6 +149,12 @@ public:
     /// the length of one prompt (the drafter's expert block).  Null (the default): no room, whatever `slots` says.
     void set_ring_room_base(void* base, uint64_t bytes) { ring_room_base_ = base; ring_room_bytes_ = bytes; }
 
+    /// STRATA_ALIAS_DRAFT_ROOM: a second borrowed region for a hybrid layout (`init` with `borrow_spill`) - the MTP
+    /// drafter's expert block, lent for the prompt.  Each buffer goes to the region with the least room that holds
+    /// it; only what neither holds is allocated.  Set before `init`; null (the default): the first region, then the
+    /// spill, as before.  It survives `reset`.
+    void set_second_region(void* base, uint64_t bytes) { second_base_ = base; second_bytes_ = bytes; }
+
     /// While true the room is THIS prompt's: `ring()` (the streamed ring's slot count) counts it too, and an
     /// `init`/`relayout` after this re-carves with it.  False (the default): the rule's ring, so a slot of the room
     /// is never staged into and the lender's bytes are left alone.
@@ -339,6 +345,8 @@ private:
     void* ring_room_base_ = nullptr;                 ///< set_ring_room_base: the bytes the room's slots are
     uint64_t ring_room_bytes_ = 0;
     bool ring_room_active_ = false;                  ///< the room is this prompt's (survives `reset` with it)
+    void* second_base_ = nullptr;                    ///< set_second_region (survives `reset`)
+    uint64_t second_bytes_ = 0;
     // Stage-1 pipeline: intermediate stages return after handing their chunk to
     // the direct successor. The public run() drains the chain once at prompt end.
     bool run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::string& err);

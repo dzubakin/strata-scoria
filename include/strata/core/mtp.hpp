@@ -320,6 +320,7 @@ private:
     void* experts_host_ = nullptr;
     uint64_t experts_host_bytes_ = 0;
     bool experts_lent_ = false;
+    bool experts_snapped_ = false;   ///< experts_host_ holds the block: a later loan copies nothing
     // Slot drafters borrow immutable weights and head; each still owns its state and scratch.
     bool owns_weights_ = true;
     bool owns_draft_head_ = true;

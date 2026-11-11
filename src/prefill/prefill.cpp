@@ -677,6 +677,9 @@ struct Alloc {
     uint64_t granule = 0;               ///< count_only: each take rounds up to this (cudaMalloc's 2 MiB pages: owned buffers)
     bool count_only = false;
     bool spill = false, spilled = false;
+    // set_second_region: `used` stays the first region's offset, the second has its own, the spill counts apart
+    uint8_t* base2 = nullptr;
+    uint64_t cap2 = 0, used2 = 0, own = 0;
     std::vector<void*>* owned = nullptr;
     template <typename T> T* take(size_t n, bool& ok) {
         uint64_t bytes = ((uint64_t) n * sizeof(T) + 256 + 255) & ~255ull;
@@ -685,7 +688,20 @@ struct Alloc {
             used += bytes;
             return nullptr;
         }
-        if (base != nullptr && !spilled && used + bytes <= cap) {
+        if (base2 != nullptr) {
+            // best fit: the region with less room left first, so one large buffer still finds the other one free
+            const bool f1 = base != nullptr && used + bytes <= cap, f2 = used2 + bytes <= cap2;
+            if (f2 && (!f1 || cap2 - used2 < cap - used)) {
+                T* p = (T*) (base2 + used2);
+                used2 += bytes;
+                return p;
+            }
+            if (f1) {
+                T* p = (T*) (base + used);
+                used += bytes;
+                return p;
+            }
+        } else if (base != nullptr && !spilled && used + bytes <= cap) {
             T* p = (T*) (base + used);
             used += bytes;
             return p;
@@ -697,7 +713,7 @@ struct Alloc {
         if (pf_alloc_trace()) { tr_drop += tr0 - pf_free_mib(); tr_asked += bytes; ++tr_n; }
         spilled = true;
         owned->push_back(p);
-        used += bytes;
+        (base2 != nullptr ? own : used) += bytes;
         return (T*) p;
     }
 };
@@ -2000,6 +2016,7 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     o.cap = borrow_bytes;
     o.spill = m.borrow_spill;
     o.owned = &m.owned;
+    if (m.borrow_spill && second_base_ != nullptr) { o.base2 = (uint8_t*) second_base_; o.cap2 = second_bytes_; }
     {
         uint16_t* gs = o.take<uint16_t>((size_t) GEMM_SCRATCH, ok);
         void* ws = o.take<uint8_t>(GEMM_WS, ok);
@@ -2028,10 +2045,15 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
         (void) cudaGetLastError();
         err = "prefill: device buffers for a chunk of " + std::to_string(chunk) + " tokens do not fit (" +
               std::to_string(fb >> 20) + " of " + std::to_string(tb >> 20) + " MiB free at the failure; " +
-              std::to_string(o.used >> 20) + " MiB taken, the failing buffer wanted " +
+              std::to_string((o.used + o.used2 + o.own) >> 20) + " MiB taken, the failing buffer wanted " +
               std::to_string(o.failed_bytes >> 20) + " MiB)";
         return false;
     }
+    if (o.base2 != nullptr)
+        std::fprintf(stderr, "strata prefill: chunk %zu tokens laid out: %llu of %llu MiB in the lent cache slots, %llu of %llu MiB "
+                             "in the drafter's experts, %llu MiB allocated\n", T, (unsigned long long) (o.used >> 20),
+                     (unsigned long long) (o.cap >> 20), (unsigned long long) (o.used2 >> 20),
+                     (unsigned long long) (o.cap2 >> 20), (unsigned long long) (o.own >> 20));
     pf_mark("init: carve (all buffers of the chunk)", tr_last, o.tr_asked);
     if (pf_alloc_trace())
         std::fprintf(stderr, "prefill alloc trace: Alloc takes: %llu cudaMallocs, asked %lld MiB, free fell %lld MiB over them (bytes_needed counts %lld MiB for this chunk's own buffers; o.used %lld MiB)\n",

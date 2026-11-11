@@ -11905,6 +11905,27 @@ int main(int argc, char** argv) {
         } else if (o.prefill_auto && d_res == nullptr) {
             o.prefill_chunk = 1024;       // #85: no expert cache at all (a full 8 GB card): small buffers of its own
         }
+        // STRATA_ALIAS_DRAFT_ROOM=<chunk> (opt-in, with --prefill-head-alias; 1: 4096): the MTP drafter's 512 routed
+        // experts - only the decode reads them - are the head alias layout's second region (Prefill::set_second_region),
+        // so the ladder below may go past 2048 tokens up to <chunk>.  init_prompt_paths lends the block at every layout;
+        // head_restore writes the snapshot back before the head comes back.
+        int64_t alias_draft_room = 0;
+        int m1_seen = 0;   // M1: the requests whose free VRAM is logged (--prefill-head-alias, the first two)
+        if (const char* v = std::getenv("STRATA_ALIAS_DRAFT_ROOM"); v != nullptr && v[0] != '\0' && std::string(v) != "0") {
+            char* end = nullptr;
+            const long long n = std::strtoll(v, &end, 10);
+            const char* room_min = std::getenv("STRATA_MTP_ROOM_MIN");
+            const char* why = end == v || *end != '\0' || n < 1 ? "the value is not a chunk size (1: up to 4096 tokens)"
+                            : !o.prefill_head_alias ? "it needs --prefill-head-alias"
+                            : room_min != nullptr && room_min[0] != '\0' ? "STRATA_MTP_ROOM_MIN lends the same experts"
+                            : mtp.experts_bytes() == 0 ? "the drafter's 512 experts are not this drafter's to lend"
+                            : nullptr;
+            if (why != nullptr) {
+                std::fprintf(stderr, "strata generate: STRATA_ALIAS_DRAFT_ROOM=%s is unavailable: %s\n", v, why);
+                return 2;
+            }
+            alias_draft_room = n == 1 ? 4096 : n;
+        }
         if (o.prefill_head_alias) {
             for (PfPart& p : pf_parts) {
                 p.first = p.cache->slots() > 1 ? 1 : -1;
@@ -11916,21 +11937,25 @@ int main(int argc, char** argv) {
             size_t free_b = 0, total_b = 0;
             cudaMemGetInfo(&free_b, &total_b);
             // STRATA_ALIAS_MARGIN_MIB: the room kept beside the prompt buffers (default 512). The 2560 rung fits only with a
-            // smaller margin or a smaller loan; DFlash2's prompt taps hold 2048 rows, so a DFlash2 start stops at 2048.
+            // smaller margin or a smaller loan; rungs past it need STRATA_ALIAS_DRAFT_ROOM. DFlash2's prompt taps hold
+            // 2048 rows, so a DFlash2 start stops at 2048 whatever STRATA_ALIAS_DRAFT_ROOM allows.
             static const uint64_t margin = [] {
                 const char* v = std::getenv("STRATA_ALIAS_MARGIN_MIB");
                 return (uint64_t) (v != nullptr && std::atoi(v) > 0 ? std::atoi(v) : 512) << 20;
             }();
-            static constexpr int64_t candidates[] = {2560, 2048, 1536, 1024, 512};
+            const uint64_t room2 = alias_draft_room > 0 ? mtp.experts_bytes() : 0;
+            static constexpr int64_t candidates[] = {4096, 3584, 3072, 2560, 2048, 1536, 1024, 512};
             for (const int64_t candidate : candidates)
-                if ((candidate <= 2048 || !use_df2) &&
-                    strata::prefill::Prefill::bytes_needed(g, ss, candidate) + margin <= free_b + borrow_bytes) {
+                if ((candidate <= 2048 || (!use_df2 && candidate <= std::max<int64_t>(2560, alias_draft_room))) &&
+                    strata::prefill::Prefill::bytes_needed(g, ss, candidate) + margin <= free_b + borrow_bytes + room2) {
                     o.prefill_chunk = candidate;
                     break;
                 }
             std::fprintf(stderr, "strata serve: prompt chunk head alias: %lld tokens with %lld MiB borrowed and "
-                                 "%lld MiB free\n",
-                         (long long) o.prefill_chunk, (long long) (borrow_bytes >> 20), (long long) (free_b >> 20));
+                                 "%lld MiB free%s\n",
+                         (long long) o.prefill_chunk, (long long) (borrow_bytes >> 20), (long long) (free_b >> 20),
+                         room2 > 0 ? (", plus the drafter's " + std::to_string(room2 >> 20) + " MiB of experts "
+                                      "(STRATA_ALIAS_DRAFT_ROOM=" + std::to_string(alias_draft_room) + ")").c_str() : "");
         }
 #if defined(STRATA_GPU_METAL)
         // Metal: the prompt path's buffers are the Metal window's own (a region of its expert arena, metal/src/engine/window.cpp) - there is
@@ -12092,6 +12117,10 @@ int main(int argc, char** argv) {
             if (room_here) room_path = &sp;
             sp.set_ring_room(room_here ? mtp_room_slots : 0);
             sp.set_ring_room_base(room_here ? mtp.experts_base() : nullptr, room_here ? mtp.experts_bytes() : 0);
+            if (alias_draft_room > 0) {   // lent before the layout: from here on a prompt writes over the block
+                if (!mtp.experts_lend(err)) return 1;
+                sp.set_second_region(mtp.experts_base(), mtp.experts_bytes());
+            }
             if (!sp.init(wt, g, ss, prefill_src, &xcache, host_res.data(), o.prefill_chunk, main_cs, err, borrow, borrow_bytes,
                          o.prefill_head_alias))
                 return err.find("do not fit") != std::string::npos ? 2 : 1;
@@ -12172,7 +12201,9 @@ int main(int argc, char** argv) {
                 sp.reset();
                 (void) cudaGetLastError();
                 o.prefill_chunk = next;
-                if (any_loan) {                  // smaller loans for the smaller chunk
+                // smaller loans for the smaller chunk; the head alias keeps its loan from slot 1 (the hybrid layout
+                // spills what the loan cannot hold, so a smaller loan only spills more)
+                if (any_loan && !o.prefill_head_alias) {
                     for (PfPart& p : pf_parts)
                         if (p.first >= 0) {
                             p.first = (int32_t) (p.cache->slots() - part_slots(p, next));
@@ -17405,9 +17436,31 @@ int main(int argc, char** argv) {
             // (Prefill::set_ring_room_base) - and `room_close` below gives the decode its contents back before the
             // first window.  A room left open by an earlier request (a cancelled prompt) is closed first.
             bool mtp_room_open = mtp_room_slots > 0 && room_path != nullptr && !mtp.experts_resident();
+            // M1: the free VRAM around the first two prompts - what the prompt layout holds, and what the first
+            // prompt and the first decode allocate late
+            const int m1_req = o.prefill_head_alias && m1_seen < 2 ? ++m1_seen : 0;
+            auto m1_free = [&](const char* at) {
+                if (m1_req == 0) return;
+                size_t f = 0, t = 0;
+                if (cudaMemGetInfo(&f, &t) != cudaSuccess) { (void) cudaGetLastError(); return; }
+                std::fprintf(stderr, "strata serve: M1 request %d: %lld MiB of VRAM free %s\n", m1_req,
+                             (long long) (f >> 20), at);
+            };
+            m1_free("at its start");
             auto head_restore = [&]() -> int {
                 if (!o.prefill_head_alias || native_head.loaded()) return 0;
                 sp.reset();
+                m1_free("after the prompt layout's release");
+                if (alias_draft_room > 0) {   // the decode's experts first: the layout over them is gone
+                    const auto t0 = Clock::now();
+                    if (!mtp.experts_reclaim(err)) {
+                        std::printf("ERR %s\n", err.c_str());
+                        return 1;
+                    }
+                    std::fprintf(stderr, "strata serve: STRATA_ALIAS_DRAFT_ROOM: the drafter's experts are the decode's "
+                                         "again in %.1f ms\n",
+                                 std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+                }
                 const auto head_t0 = Clock::now();
                 if (!native_head.load(o.native_head_shards, g.n_embd, n_vocab, err)) {
                     std::printf("ERR restoring the native output head failed: %s\n", err.c_str());
@@ -17427,6 +17480,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode%s\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count(),
                              native_head.at_kept_address() ? " (at its reserved address)" : "");
+                m1_free("with the head back");
                 return 0;
             };
             auto room_close = [&](const char* why) -> int {
@@ -17446,7 +17500,10 @@ int main(int argc, char** argv) {
             };
             if (mtp_room_open && room_close("left open") != 0) return 1;
             auto head_lend = [&]() -> int {
-                if (!o.prefill_head_alias || !native_head.loaded()) return 0;
+                if (!o.prefill_head_alias || !native_head.loaded()) {
+                    m1_free("with the prompt layout");
+                    return 0;
+                }
                 const auto head_t0 = Clock::now();
                 native_head.unload();
                 sp.reset();
@@ -17457,6 +17514,7 @@ int main(int argc, char** argv) {
                 arm_prompt_helpers();   // the rebuild above dropped them (they live inside the layout)
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: prompt workspace rebuilt in %.1f ms\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count());
+                m1_free("with the prompt layout");
                 return 0;
             };
             if (o.short_read <= 0 && head_lend() != 0) return 1;   // (with --short-read: once the read's size is known)
