@@ -1,6 +1,8 @@
 
 // src/core/layer.cpp - the GDN layer, composed.  See the header for the operation order and its traps.
 #include "strata/core/layer.hpp"
+#include <numeric>
+#include <type_traits>
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/native_dense.hpp"
 #include "strata/core/native_head.hpp"
@@ -624,6 +626,47 @@ uint8_t* kv_host_alloc(uint64_t bytes) {
 #endif
 }
 
+// ---- the lazy host copy (STRATA_KV_HOST_LAZY=1): a streamed state's copy is reserved whole and pinned in steps
+// as far as the requests reach, so the RAM follows the longest request instead of the context. Grows only.
+struct KvLazy {
+    std::vector<std::pair<uint8_t*, uint64_t>> arrays;   // each array's start and its bytes per block
+    int64_t done = 0, pages = 0, page_cells = 0;         // blocks pinned, blocks in all, cells per block
+};
+std::vector<KvLazy> g_kv_lazy;
+constexpr int64_t kKvLazyFirstCells = 16384;
+bool kv_host_lazy_env() {
+#ifdef _WIN32
+    return false;
+#else
+    static const bool on = [] { const char* e = std::getenv("STRATA_KV_HOST_LAZY"); return e != nullptr && e[0] == '1'; }();
+    return on;
+#endif
+}
+// a step is at least 8192 cells and a whole number of 4 KiB pages in every array: no page is registered twice
+bool kv_lazy_pin(KvLazy& l, int64_t cells) {
+    int64_t unit = 1;
+    for (const auto& a : l.arrays) unit = std::lcm(unit, (int64_t) (4096 / std::gcd((uint64_t) 4096, a.second)));
+    const int64_t min_blocks = (8192 + l.page_cells - 1) / l.page_cells;
+    const int64_t step = unit * ((min_blocks + unit - 1) / unit);
+    const int64_t want = std::min(l.pages, ((cells + l.page_cells - 1) / l.page_cells + step - 1) / step * step);
+    if (want <= l.done) return true;
+    for (const auto& a : l.arrays) {
+        uint8_t* from = a.first + (uint64_t) l.done * a.second;
+        const uint64_t n = (uint64_t) (want - l.done) * a.second;
+        void* dp = nullptr;
+        // the kernels address the copy by its host pointer (UVA): a registration must map at the same address
+        if (cudaHostRegister(from, (size_t) n, cudaHostRegisterPortable | cudaHostRegisterMapped) != cudaSuccess ||
+            cudaHostGetDevicePointer(&dp, from, 0) != cudaSuccess || dp != (void*) from) {
+            (void) cudaGetLastError();
+            std::fprintf(stderr, "strata: KV streaming: the lazy host copy cannot pin %.1f MiB more (to %lld cells)\n",
+                         (double) n / 1048576.0, (long long) (want * l.page_cells));
+            return false;
+        }
+    }
+    l.done = want;
+    return true;
+}
+
 // ---- the elastic K/V (--kv-grow): one VMM range per state, each pool array at a chunk boundary in it
 bool g_kv_elastic = false;
 int64_t g_kv_elastic_init = 16384;
@@ -787,6 +830,22 @@ int64_t qsa_kv_resident_min() {
     return v;
 }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
+bool qsa_kv_host_ensure(int64_t cells) {
+    int64_t before = 0, after = 0;
+    uint64_t pinned = 0;
+    for (KvLazy& l : g_kv_lazy) {
+        before += l.done;
+        if (!kv_lazy_pin(l, cells)) return false;
+        after += l.done;
+        for (const auto& a : l.arrays) pinned += (uint64_t) l.done * a.second;
+    }
+    if (after > before)
+        std::fprintf(stderr, "strata: KV streaming: the lazy host copy is pinned to %lld cells, %.2f GiB of %.2f\n",
+                     (long long) (g_kv_lazy[0].done * g_kv_lazy[0].page_cells), (double) pinned / 1073741824.0,
+                     (double) g_kv_host_bytes / 1073741824.0);
+    return true;
+}
+bool qsa_kv_host_lazy() { return !g_kv_lazy.empty(); }
 
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope, int64_t ring_cells) {
     const QsaShapes s = qsa_shapes(g);
@@ -921,11 +980,18 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.host = strata::kernels::KvHostPools{};
     if (p.mode != 0) {
         const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
-        const uint64_t bytes = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
+        const bool lazy = p.mode == 1 && kv_host_lazy_env();
+        const uint64_t bytes = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + (lazy ? 4 * 4096 : 4 * 256);
         uint8_t* h = nullptr;
         uint8_t* d = nullptr;
-        if ((h = kv_host_alloc(bytes)) == nullptr ||
-            cudaHostGetDevicePointer((void**) &d, h, 0) != cudaSuccess) {
+#ifndef _WIN32
+        if (lazy) {   // reserved, not touched: only the pinned steps become resident
+            void* m = mmap(nullptr, (size_t) bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+            h = d = m == MAP_FAILED ? nullptr : (uint8_t*) m;
+        }
+#endif
+        if (lazy ? h == nullptr
+                 : (h = kv_host_alloc(bytes)) == nullptr || cudaHostGetDevicePointer((void**) &d, h, 0) != cudaSuccess) {
             // both cudaHostRegister and cudaHostAlloc were refused (kv_host_alloc): usually not enough free RAM
             if (p.mode == 1) std::fprintf(stderr, "strata: KV streaming: cannot pin %.2f GiB of RAM for a layer's KV copy "
                                  "(%.2f GiB pinned so far): RAM or the driver refused to pin it - lower the context, "
@@ -933,24 +999,33 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                                  (double) g_kv_host_bytes / 1073741824.0);
             return 0;
         }
-        g_kv_host_bytes += bytes;
+        g_kv_host_bytes += bytes;   // the whole copy, lazy or not: the RAM sizing keeps its worst case
         Cursor hc{d};
+        if (lazy) g_kv_lazy.push_back(KvLazy{{}, 0, pages, s.page_size});
+        // a lazy copy pins each array's prefix on its own, so every array starts on a page of its own
+        auto take = [&](auto*& dst, uint64_t count) {
+            using T = std::remove_reference_t<decltype(*dst)>;
+            if (lazy) hc.used = (hc.used + 4095) & ~4095ull;
+            dst = hc.take<T>(count);
+            if (lazy) g_kv_lazy.back().arrays.push_back({(uint8_t*) dst, count * sizeof(T) / (uint64_t) pages});
+        };
         if (st.kv_hybrid) {
-            st.host.k_q = hc.take<int8_t>(hrows * s.head_dim);
-            st.host.k_scale = hc.take<uint16_t>(hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
-            st.host.v_q4 = hc.take<uint8_t>(hrows * q4_row);
+            take(st.host.k_q, hrows * s.head_dim);
+            take(st.host.k_scale, hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
+            take(st.host.v_q4, hrows * q4_row);
         } else if (st.kv_q4) {
-            st.host.k_q4 = hc.take<uint8_t>(hrows * q4_row);
-            st.host.v_q4 = hc.take<uint8_t>(hrows * q4_row);
+            take(st.host.k_q4, hrows * q4_row);
+            take(st.host.v_q4, hrows * q4_row);
         } else if (st.kv_int8) {
-            st.host.k_q = hc.take<int8_t>(hrows * s.head_dim);
-            st.host.v_q = hc.take<int8_t>(hrows * s.head_dim);
-            st.host.k_scale = hc.take<uint16_t>(hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
-            st.host.v_scale = hc.take<uint16_t>(hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
+            take(st.host.k_q, hrows * s.head_dim);
+            take(st.host.v_q, hrows * s.head_dim);
+            take(st.host.k_scale, hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
+            take(st.host.v_scale, hrows * (s.head_dim / strata::kernels::KV_Q8_GROUP));
         } else {
-            st.host.k_pool = hc.take<uint16_t>(hrows * s.head_dim);
-            st.host.v_pool = hc.take<uint16_t>(hrows * s.head_dim);
+            take(st.host.k_pool, hrows * s.head_dim);
+            take(st.host.v_pool, hrows * s.head_dim);
         }
+        if (lazy && !kv_lazy_pin(g_kv_lazy.back(), kKvLazyFirstCells)) return 0;
     }
     // THE ROPE TABLE IS BUILT ON THE HOST IN FLOAT64 and uploaded once, because the reference computes its
     // frequencies in float64 and reproducing that on device means double-precision `pow`/`cos` that need not

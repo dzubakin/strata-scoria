@@ -306,6 +306,10 @@ int64_t qsa_kv_resident();
 int64_t qsa_kv_resident_min();
 /// Pinned host bytes the streamed states hold (their host copies).
 uint64_t qsa_kv_host_bytes();
+/// STRATA_KV_HOST_LAZY=1: pin the streamed states' host copies as far as `cells` (whole steps, grows only).
+bool qsa_kv_host_ensure(int64_t cells);
+/// True when a streamed state's host copy is pinned lazily.
+bool qsa_kv_host_lazy();
 /// Plan v0.3 P7: store K/V as INT8 with FP16 scales per 64 values (half the VRAM of FP16). Set before sizing and
 /// initializing the session; default off until gate G-C accepts it.
 void qsa_set_kv_int8(bool enabled);
