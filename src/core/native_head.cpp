@@ -19,12 +19,23 @@ NativeHead::~NativeHead() {
     unload();
 }
 
+bool NativeHead::keep_address() {
+    keep_ = vmm_available();
+    return keep_;
+}
+
 void NativeHead::unload() {
     if (weights_) strata::kernels::native_q6_k_unpack(weights_);
     if (weights_) strata::kernels::native_q8_0_sm60_release(weights_);
-    if (scratch_) cudaFree(scratch_);
-    if (host_) cudaFreeHost(host_);   // the mapped-host fallback (weights_ is its device alias)
-    else if (weights_) cudaFree(weights_);
+    if (mapped_) {
+        (void) cudaDeviceSynchronize();   // (the cudaFree this replaces waits for the device as well)
+        for (int64_t i = 0; i < va_.chunks(); ++i) vmm_chunk_free(va_.unmap(i));   // the addresses stay reserved
+        mapped_ = false;
+    } else {
+        if (scratch_) cudaFree(scratch_);
+        if (host_) cudaFreeHost(host_);   // the mapped-host fallback (weights_ is its device alias)
+        else if (weights_) cudaFree(weights_);
+    }
     scratch_ = nullptr;
     weights_ = nullptr;
     host_ = nullptr;
@@ -59,12 +70,29 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         void* weights = nullptr;
         void* scratch = nullptr;
         void* host = nullptr;
+        // keep_address: the weights at the range's base, the scratch after them, both mapped again on every load
+        const uint64_t scratch_bytes = strata::kernels::native_q8_1_bytes((int) n_in, 1);
+        const uint64_t scratch_at = (bytes + 255) / 256 * 256;
+        bool mapped = false;
+        if (keep_ && std::getenv("STRATA_HEAD_HOST") == nullptr) {
+            if ((uint64_t) va_.chunks() * vmm_granularity() < scratch_at + scratch_bytes && !va_.reserve(scratch_at + scratch_bytes)) {
+                keep_ = false;
+                std::fprintf(stderr, "strata generate: the output head found no address range to keep: it is loaded where cudaMalloc puts it\n");
+            } else if (va_.map_range(0, va_.chunks(), [] { return (VmmChunk) 0; })) {
+                weights = va_.base();
+                scratch = va_.base() + scratch_at;
+                mapped = true;
+            } else {
+                for (int64_t i = 0; i < va_.chunks(); ++i) vmm_chunk_free(va_.unmap(i));
+                (void) cudaGetLastError();
+            }
+        }
         // SHORT OF VRAM: the head in mapped pinned host memory.  The head (about 0.4 GiB) is the one buffer a card that holds its sessions and weights but not this can
         // spill whole; every logits row then reads it over PCIe (about 18 ms per row at 28 GB/s), so decode is slower, but the start works.  Taken only when the
         // allocation in VRAM fails (or STRATA_HEAD_HOST=1 asks for it); the GEMV kernels read the same pointer either way.  Q5_K and the plain MMVQ types: the
         // repacked Q6_K / SM60 layouts rewrite the weights in place and stay in VRAM.
         const bool ask_host = std::getenv("STRATA_HEAD_HOST") != nullptr;
-        cudaError_t status = ask_host ? cudaErrorMemoryAllocation : cudaMalloc(&weights, bytes);
+        cudaError_t status = mapped ? cudaSuccess : ask_host ? cudaErrorMemoryAllocation : cudaMalloc(&weights, bytes);
         bool discrete = false;
         { int d = 0; cudaDeviceProp pr{}; if (cudaGetDevice(&d) == cudaSuccess && cudaGetDeviceProperties(&pr, d) == cudaSuccess) discrete = strata::spill_allowed(strata::kSpillMetalBuild, pr.integrated != 0); else (void) cudaGetLastError(); }
         if (status != cudaSuccess && discrete && std::getenv("STRATA_HEAD_HOST_OFF") == nullptr && !strata::kernels::native_q6_k_packed_enabled()) {
@@ -83,21 +111,26 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
                 (void) cudaGetLastError();
             }
         }
-        if (status == cudaSuccess)
-            status = cudaMalloc(&scratch, strata::kernels::native_q8_1_bytes((int) n_in, 1));
+        if (status == cudaSuccess && !mapped)
+            status = cudaMalloc(&scratch, scratch_bytes);
         strata::platform::advise_willneed(gguf.tensor_data(*tensor), bytes);
         if (status == cudaSuccess && host == nullptr)
             status = cudaMemcpy(weights, gguf.tensor_data(*tensor), bytes, cudaMemcpyHostToDevice);
-        if (status != cudaSuccess) {
+        if (status != cudaSuccess && mapped) {
+            for (int64_t i = 0; i < va_.chunks(); ++i) vmm_chunk_free(va_.unmap(i));
+        } else if (status != cudaSuccess) {
             if (host) cudaFreeHost(host);
             weights = host ? nullptr : weights;
             if (scratch) cudaFree(scratch);
             if (weights) cudaFree(weights);
+        }
+        if (status != cudaSuccess) {
             err = std::string("native head upload: ") + cudaGetErrorString(status);
             return false;
         }
         weights_ = weights;
         host_ = host;
+        mapped_ = mapped;
         { int d = -1; if (cudaGetDevice(&d) == cudaSuccess) device_ = d; }
         scratch_ = scratch;
         bytes_ = bytes;
@@ -125,7 +158,7 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
 }
 
 bool NativeHead::to_host(std::string& err) {
-    if (weights_ == nullptr || host_ != nullptr || (type_ == 14 && strata::kernels::native_q6_k_packed_enabled()) || (type_ == 8 && std::getenv("STRATA_Q8_SM60") != nullptr)) return false;   // (repacked in place: those stay in VRAM)
+    if (weights_ == nullptr || host_ != nullptr || mapped_ || (type_ == 14 && strata::kernels::native_q6_k_packed_enabled()) || (type_ == 8 && std::getenv("STRATA_Q8_SM60") != nullptr)) return false;   // (repacked in place: those stay in VRAM)
     { int d = 0; cudaDeviceProp pr{}; if (cudaGetDevice(&d) != cudaSuccess || cudaGetDeviceProperties(&pr, d) != cudaSuccess || !strata::spill_allowed(strata::kSpillMetalBuild, pr.integrated != 0)) { (void) cudaGetLastError(); return false; } }   // (Q6_K / Q8_0 may be repacked in place: those stay)
     void* hp = nullptr;
     void* dp = nullptr;

@@ -8032,9 +8032,13 @@ int main(int argc, char** argv) {
             return 1;
         }
         native_head.unload();
+        // every restore after a prompt maps the head at one reserved address: cudaMalloc may place it elsewhere once the
+        // prompt buffers came and went, and the verify and draft graphs captured over it keep the first address
+        const bool kept = native_head.keep_address();
         prefill_head_alias_bound = true;
-        std::fprintf(stderr, "strata generate: --prefill-head-alias: the %llu-byte output head is prompt workspace\n",
-                     (unsigned long long) native_head.weight_bytes());
+        std::fprintf(stderr, "strata generate: --prefill-head-alias: the %llu-byte output head is prompt workspace%s\n",
+                     (unsigned long long) native_head.weight_bytes(),
+                     kept ? ", restored at one reserved address" : " (no virtual memory here: a restore may move it)");
     }
     // Create the additional contexts after MTP has secured CUDA0 memory, but
     // before the host arena maps its expert pages into their address spaces.
@@ -16893,8 +16897,9 @@ int main(int argc, char** argv) {
                                 "captured verify graphs would read freed memory\n");
                     return 1;
                 }
-                std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode\n",
-                             std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count());
+                std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode%s\n",
+                             std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count(),
+                             native_head.at_kept_address() ? " (at its reserved address)" : "");
                 return 0;
             };
             auto room_close = [&](const char* why) -> int {

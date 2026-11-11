@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "strata/core/vmm.hpp"
+
 namespace strata::core {
 
 /// Opt-in native output projection. Uploads unchanged GGUF blocks once at startup and owns its
@@ -25,6 +27,12 @@ public:
     /// on the host, or a repacked layout that stays in VRAM.
     bool to_host(std::string& err);
     bool on_host() const { return host_ != nullptr; }
+    /// --prefill-head-alias: from the next `load` on, the weights and the scratch live in one reserved address range
+    /// whose physical memory `unload` gives back, so every load puts them at the same address and the graphs captured
+    /// over them stay valid.  False: no virtual memory on this device (a load then lands wherever cudaMalloc puts it).
+    bool keep_address();
+    /// The loaded weights are mapped into the reserved range of keep_address.
+    bool at_kept_address() const { return mapped_; }
     bool run(const float* mixed, float* logits, void* stream, std::string& err) const;
     uint64_t weight_bytes() const { return bytes_; }
     bool loaded() const { return weights_ != nullptr; }
@@ -44,6 +52,9 @@ private:
     int n_in_ = 0, n_out_ = 0;
     int type_ = -1;
     int device_ = -1;
+    VmmRange va_;           // keep_address: the weights, then the scratch; reserved by the first load, mapped while loaded
+    bool keep_ = false;
+    bool mapped_ = false;   // weights_ and scratch_ are va_'s chunks
 };
 
 /// Plan v0.3 P6: `token_embd.weight` in its GGUF form (the IQ model files), in mapped pinned host memory: a row
