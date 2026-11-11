@@ -745,5 +745,41 @@ int main() {
         check(cache.drop_superseded(slot_ids, {}, slot_chain, true) == 1 && cache.size() == 0,
               "the slot's chain supersedes the richer copy");
     }
+    {   // STRATA_CONV_DISK_DIR: on_evict gets each entry an eviction removes (the oldest unpinned one), never a taken,
+        // superseded or cleared one; the byte count does not follow what the callee does to the entry it gets
+        ConversationCache cache(1 << 20, 3);
+        std::vector<std::vector<int32_t>> spilled;
+        cache.on_evict = [&](SavedConversation& e) { spilled.push_back(e.live.ids); e.live = ConversationCheckpoint{}; };
+        auto pinned = image({1, 2, 3});
+        pinned.checkpoints.push_back(ConversationCheckpoint{});
+        pinned.checkpoints.back().ids = {1, 2};
+        pinned.checkpoints.back().pinned = true;
+        pinned.checkpoints.back().gdn.resize(64, 1);
+        const size_t pinned_bytes = pinned.bytes();
+        cache.put(std::move(pinned));
+        cache.put(image({4, 5, 6}));
+        cache.put(image({7, 8, 9}));
+        check(cache.put(image({10, 11})), "a third unpinned park fills the slots");
+        check(spilled.size() == 1 && spilled[0] == std::vector<int32_t>({4, 5, 6}),
+              "on_evict gets the oldest unpinned conversation, once");
+        check(cache.bytes() == pinned_bytes + image({7, 8, 9}).bytes() + image({10, 11}).bytes(),
+              "the evicted entry's bytes leave as counted before the callee reshaped it");
+        const auto b = cache.best(std::vector<int64_t>{7, 8, 9, 6}, {}, true);
+        check(b.tokens == 3, "B is parked");
+        cache.take(b.index);
+        auto older = image({20, 21, 22});
+        older.checkpoints.push_back(ConversationCheckpoint{});
+        older.checkpoints.back().ids = {20, 21};
+        older.checkpoints.back().gdn.resize(64, 1);
+        cache.put(std::move(older));
+        auto newer = image({20, 21, 30, 31});
+        newer.checkpoints.push_back(ConversationCheckpoint{});
+        newer.checkpoints.back().ids = {20, 21};
+        newer.checkpoints.back().gdn.resize(64, 1);
+        cache.put(std::move(newer));
+        check(cache.superseded() == 1 && cache.size() == 3, "the older copy was superseded");
+        cache.clear();
+        check(spilled.size() == 1, "a taken, a superseded and a cleared entry do not reach on_evict");
+    }
     std::printf("conversation_cache_test: %d checks passed\n", checks);
 }
