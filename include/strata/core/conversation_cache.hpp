@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -411,6 +412,7 @@ public:
         for (size_t i = 0; i < entries_.size(); ++i) {
             if (entries_[i].pinned() || (guarded_ != 0 && serials_[i] == guarded_)) continue;
             bytes_ -= entries_[i].bytes();
+            if (on_evict) on_evict(entries_[i]);   // after the count: it may reshape the entry it gets
             erase(i);
             ++evictions_;
             return true;
@@ -513,6 +515,10 @@ public:
         }
         return longest;
     }
+
+    /// STRATA_CONV_DISK_DIR: gets each entry evict_oldest() removes, just before it goes (not a superseded, taken or
+    /// cleared one).  It must not throw; the entry is the callee's to change.
+    std::function<void(SavedConversation&)> on_evict;
 
     bool put(SavedConversation&& image, size_t held = 0) {
         const size_t n = image.bytes();

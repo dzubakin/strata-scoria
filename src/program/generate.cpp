@@ -13152,14 +13152,18 @@ int main(int argc, char** argv) {
             }
             return true;
         };
-        // STRATA_CONV_DISK_DIR=<folder>: a switch parks the outgoing conversation as a session file in the folder, not
-        // in RAM.  A later prompt that starts with a parked state reads its file back.  The file is the SAVE command's:
-        // the K/V streams from where it lives into the file, so a park copies only the running state and the deepest
-        // checkpoint into RAM, and a parked conversation holds no RAM.  A restore holds the read image in RAM until it
-        // is on the card.  The folder's session files of an earlier run go at the start: the folder is this engine's.
-        // STRATA_CONV_DISK_SLOTS caps the files (4), STRATA_CONV_DISK_MIB their bytes (0: no cap), and
-        // STRATA_CONV_DISK_SYNC=0 skips the flush.  The RAM cache then parks nothing.  It works only where a session
-        // file does (no layer split, --peer-device or --batch) and with --mtp (the image kind this path restores).
+        // STRATA_CONV_DISK_DIR=<folder>: parked conversations as session files in the folder (the SAVE command's
+        // format, the live state and the deepest checkpoint).  A later prompt that starts with a parked state reads its
+        // file back and restores it as a parked one from RAM.  Two modes:
+        //   - the RAM cache on: the disk is its second tier.  A conversation evict_oldest() pushes out of RAM goes to
+        //     a file instead of away.
+        //   - the RAM cache off (--conversation-cache-mib 0): a switch parks straight to a file.  The K/V streams from
+        //     its pool into the file, so the park copies only the running state and the deepest checkpoint, and a
+        //     parked conversation holds no RAM.
+        // A restore holds the read image in RAM until it is on the card.  The folder's session files of an earlier run
+        // go at the start: the folder is this engine's.  STRATA_CONV_DISK_SLOTS caps the files (4),
+        // STRATA_CONV_DISK_MIB their bytes (0: no cap), STRATA_CONV_DISK_SYNC=0 skips the flush.  It works only where a
+        // session file does (no layer split, --peer-device or --batch) and with --mtp (the image kind restored here).
         auto env_u64 = [](const char* name, uint64_t fallback) {
             const char* v = std::getenv(name);
             return v != nullptr && *v != '\0' ? (uint64_t) std::strtoull(v, nullptr, 10) : fallback;
@@ -13200,8 +13204,9 @@ int main(int argc, char** argv) {
                 }
             disk_on = why.empty();
             if (disk_on)
-                std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s (up to %zu files%s, "
-                                     "flush %s); %zu files of an earlier run removed\n", disk_dir.c_str(), disk.slots(),
+                std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s, %s (up to %zu files%s, "
+                                     "flush %s); %zu files of an earlier run removed\n", disk_dir.c_str(),
+                             conversations.enabled() ? "the RAM cache's second tier" : "straight from the card", disk.slots(),
                              env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
                              disk_sync ? "on" : "off", stale);
             else
@@ -13347,8 +13352,71 @@ int main(int argc, char** argv) {
                          std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size());
             return true;
         };
+        // The RAM cache's second tier: an entry evicted from RAM to a file (its deepest checkpoint only, as a park to
+        // the disk writes).  Never throws; a failure only loses the entry, as an eviction did.
+        auto spill_to_disk = [&](strata::core::SavedConversation& s) {
+            if (!disk_on || s.live.ids.empty() || !s.stage_images.empty()) return;
+            const auto t0 = Clock::now();
+            try {
+                const strata::core::SessionFileIdentity* id = disk_identity();
+                if (id == nullptr) return;
+                strata::core::conversation_park_join();   // STRATA_PARK_ASYNC: the last park's K/V copy lands first
+                if (const ConvCheckpoint* d = strata::core::session_deepest_checkpoint(s.checkpoints)) {
+                    ConvCheckpoint keep = std::move(*const_cast<ConvCheckpoint*>(d));
+                    s.checkpoints.clear();
+                    s.checkpoints.push_back(std::move(keep));
+                }
+                strata::core::ConversationCheckpoint key;
+                key.ids = s.live.ids;
+                key.imgs = s.live.imgs;
+                const size_t dropped = disk_remove(disk.drop_superseded(key, s.cvec));
+                const size_t evicted = disk_remove(disk.make_room(0));
+                const std::string path = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
+                strata::core::SessionWriteOptions wo;
+                wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
+                wo.durable = disk_sync;
+                wo.progress = [](uint64_t, uint64_t) { strata::core::progress_allow(0); };
+                wo.phase = [](const char*, uint64_t b) { strata::core::progress_allow(strata::core::session_phase_limit_s(b)); };
+                size_t bytes = 0;
+                std::string why;
+                strata::core::SessionStatus st;
+                const bool ok = strata::core::session_file_write(path, s, *id, bytes, why, wo, &st);
+                strata::core::progress_allow(0);
+                if (!ok) {
+                    if (st.published) disk_remove({path});
+                    std::fprintf(stderr, "strata serve: conversation disk: cannot spill %zu tokens (%s: %s)\n",
+                                 s.live.ids.size(), strata::core::session_error_name(st.error), why.c_str());
+                    return;
+                }
+#if !defined(_WIN32)
+                if (const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+                    (void) ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+                    ::close(fd);
+                }
+#endif
+                strata::core::ConversationDiskEntry e;
+                e.path = path;
+                e.live = std::move(key);
+                if (!s.checkpoints.empty()) {
+                    e.deepest.ids = s.checkpoints.front().ids;
+                    e.deepest.imgs = s.checkpoints.front().imgs;
+                }
+                e.cvec = s.cvec;
+                e.bytes = bytes;
+                const size_t over = disk_remove(disk.make_room(bytes));
+                disk.add(std::move(e));
+                std::fprintf(stderr, "strata serve: conversation disk: spilled %zu tokens (evicted from RAM) to %s, %.1f MiB "
+                                     "in %.1f ms; on disk=%zu bytes=%llu, %zu superseded, %zu evicted\n",
+                             s.live.ids.size(), path.c_str(), bytes / 1048576.0,
+                             std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size(),
+                             (unsigned long long) disk.bytes(), dropped, evicted + over);
+            } catch (const std::exception& ex) {
+                std::fprintf(stderr, "strata serve: conversation disk: cannot spill (%s)\n", ex.what());
+            }
+        };
+        if (disk_on && conversations.enabled()) conversations.on_evict = spill_to_disk;
         auto park_current_body = [&](size_t held) -> bool {
-            if (disk_on) return park_to_disk();
+            if (disk_on && !conversations.enabled()) return park_to_disk();
             if (!conversations.enabled() || !live_ok || live.empty()) return true;
             const size_t n_st = stages.size();
             ParkSource src{live, live_imgs, checks, cvec_cached, ss, {},
@@ -17630,8 +17698,7 @@ int main(int argc, char** argv) {
                 cvec_cached = incoming->cvec;
                 resume = parked.tokens;
                 from_live = parked.live;
-                // (a disk park streams the K/V from the card: nothing to retain, and the RAM stays free)
-                if (std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr && !disk_on) {
+                if (std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr) {
                     std::vector<std::vector<strata::core::ConversationKv>> stage_kv;   // every stage's, for its next park
                     for (auto& si : incoming->stage_images) stage_kv.push_back(std::move(si.kv));
                     conversations.retain(std::move(incoming->kv), int64_t(live.size()), std::move(stage_kv), live);
