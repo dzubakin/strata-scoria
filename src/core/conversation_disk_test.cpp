@@ -99,5 +99,17 @@ int main() {
         const auto full = disk.make_room(0);
         check(full.size() == 1 && full[0] == "b" && disk.at(1).path == "a", "the touched entry leaves after the older ones");
     }
+    {   // keeps (STRATA_CONV_DISK_TAIL): the covering copy stays while the part past it is at most the bound
+        ConversationDiskIndex disk(4, 0);
+        disk.add(entry("a", {1, 2, 3, 4, 5}, {1, 2, 3}));
+        const auto kept = disk.keeps(state({1, 2, 3, 4, 5, 6, 7}), true, 2);
+        check(kept.index == 0 && kept.tokens == 5 && kept.live, "a tail of 2 within a bound of 2 keeps the copy");
+        check(disk.keeps(state({1, 2, 3, 4, 5, 6, 7, 8}), true, 2).index == SIZE_MAX, "a tail of 3 over a bound of 2 writes");
+        check(disk.keeps(state({1, 2, 3, 4, 5}), true, 0).index == SIZE_MAX, "a bound of 0 writes every park");
+        const auto rerendered = disk.keeps(state({1, 2, 3, 6, 6}), true, 2);
+        check(rerendered.index == 0 && rerendered.tokens == 3, "a re-rendered reply's tail counts from the deepest checkpoint");
+        check(disk.keeps(state({9, 9}), true, 100).index == SIZE_MAX, "no copy covers another conversation");
+        check(disk.keeps(state({1, 2, 3, 4, 5, 6}), false, 100).index == SIZE_MAX, "another steering mode keeps nothing");
+    }
     std::printf("conversation_disk_test: %d checks passed\n", checks);
 }

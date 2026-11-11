@@ -480,6 +480,13 @@ bool park_async_env() {   // STRATA_PARK_ASYNC (strata/core/conversation_snapsho
     static const bool on = [] { const char* v = std::getenv("STRATA_PARK_ASYNC"); return v != nullptr && v[0] == '1'; }();
     return on;
 }
+int64_t park_continue_env() {   // STRATA_PARK_CONTINUE (strata/core/conversation_cache.hpp: conversation_continues)
+    static const int64_t pct = [] {
+        const char* v = std::getenv("STRATA_PARK_CONTINUE");
+        return v != nullptr ? (int64_t) std::strtoll(v, nullptr, 10) : (int64_t) 0;
+    }();
+    return pct;
+}
 bool ckpt_pool_env() {
     static const bool on = [] {
         const char* v = std::getenv("STRATA_CKPT_POOL");
@@ -13164,6 +13171,10 @@ int main(int argc, char** argv) {
         // go at the start: the folder is this engine's.  STRATA_CONV_DISK_SLOTS caps the files (4),
         // STRATA_CONV_DISK_MIB their bytes (0: no cap), STRATA_CONV_DISK_SYNC=0 skips the flush.  It works only where a
         // session file does (no layer split, --peer-device or --batch) and with --mtp (the image kind restored here).
+        // A file stays after a read.  A later park of the same conversation keeps that copy and writes nothing while
+        // the part past it is at most STRATA_CONV_DISK_TAIL tokens (8192; 0: every park writes): a ping-pong of two
+        // conversations then rewrites neither on every switch, and the restore reads that tail again.  The parked,
+        // spilled and kept lines count the bytes written since the start (the SSD's wear).
         auto env_u64 = [](const char* name, uint64_t fallback) {
             const char* v = std::getenv(name);
             return v != nullptr && *v != '\0' ? (uint64_t) std::strtoull(v, nullptr, 10) : fallback;
@@ -13171,6 +13182,16 @@ int main(int argc, char** argv) {
         strata::core::ConversationDiskIndex disk((size_t) env_u64("STRATA_CONV_DISK_SLOTS", 4),
                                                  env_u64("STRATA_CONV_DISK_MIB", 0) << 20);
         const bool disk_sync = env_u64("STRATA_CONV_DISK_SYNC", 1) != 0;
+        const int64_t disk_tail = (int64_t) env_u64("STRATA_CONV_DISK_TAIL", 8192);
+        uint64_t disk_written = 0;   // the bytes parks and spills wrote since the start
+        const auto disk_since = Clock::now();
+        auto disk_wear = [&] {
+            const double gib = disk_written / 1073741824.0;
+            const double h = std::chrono::duration<double>(Clock::now() - disk_since).count() / 3600.0;
+            char b[96];
+            std::snprintf(b, sizeof b, "written %.2f GiB since the start, %.2f GiB/h", gib, h > 0 ? gib / h : 0.0);
+            return std::string(b);
+        };
         const std::string disk_dir = [] {
             const char* v = std::getenv("STRATA_CONV_DISK_DIR");
             return std::string(v != nullptr ? v : "");
@@ -13205,10 +13226,11 @@ int main(int argc, char** argv) {
             disk_on = why.empty();
             if (disk_on)
                 std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s, %s (up to %zu files%s, "
-                                     "flush %s); %zu files of an earlier run removed\n", disk_dir.c_str(),
+                                     "flush %s, a kept copy's tail up to %lld tokens); %zu files of an earlier run removed\n",
+                             disk_dir.c_str(),
                              conversations.enabled() ? "the RAM cache's second tier" : "straight from the card", disk.slots(),
                              env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
-                             disk_sync ? "on" : "off", stale);
+                             disk_sync ? "on" : "off", (long long) disk_tail, stale);
             else
                 std::fprintf(stderr, "strata serve: conversation disk: off (%s); parking stays in RAM\n", why.c_str());
         }
@@ -13250,6 +13272,14 @@ int main(int argc, char** argv) {
                 strata::core::ConversationCheckpoint out;
                 out.ids = live;
                 out.imgs = live_imgs;
+                if (const auto c = disk.keeps(out, cvec_cached, disk_tail); c.index != SIZE_MAX) {
+                    const std::string kept = disk.at(c.index).path;
+                    disk.touch(c.index);
+                    std::fprintf(stderr, "strata serve: conversation disk: kept the copy %s (%lld of %zu tokens, a restore "
+                                         "reads the tail of %lld again); no write; %s\n", kept.c_str(), (long long) c.tokens,
+                                 live.size(), (long long) live.size() - (long long) c.tokens, disk_wear().c_str());
+                    return true;
+                }
                 const size_t dropped = disk_remove(disk.drop_superseded(out, cvec_cached));
                 std::vector<ConvCheckpoint> keep = strata::core::session_checkpoints_to_save(checks);
                 const strata::core::ConversationView view{live, live_imgs, keep, cvec_cached};
@@ -13296,10 +13326,12 @@ int main(int argc, char** argv) {
                 e.bytes = bytes;
                 const size_t over = disk_remove(disk.make_room(bytes));
                 disk.add(std::move(e));
+                disk_written += bytes;
                 std::fprintf(stderr, "strata serve: conversation disk: parked %zu tokens (%zu checkpoint%s) to %s, %.1f MiB "
-                                     "in %.1f ms (state %.1f ms); on disk=%zu bytes=%llu, %zu superseded, %zu evicted\n",
+                                     "in %.1f ms (state %.1f ms); on disk=%zu bytes=%llu, %zu superseded, %zu evicted; %s\n",
                              live.size(), keep.size(), keep.size() == 1 ? "" : "s", path.c_str(), bytes / 1048576.0, ms(),
-                             state_ms, disk.size(), (unsigned long long) disk.bytes(), dropped, evicted + over);
+                             state_ms, disk.size(), (unsigned long long) disk.bytes(), dropped, evicted + over,
+                             disk_wear().c_str());
             } catch (const std::bad_alloc&) {
                 std::fprintf(stderr, "strata serve: conversation disk: allocation failed; skip parking\n");
             } catch (const std::exception& ex) {
@@ -13307,10 +13339,11 @@ int main(int argc, char** argv) {
             }
             return true;
         };
-        // Entry `index` of the disk index into `image` (the entry and its file go either way).  False, with a line
-        // that says why, when it cannot be read: the request then reads its prompt.
+        // Entry `index` of the disk index into `image`.  Read, the entry and its file stay (the most recently parked
+        // one now): a later park of this conversation keeps them while its new tail is short.  False, with a line that
+        // says why, when it cannot be read: the entry and its file go, and the request reads its prompt.
         auto disk_read = [&](size_t index, strata::core::SavedConversation& image) -> bool {
-            const strata::core::ConversationDiskEntry e = disk.take(index);
+            const strata::core::ConversationDiskEntry& e = disk.at(index);
             const auto t0 = Clock::now();
             bool ok = false;
             size_t bytes = 0;
@@ -13341,15 +13374,17 @@ int main(int argc, char** argv) {
             }
             strata::core::progress_at("request");
             strata::core::progress_allow(0);
-            disk_remove({e.path});
             if (!ok) {
+                const std::string path = disk.take(index).path;
+                disk_remove({path});
                 std::fprintf(stderr, "strata serve: conversation disk: cannot use %s (%s); reading the prompt\n",
-                             e.path.c_str(), why.c_str());
+                             path.c_str(), why.c_str());
                 return false;
             }
-            std::fprintf(stderr, "strata serve: conversation disk: read %zu tokens from %s, %.1f MiB in %.1f ms; on disk=%zu\n",
-                         image.live.ids.size(), e.path.c_str(), bytes / 1048576.0,
+            std::fprintf(stderr, "strata serve: conversation disk: read %zu tokens from %s, %.1f MiB in %.1f ms; on disk=%zu "
+                                 "(the file stays)\n", image.live.ids.size(), e.path.c_str(), bytes / 1048576.0,
                          std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size());
+            disk.touch(index);   // (after the line: `e` refers into the index)
             return true;
         };
         // The RAM cache's second tier: an entry evicted from RAM to a file (its deepest checkpoint only, as a park to
@@ -13369,6 +13404,15 @@ int main(int argc, char** argv) {
                 strata::core::ConversationCheckpoint key;
                 key.ids = s.live.ids;
                 key.imgs = s.live.imgs;
+                if (const auto c = disk.keeps(key, s.cvec, disk_tail); c.index != SIZE_MAX) {
+                    const std::string kept = disk.at(c.index).path;
+                    disk.touch(c.index);
+                    std::fprintf(stderr, "strata serve: conversation disk: kept the copy %s for an entry evicted from RAM "
+                                         "(%lld of %zu tokens, a restore reads the tail of %lld again); no write; %s\n",
+                                 kept.c_str(), (long long) c.tokens, key.ids.size(),
+                                 (long long) key.ids.size() - (long long) c.tokens, disk_wear().c_str());
+                    return;
+                }
                 const size_t dropped = disk_remove(disk.drop_superseded(key, s.cvec));
                 const size_t evicted = disk_remove(disk.make_room(0));
                 const std::string path = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
@@ -13405,11 +13449,12 @@ int main(int argc, char** argv) {
                 e.bytes = bytes;
                 const size_t over = disk_remove(disk.make_room(bytes));
                 disk.add(std::move(e));
+                disk_written += bytes;
                 std::fprintf(stderr, "strata serve: conversation disk: spilled %zu tokens (evicted from RAM) to %s, %.1f MiB "
-                                     "in %.1f ms; on disk=%zu bytes=%llu, %zu superseded, %zu evicted\n",
+                                     "in %.1f ms; on disk=%zu bytes=%llu, %zu superseded, %zu evicted; %s\n",
                              s.live.ids.size(), path.c_str(), bytes / 1048576.0,
                              std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size(),
-                             (unsigned long long) disk.bytes(), dropped, evicted + over);
+                             (unsigned long long) disk.bytes(), dropped, evicted + over, disk_wear().c_str());
             } catch (const std::exception& ex) {
                 std::fprintf(stderr, "strata serve: conversation disk: cannot spill (%s)\n", ex.what());
             }
@@ -17485,6 +17530,27 @@ int main(int argc, char** argv) {
                                          : 0;
             const bool park_worth = o.conversation_cache_park_gain <= 0 || park_held == 0 ||
                                     (int64_t) live.size() >= (int64_t) park_held + o.conversation_cache_park_gain;
+            // STRATA_PARK_CONTINUE=<percent>: this prompt resumes from a start of the live conversation (a checkpoint
+            // of it) that holds at least that share of it, so it continues the conversation and only the tail past
+            // the resume point was rendered again: no park (strata::core::conversation_continues).  Another
+            // conversation coming in (a parked one, a borrow, a batch slot) is a switch and parks as before.
+            int64_t live_shared = 0;
+            if (park_continue_env() > 0 && live_ok && !from_live && !incoming && !borrow && slot_source < 0) {
+                const size_t m = std::min(live.size(), ids.size());
+                size_t k = 0;
+                while (k < m && (int64_t) live[k] == ids[k]) ++k;
+                live_shared = std::min((int64_t) k, resume);
+            }
+            const bool park_continues =
+                strata::core::conversation_continues(live.size(), live_shared, park_continue_env());
+            if (park_continues && !pin_sibling && park_worth) {
+                static uint64_t continue_skips = 0;
+                std::fprintf(stderr, "strata serve: conversation cache: no park: this prompt continues the live conversation "
+                                     "(%lld of %zu tokens reused, the %lld past them dropped; STRATA_PARK_CONTINUE=%lld, "
+                                     "%llu since the start)\n", (long long) live_shared, live.size(),
+                             (long long) live.size() - (long long) live_shared, (long long) park_continue_env(),
+                             (unsigned long long) ++continue_skips);
+            }
             // STRATA_PARK_ASYNC: the checkpoints this request drops after its park - all of them when another state
             // comes in (a parked conversation, a borrow, a batch slot) or the cvec changes, else the ones off this
             // prompt's path (off_path below) - move into the parked image
@@ -17520,7 +17586,7 @@ int main(int argc, char** argv) {
                         return 1;
                     }
                 }
-            } else if ((!from_live || incoming || slot_source >= 0) && !pin_sibling && park_worth &&
+            } else if ((!from_live || incoming || slot_source >= 0) && !pin_sibling && park_worth && !park_continues &&
                        !park_current(incoming ? incoming->bytes() : 0)) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;

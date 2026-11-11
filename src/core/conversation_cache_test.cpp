@@ -781,5 +781,13 @@ int main() {
         cache.clear();
         check(spilled.size() == 1, "a taken, a superseded and a cleared entry do not reach on_evict");
     }
+    {   // conversation_continues (STRATA_PARK_CONTINUE): the reused share of the live conversation decides
+        check(conversation_continues(1000, 500, 50), "half of the live conversation reused at 50 % continues it");
+        check(!conversation_continues(1000, 499, 50), "less than half reused at 50 % is a switch");
+        check(!conversation_continues(1000, 1000, 0), "0 % parks every switch, as before");
+        check(!conversation_continues(0, 0, 50), "no live conversation: nothing continues");
+        check(!conversation_continues(1000, 0, 1), "nothing reused is a switch");
+        check(conversation_continues(1ull << 40, int64_t(1) << 39, 50), "the share holds for long counts");
+    }
     std::printf("conversation_cache_test: %d checks passed\n", checks);
 }

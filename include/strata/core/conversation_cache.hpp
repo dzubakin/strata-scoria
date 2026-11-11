@@ -238,6 +238,14 @@ int64_t conversation_prefix(const ConversationCheckpoint& c, const std::vector<T
     return (int64_t) n;
 }
 
+/// STRATA_PARK_CONTINUE=<percent>: does this prompt continue the live conversation?  `shared` is the start of the
+/// live conversation the request resumes from, `live_tokens` its length.  At `percent` % or more the client rendered
+/// only the tail again (a reply, a dropped thinking block).  A park would copy the whole conversation for that tail,
+/// and no request comes back to it.  0 %: every switch parks, as before.
+inline bool conversation_continues(uint64_t live_tokens, int64_t shared, int64_t percent) {
+    return percent > 0 && live_tokens > 0 && shared > 0 && (uint64_t) shared * 100 >= (uint64_t) percent * live_tokens;
+}
+
 class ConversationCache {
 public:
     struct Match {

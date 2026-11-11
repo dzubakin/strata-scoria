@@ -87,6 +87,15 @@ public:
         return m;
     }
 
+    // The copy a park of `out` keeps instead of writing: the covering() one, while the part of `out` past it is at
+    // most `tail` tokens (STRATA_CONV_DISK_TAIL; 0: every park writes).  index SIZE_MAX: write.
+    Match keeps(const ConversationCheckpoint& out, bool cvec, int64_t tail) const {
+        if (tail <= 0) return {};
+        const Match c = covering(out, cvec);
+        if (c.index == SIZE_MAX || (int64_t) out.ids.size() - c.tokens > tail) return {};
+        return c;
+    }
+
     const ConversationDiskEntry& at(size_t index) const { return entries_.at(index); }
 
     // Entry `index` becomes the most recently parked one: make_room removes it last.
