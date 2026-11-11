@@ -36,6 +36,7 @@
 #if defined(STRATA_USE_HIP)
 #include "strata/core/serve_stop_bound.hpp"
 #endif
+#include "strata/core/conversation_disk.hpp"
 #include "strata/core/conversation_file.hpp"
 #include "strata/core/session_save_reclaim.hpp"
 #include "strata/core/conversation_memory.hpp"
@@ -187,6 +188,7 @@ bool draft_vocab_whole_head();       // STRATA_METAL_DRAFT_VOCAB=full
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -13150,7 +13152,203 @@ int main(int argc, char** argv) {
             }
             return true;
         };
+        // STRATA_CONV_DISK_DIR=<folder>: a switch parks the outgoing conversation as a session file in the folder, not
+        // in RAM.  A later prompt that starts with a parked state reads its file back.  The file is the SAVE command's:
+        // the K/V streams from where it lives into the file, so a park copies only the running state and the deepest
+        // checkpoint into RAM, and a parked conversation holds no RAM.  A restore holds the read image in RAM until it
+        // is on the card.  The folder's session files of an earlier run go at the start: the folder is this engine's.
+        // STRATA_CONV_DISK_SLOTS caps the files (4), STRATA_CONV_DISK_MIB their bytes (0: no cap), and
+        // STRATA_CONV_DISK_SYNC=0 skips the flush.  The RAM cache then parks nothing.  It works only where a session
+        // file does (no layer split, --peer-device or --batch) and with --mtp (the image kind this path restores).
+        auto env_u64 = [](const char* name, uint64_t fallback) {
+            const char* v = std::getenv(name);
+            return v != nullptr && *v != '\0' ? (uint64_t) std::strtoull(v, nullptr, 10) : fallback;
+        };
+        strata::core::ConversationDiskIndex disk((size_t) env_u64("STRATA_CONV_DISK_SLOTS", 4),
+                                                 env_u64("STRATA_CONV_DISK_MIB", 0) << 20);
+        const bool disk_sync = env_u64("STRATA_CONV_DISK_SYNC", 1) != 0;
+        const std::string disk_dir = [] {
+            const char* v = std::getenv("STRATA_CONV_DISK_DIR");
+            return std::string(v != nullptr ? v : "");
+        }();
+        const std::string disk_stem = "strata-conv-" + std::to_string((long long) std::time(nullptr)) + "-";
+        uint64_t disk_serial = 0;
+        bool disk_on = false;
+        auto disk_remove = [](const std::vector<std::string>& paths) {
+            for (const std::string& p : paths) {
+                std::error_code ec;
+                std::filesystem::remove(p, ec);
+            }
+            return paths.size();
+        };
+        if (!disk_dir.empty()) {
+            std::string why = !stages.empty() || multi_gpu ? "a layer split"
+                              : o.peer_device >= 1        ? "--peer-device"
+                              : o.batch > 0               ? "--batch"
+                              : o.prompt_cache <= 0       ? "--prompt-cache 0"
+                              : !use_mtp                  ? "no --mtp"
+                              : disk.slots() == 0         ? "STRATA_CONV_DISK_SLOTS=0"
+                                                          : "";
+            std::error_code ec;
+            if (why.empty() && !std::filesystem::create_directories(disk_dir, ec) && ec) why = ec.message();
+            size_t stale = 0;
+            if (why.empty())
+                for (const auto& f : std::filesystem::directory_iterator(disk_dir, ec)) {
+                    const std::string name = f.path().filename().string();
+                    if (name.rfind("strata-conv-", 0) == 0 && f.is_regular_file(ec))
+                        stale += disk_remove({f.path().string()});
+                }
+            disk_on = why.empty();
+            if (disk_on)
+                std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s (up to %zu files%s, "
+                                     "flush %s); %zu files of an earlier run removed\n", disk_dir.c_str(), disk.slots(),
+                             env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
+                             disk_sync ? "on" : "off", stale);
+            else
+                std::fprintf(stderr, "strata serve: conversation disk: off (%s); parking stays in RAM\n", why.c_str());
+        }
+        std::optional<strata::core::SessionFileIdentity> disk_id;
+        auto disk_identity = [&]() -> const strata::core::SessionFileIdentity* {
+            if (!disk_id) {
+                strata::core::SessionFileIdentity id;
+                std::string e;
+                if (!session_identity(id, e, [] { strata::core::progress_allow(strata::core::session_phase_limit_s(2u << 20)); })) {
+                    std::fprintf(stderr, "strata serve: conversation disk: off (session identity: %s)\n", e.c_str());
+                    disk_on = false;
+                    return nullptr;
+                }
+                disk_id = id;
+            }
+            return &*disk_id;
+        };
+        // The outgoing conversation to a file: what SAVE writes (the running state, the deepest checkpoint, every K/V
+        // layer streamed from its pool).  A failure skips the park, as a RAM park that does not fit does.
+        auto park_to_disk = [&]() -> bool {
+            if (!live_ok || live.empty()) return true;
+            if (!conversations.wants((int64_t) live.size())) {
+                std::fprintf(stderr, "strata serve: conversation disk: skip parking (%zu tokens, below the %lld minimum)\n",
+                             live.size(), (long long) o.conversation_cache_min_tokens);
+                return true;
+            }
+            struct ParkStage {
+                ParkStage() { strata::core::progress_at("request: parking the previous conversation on the disk"); }
+                ~ParkStage() { strata::core::progress_at("request"); strata::core::progress_allow(0); }
+            } park_stage;
+            const auto t0 = Clock::now();
+            auto ms = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+            try {
+                const strata::core::SessionFileIdentity* id = disk_identity();
+                if (id == nullptr) return true;
+                strata::core::conversation_checkpoint_join(nullptr);   // STRATA_CKPT_ASYNC: the last checkpoint copy lands
+                strata::core::conversation_park_join();
+                if (cudaDeviceSynchronize() != cudaSuccess) { err = "device sync before a disk park failed"; return false; }
+                strata::core::ConversationCheckpoint out;
+                out.ids = live;
+                out.imgs = live_imgs;
+                const size_t dropped = disk_remove(disk.drop_superseded(out, cvec_cached));
+                std::vector<ConvCheckpoint> keep = strata::core::session_checkpoints_to_save(checks);
+                const strata::core::ConversationView view{live, live_imgs, keep, cvec_cached};
+                strata::core::SavedConversation meta;
+                std::vector<strata::core::SessionKvSource> sources;
+                if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, mtp.kv_state(), err)) {
+                    std::fprintf(stderr, "strata serve: conversation disk: skip parking (%s)\n", err.c_str());
+                    err.clear();
+                    return true;
+                }
+                const double state_ms = ms();
+                const size_t evicted = disk_remove(disk.make_room(0));   // a free slot; the byte cap after the write
+                const std::string path = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
+                strata::core::SessionWriteOptions wo;
+                wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
+                wo.durable = disk_sync;
+                wo.progress = [](uint64_t, uint64_t) { strata::core::progress_allow(0); };
+                wo.phase = [](const char*, uint64_t b) { strata::core::progress_allow(strata::core::session_phase_limit_s(b)); };
+                size_t bytes = 0;
+                std::string why;
+                strata::core::SessionStatus st;
+                if (!strata::core::session_file_write(path, meta, sources, *id, bytes, why, wo, &st)) {
+                    if (st.published) disk_remove({path});
+                    std::fprintf(stderr, "strata serve: conversation disk: skip parking (%s: %s)\n",
+                                 strata::core::session_error_name(st.error), why.c_str());
+                    return true;
+                }
+#if !defined(_WIN32)
+                // the written pages leave the page cache as well (flushed above; without the flush the kernel drops
+                // only what it has written back)
+                if (const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+                    (void) ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+                    ::close(fd);
+                }
+#endif
+                strata::core::ConversationDiskEntry e;
+                e.path = path;
+                e.live = std::move(out);
+                if (const ConvCheckpoint* d = strata::core::session_deepest_checkpoint(checks)) {
+                    e.deepest.ids = d->ids;
+                    e.deepest.imgs = d->imgs;
+                }
+                e.cvec = cvec_cached;
+                e.bytes = bytes;
+                const size_t over = disk_remove(disk.make_room(bytes));
+                disk.add(std::move(e));
+                std::fprintf(stderr, "strata serve: conversation disk: parked %zu tokens (%zu checkpoint%s) to %s, %.1f MiB "
+                                     "in %.1f ms (state %.1f ms); on disk=%zu bytes=%llu, %zu superseded, %zu evicted\n",
+                             live.size(), keep.size(), keep.size() == 1 ? "" : "s", path.c_str(), bytes / 1048576.0, ms(),
+                             state_ms, disk.size(), (unsigned long long) disk.bytes(), dropped, evicted + over);
+            } catch (const std::bad_alloc&) {
+                std::fprintf(stderr, "strata serve: conversation disk: allocation failed; skip parking\n");
+            } catch (const std::exception& ex) {
+                std::fprintf(stderr, "strata serve: conversation disk: skip parking (%s)\n", ex.what());
+            }
+            return true;
+        };
+        // Entry `index` of the disk index into `image` (the entry and its file go either way).  False, with a line
+        // that says why, when it cannot be read: the request then reads its prompt.
+        auto disk_read = [&](size_t index, strata::core::SavedConversation& image) -> bool {
+            const strata::core::ConversationDiskEntry e = disk.take(index);
+            const auto t0 = Clock::now();
+            bool ok = false;
+            size_t bytes = 0;
+            std::string why;
+            strata::core::progress_at("request: reading a parked conversation from the disk");
+            try {
+                const strata::core::SessionFileIdentity* id = disk_identity();
+                strata::core::SessionReadLimits limits;
+                const uint64_t floor = (uint64_t) o.conversation_cache_min_free_mib << 20;
+                limits.admit = [floor, &o](uint64_t need, std::string& w) {
+                    const auto mem = strata::core::sample_host_memory();
+                    const std::optional<uint64_t> avail = mem ? std::optional<uint64_t>(mem->available) : std::nullopt;
+                    if (strata::core::conversation_memory_admit(avail, need, floor)) return true;
+                    w = "not enough RAM to read it (" + std::to_string(need >> 20) + " MiB plus a floor of " +
+                        std::to_string((long long) o.conversation_cache_min_free_mib) + " MiB needed, " + ram_note(mem) + ")";
+                    return false;
+                };
+                limits.progress = [](uint64_t, uint64_t) { strata::core::progress_allow(0); };
+                strata::core::SessionStatus st;
+                if (id == nullptr)
+                    why = "no session identity";
+                else if (strata::core::conversation_session_read_limits(limits, ss, g, mtp.kv_state(), (uint64_t) o.max_context,
+                                                                        (uint64_t) std::max(o.prompt_cache, 1), why))
+                    ok = strata::core::session_file_read(e.path, *id, image, bytes, why, limits, &st);
+            } catch (const std::bad_alloc&) {
+                why = "not enough RAM to read it";
+                ok = false;
+            }
+            strata::core::progress_at("request");
+            strata::core::progress_allow(0);
+            disk_remove({e.path});
+            if (!ok) {
+                std::fprintf(stderr, "strata serve: conversation disk: cannot use %s (%s); reading the prompt\n",
+                             e.path.c_str(), why.c_str());
+                return false;
+            }
+            std::fprintf(stderr, "strata serve: conversation disk: read %zu tokens from %s, %.1f MiB in %.1f ms; on disk=%zu\n",
+                         image.live.ids.size(), e.path.c_str(), bytes / 1048576.0,
+                         std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size());
+            return true;
+        };
         auto park_current_body = [&](size_t held) -> bool {
+            if (disk_on) return park_to_disk();
             if (!conversations.enabled() || !live_ok || live.empty()) return true;
             const size_t n_st = stages.size();
             ParkSource src{live, live_imgs, checks, cvec_cached, ss, {},
@@ -16572,7 +16770,7 @@ int main(int argc, char** argv) {
                     live_ok = true;
                     if (nan_flush) {   // #879: the file replaced the poisoned session; the parked ones go (no slots here)
                         nan_flush = false;
-                        const size_t n_parked = conversations.clear();
+                        const size_t n_parked = conversations.clear() + disk_remove(disk.clear());   // (the disk ones too)
                         std::fprintf(stderr, "strata serve: after non-finite logits (#879): the restored session "
                                              "replaces the live one; dropped %zu parked conversation%s\n", n_parked,
                                      n_parked == 1 ? "" : "s");
@@ -16976,7 +17174,7 @@ int main(int argc, char** argv) {
                 live_ok = false;
                 checks.clear();
                 tail_ckpt_len = -1;
-                const size_t n_parked = conversations.clear();
+                const size_t n_parked = conversations.clear() + disk_remove(disk.clear());   // (the disk ones too)
                 size_t n_slots = 0, n_running = 0;
                 for (BSlot& sl : bs)
                     if (sl.active) {   // a running slot finishes its reply, but is not kept as a cache after it
@@ -17097,16 +17295,31 @@ int main(int argc, char** argv) {
                                  k + 1, (long long) (k < now.size() ? now[k].start : -1));
                 }
             }
-            const auto parked = conversations.best(ids, req_imgs, want_cvec);
+            auto parked = conversations.best(ids, req_imgs, want_cvec);
             std::optional<strata::core::SavedConversation> incoming;
+            // STRATA_CONV_DISK_DIR: a conversation parked on the disk that holds a longer start of this prompt is read
+            // into `incoming` here, before the outgoing conversation is parked (to the disk as well), and restored below
+            // as a parked one taken from RAM is
+            bool from_disk = false;
+            if (disk_on && disk.size() > 0) {
+                const auto dm = disk.best(ids, req_imgs, want_cvec);
+                if (dm.tokens > std::max(std::max(resume, slot_tokens), parked.tokens)) {
+                    strata::core::SavedConversation image;
+                    if (disk_read(dm.index, image)) {
+                        incoming.emplace(std::move(image));
+                        parked = {SIZE_MAX, dm.tokens, dm.live, 0};
+                        from_disk = true;
+                    }
+                }
+            }
             // A checkpoint inside ANOTHER parked conversation (a sibling subagent's system prompt and tools, say) is
             // borrowed: its K/V up to there and the checkpoint come over, and that conversation stays parked for its
             // own next turn (ConversationCache::borrows).  Everything else is taken whole, as before.
             // (a layer split restores whole stage images only, so it never borrows; a batch slot that holds a longer
             // start of this prompt wins as before)
-            bool borrow = stages.empty() && parked.tokens > std::max(resume, slot_tokens) &&
+            bool borrow = !from_disk && stages.empty() && parked.tokens > std::max(resume, slot_tokens) &&
                           conversations.borrows(parked);
-            if (parked.tokens > std::max(resume, slot_tokens) && !borrow)
+            if (!from_disk && parked.tokens > std::max(resume, slot_tokens) && !borrow)
                 incoming.emplace(conversations.take(parked.index));
             if (incoming || borrow) slot_source = -1;
             // Reject the entire image before parking/overwriting the outgoing
@@ -17417,7 +17630,8 @@ int main(int argc, char** argv) {
                 cvec_cached = incoming->cvec;
                 resume = parked.tokens;
                 from_live = parked.live;
-                if (std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr) {
+                // (a disk park streams the K/V from the card: nothing to retain, and the RAM stays free)
+                if (std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr && !disk_on) {
                     std::vector<std::vector<strata::core::ConversationKv>> stage_kv;   // every stage's, for its next park
                     for (auto& si : incoming->stage_images) stage_kv.push_back(std::move(si.kv));
                     conversations.retain(std::move(incoming->kv), int64_t(live.size()), std::move(stage_kv), live);
