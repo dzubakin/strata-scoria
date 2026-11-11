@@ -77,5 +77,27 @@ int main() {
         const auto all = disk.clear();
         check(all.size() == 1 && all[0] == "a" && disk.size() == 0 && disk.bytes() == 0, "clear returns every path");
     }
+    {   // covering: the copy that holds the longest start of an outgoing conversation (equal to it included); touch
+        ConversationDiskIndex disk(4, 0);
+        disk.add(entry("a", {1, 2, 3, 4, 5}, {1, 2, 3}));
+        disk.add(entry("b", {1, 2, 9}, {}, 100, false));
+        disk.add(entry("c", {7, 8}));
+        const auto grown = disk.covering(state({1, 2, 3, 4, 5, 6, 7}), true);
+        check(grown.index == 0 && grown.tokens == 5 && grown.live, "a conversation grown past its live copy: tail 2");
+        const auto same = disk.covering(state({1, 2, 3, 4, 5}), true);
+        check(same.index == 0 && same.tokens == 5, "an unchanged conversation is covered whole");
+        const auto rerendered = disk.covering(state({1, 2, 3, 6, 6}), true);
+        check(rerendered.index == 0 && rerendered.tokens == 3 && !rerendered.live,
+              "a re-rendered reply is covered up to the deepest checkpoint");
+        check(disk.covering(state({1, 2, 9, 9}), true).index == SIZE_MAX, "another steering mode covers nothing");
+        check(disk.covering(state({7}), true).index == SIZE_MAX, "a copy longer than the conversation does not cover it");
+        disk.touch(0);
+        check(disk.at(2).path == "a" && disk.at(0).path == "b", "touch makes the entry the most recently parked");
+        const auto gone = disk.make_room(0);
+        check(disk.size() == 3 && gone.empty(), "a free slot: nothing goes");
+        disk.add(entry("d", {4}));
+        const auto full = disk.make_room(0);
+        check(full.size() == 1 && full[0] == "b" && disk.at(1).path == "a", "the touched entry leaves after the older ones");
+    }
     std::printf("conversation_disk_test: %d checks passed\n", checks);
 }

@@ -4,7 +4,8 @@
 // the serve knows about the files it wrote: the tokens each one holds (its live state and its deepest checkpoint, the
 // two states a session file keeps), so a request finds the longest parked start of its prompt without opening a file.
 // Pure bookkeeping: the caller writes, reads and removes the files; every call that drops an entry returns the paths
-// to remove.
+// to remove.  A file stays after a read: the conversation it holds is parked again later, and while that copy still
+// holds all but a short tail of it, the park writes nothing (covering).
 #pragma once
 
 #include "strata/core/conversation_cache.hpp"
@@ -68,6 +69,31 @@ public:
             ++i;
         }
         return gone;
+    }
+
+    // The entry that holds the longest start of the outgoing conversation `out` (its live state or its deepest
+    // checkpoint, one equal to `out` included), same steering.  A park whose uncovered tail is short keeps that copy
+    // instead of writing the whole conversation again (STRATA_CONV_DISK_TAIL): the next restore reads the tail.
+    Match covering(const ConversationCheckpoint& out, bool cvec) const {
+        Match m;
+        for (size_t i = entries_.size(); i-- > 0;) {
+            const auto& e = entries_[i];
+            if (e.cvec != cvec) continue;
+            if ((int64_t) e.live.ids.size() > m.tokens && conversation_covers(out, e.live.ids, e.live.imgs))
+                m = {i, (int64_t) e.live.ids.size(), true};
+            if ((int64_t) e.deepest.ids.size() > m.tokens && conversation_covers(out, e.deepest.ids, e.deepest.imgs))
+                m = {i, (int64_t) e.deepest.ids.size(), false};
+        }
+        return m;
+    }
+
+    const ConversationDiskEntry& at(size_t index) const { return entries_.at(index); }
+
+    // Entry `index` becomes the most recently parked one: make_room removes it last.
+    void touch(size_t index) {
+        ConversationDiskEntry e = std::move(entries_.at(index));
+        entries_.erase(entries_.begin() + (std::ptrdiff_t) index);
+        entries_.push_back(std::move(e));
     }
 
     // Room for one more file of `incoming` bytes: the oldest entries leave until a slot is free and, with a byte
