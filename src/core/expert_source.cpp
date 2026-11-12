@@ -6906,6 +6906,10 @@ void ForesightSwap::fill_loop() {
     strata::platform::name_this_thread("strata-fill");
     int cur_dev = -1;
     std::deque<int64_t> flying;   // ring mode: issued copies not yet seen landed, the oldest first
+    // The HIP runtime holds ~2 KB of host heap per copy and event until their stream is synchronized; a stream that is
+    // only polled through events grows by that per copy without bound.  A sync every kSyncEvery copies caps it.
+    constexpr int kSyncEvery = 1024;
+    int unsynced = 0;
     for (;;) {
         int64_t idx;
         {
@@ -6945,6 +6949,14 @@ void ForesightSwap::fill_loop() {
         }
         sl.issued.store(true, std::memory_order_release);
         if (ring > 0) flying.push_back(idx);
+        if (++unsynced < kSyncEvery) continue;
+        for (size_t k = 0; k < card_stream.size(); ++k) {
+            if (card_stream[k] == nullptr) continue;
+            const OnDevice on(card_dev[k]);
+            if (cudaStreamSynchronize((cudaStream_t) card_stream[k]) != cudaSuccess) cudaGetLastError();
+        }
+        unsynced = 0;
+        flying.clear();   // every issued copy has landed
     }
 }
 
