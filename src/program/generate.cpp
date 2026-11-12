@@ -1,4 +1,5 @@
 #include "strata/core/logit_bias.hpp"
+#include "strata/core/float_prior.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
 // THE DRIVER, and the first program in this project that answers a question.  Everything below it is a
@@ -3418,6 +3419,8 @@ static void exit_if_gpu_fatal(const std::string& err) {
 //  read aim: STRATA_FLOAT_READ_AIM=<X> (unset = off).  The round of a prompt read (rows > 4 kRound) takes X swaps
 // over the credit and up to 64 pairs a layer.  D is the read's own demand then, so the set moves to the request at
 // once, as an E7 aim does with a table.
+//  session prior: STRATA_FLOAT_PRIOR=<w>[,<half>] (unset = off).  A decode round scores an eviction candidate by
+// max(score, w Dl half / <half>).  Dl is its decode demand with a session half-life (float_prior.hpp).
 struct FloatTier {
     static constexpr int64_t kRound = 16;   // tokens between rounds
     static constexpr size_t kPairs = 8;     // pairs a layer a round, at most
@@ -3452,6 +3455,9 @@ struct FloatTier {
     // the boot prior (c, the boot bits L x NE: set by the caller when c > 0) and the read aim's extra swaps
     double bp = 0.0, ra = 0.0;
     std::vector<uint8_t> boot;
+    //  session prior (float_prior.hpp): its weight and half-life, Dl (L x NE, decode rows only)
+    strata::core::FloatPrior prior;
+    std::vector<float> Dl;
 
     static uint64_t now_ns() {
         return (uint64_t) std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -3597,6 +3603,13 @@ struct FloatTier {
             ra = std::max(0.0, std::atof(v));
             std::fprintf(stderr, "strata float: read aim %.0f\n", ra);
         }
+        std::string perr;
+        if (!strata::core::parse_float_prior(std::getenv("STRATA_FLOAT_PRIOR"), prior, perr))
+            std::fprintf(stderr, "strata float: %s; the prior stays off\n", perr.c_str());
+        if (prior.on()) {
+            Dl.assign((size_t) (L * NE), 0.0f);
+            std::fprintf(stderr, "strata float: prior w %.2f half %.0f\n", prior.w, prior.half);
+        }
     }
 
     // `res`: the VRAM residency (layer * NE + expert -> slot, -1 = not in VRAM); `vram_busy`: the VRAM swaps in
@@ -3683,6 +3696,10 @@ struct FloatTier {
                 Dd[i] = Dd[i] * dec + dem[i];
                 P[i] = std::max(P[i] * decp, Dd[i]);
             }
+        }
+        if (prior.on() && rows > 0 && rows <= 4 * kRound) {   // a prompt read leaves Dl as it is
+            const float decl = strata::core::float_prior_decay(prior, rows);
+            for (size_t i = 0; i < Dl.size(); ++i) Dl[i] = Dl[i] * decl + dem[i];
         }
         // E7: aim at the table of the request's language.  D takes the table's mass at the EMA's steady state, so the
         // later rounds keep the new set until the request's own demand moves it.  The table's prefix missing from the
@@ -3800,6 +3817,7 @@ struct FloatTier {
                     float so = d[x] * sc;
                     if (burst && b_guard > 0.0) so = std::max(so, (float) b_guard * D[i]);   // C1 guard
                     if (bp > 0.0 && boot[i]) so = std::max(so, (float) bp);                  // the boot prior
+                    if (prior.on()) so = strata::core::float_out_score(prior, so, Dl[i], half, rows > 4 * kRound);
                     cout.emplace_back(so, (int32_t) sl);
                 }
                 if (reserve_on && r_n > 0) {   // C2: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P)
