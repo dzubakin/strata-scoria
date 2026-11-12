@@ -675,6 +675,16 @@ void Dflash2Drafter::set_max_drafts(int n) {
     ndraft_ = n;
 }
 
+void Dflash2Drafter::retarget_head(const void* head_w) {
+    if (dhead_ != nullptr || head_w == head_w_) return;
+    const OnDevice on_device(device_);
+    cudaDeviceSynchronize();
+    for (auto& e : exec_)
+        if (e) { cudaGraphExecDestroy(e); e = nullptr; }
+    graph_taps_ = nullptr;
+    head_w_ = head_w;
+}
+
 bool Dflash2Drafter::prepare(const float* taps, std::string& err) {
     if (!bound_) { err = "dflash2: not bound"; return false; }
     if (prof_ != nullptr) return true;   // the profile runs without graphs

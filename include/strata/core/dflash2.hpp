@@ -55,7 +55,8 @@ public:
     /// STRATA_DF2_HEAD=native (CUDA / HIP): bind() ignores the vocabulary file and runs the draft head on the target's whole head (no pruned copy).
     static bool head_native() { const char* e = std::getenv("STRATA_DF2_HEAD"); return e != nullptr && e[0] == 'n'; }
     /// The whole-head form reads the target head in place. Call it after --prefill-head-alias maps the head again.
-    void retarget_head(const void* head_w) { if (dhead_ == nullptr) head_w_ = head_w; }
+    /// A moved head drops the round graphs captured over the old address; each round size captures again on its next use.
+    void retarget_head(const void* head_w);
     /// DF-05: before bind, the MTP drafter's gathered draft-head rows and vocabulary (device pointers it keeps owning) when they are the same bytes this
     /// drafter would gather; bind then uses them instead of a second copy (about 213 MiB on Flash-Next) and checks the vocabulary against the file.
     struct SharedHead { const uint8_t* rows = nullptr; const int32_t* vocab_dev = nullptr; const std::vector<int32_t>* vocab_host = nullptr; int64_t n = 0; int type = -1; };
