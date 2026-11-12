@@ -19273,7 +19273,9 @@ int main(int argc, char** argv) {
             std::vector<int32_t> drafts(DS, 0), window(WS), outv(WS);
             std::vector<float> dprob(DS, 0.0f);
             std::array<float, 8> dwin_s{};   // the probabilities the current window was chosen from (STRATA_SPEC_COST)
-            // STRATA_SPEC_TRACE=<file> in serve (bench only, off by default): per round "R p T a sfx ms k match | probs | drafts | lookup draft | committed tokens"
+            // STRATA_SPEC_TRACE=<file> in serve (bench only, off by default): per round "R p T a sfx ms k match pm | probs | drafts | lookup draft |
+            // committed tokens"; pm = the main head's top-1 prob at row a, the next window's anchor (-1: no logits).  Each line is flushed:
+            // the file is never closed, and a stopped engine lost its buffered tail.
             static std::FILE* const df2_trace = [] { const char* tf = std::getenv("STRATA_SPEC_TRACE"); return tf != nullptr && tf[0] != '\0' ? std::fopen(tf, "a") : nullptr; }();
             static const bool trace_nopick = std::getenv("STRATA_SPEC_TRACE_NOPICK") != nullptr;   // the lookup draft is logged but never taken
             std::array<int32_t, 8> tr_d{};
@@ -20098,7 +20100,10 @@ int main(int argc, char** argv) {
 #else
             auto draft_df2 = [&](int) -> bool { return false; };
 #endif
-            if (df2_trace != nullptr) std::fprintf(df2_trace, "# request prompt %lld df2 %d spec %d\n", (long long) n, req_df2 ? 1 : 0, S_mtp);
+            if (df2_trace != nullptr) {
+                std::fprintf(df2_trace, "# request prompt %lld df2 %d spec %d\n", (long long) n, req_df2 ? 1 : 0, S_mtp);
+                std::fflush(df2_trace);
+            }
             while (!pl_ran && !cancelled && produced_n < max_new) {
                 int T = 1;
                 policy.set_context(p);
@@ -20590,8 +20595,18 @@ int main(int argc, char** argv) {
                     source_policy.defer_cost(std::max<int64_t>(p + T - 1, p + a + 1 + S_mtp), T,
                                              std::chrono::duration<double, std::milli>(Clock::now() - round0).count());
                 if (df2_trace != nullptr && timed_round) {
-                    std::fprintf(df2_trace, "R %lld %d %d %d %.3f %d %d |", (long long) p, T, a, from_sfx ? 1 : 0,
-                                 std::chrono::duration<double, std::milli>(Clock::now() - round0).count(), tr_k, tr_match);
+                    const double round_ms = std::chrono::duration<double, std::milli>(Clock::now() - round0).count();
+                    double pm = -1.0;   // read after the round's ms, so the logits copy is not in it
+                    static std::vector<float> lg;
+                    lg.resize((size_t) ver.vocab());
+                    if (ver.copy_logits(a, lg.data())) {
+                        const float mx = *std::max_element(lg.begin(), lg.end());
+                        double se = 0.0;
+                        for (const float v : lg) se += std::exp((double) v - (double) mx);
+                        pm = 1.0 / se;
+                    }
+                    std::fprintf(df2_trace, "R %lld %d %d %d %.3f %d %d %.4f |", (long long) p, T, a, from_sfx ? 1 : 0, round_ms,
+                                 tr_k, tr_match, pm);
                     for (int i = 0; i < 7; ++i) std::fprintf(df2_trace, " %.4f", (double) dwin_s[(size_t) i]);
                     std::fprintf(df2_trace, " |");
                     for (int i = 0; i < 7; ++i) std::fprintf(df2_trace, " %d", (int) tr_d[(size_t) i]);
@@ -20600,6 +20615,7 @@ int main(int argc, char** argv) {
                     std::fprintf(df2_trace, " |");
                     for (int i = 0; i <= a; ++i) std::fprintf(df2_trace, " %d", (int) outv[(size_t) i]);
                     std::fprintf(df2_trace, "\n");
+                    std::fflush(df2_trace);
                     tr_k = 0;
                 }
                 if (spec_cost && use_mtp && timed_round && !from_sfx) policy.observe_probs(dwin_s.data(), T_mtp - 1, a);
