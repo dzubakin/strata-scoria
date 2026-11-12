@@ -82,6 +82,7 @@ from serve import owner_guard  # noqa: E402
 from serve import launch_identity  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
 from serve import lifeline  # noqa: E402
+from serve import main_first as main_first_hold  # noqa: E402
 from serve.structured import StructuredOutputError, prepare_format, validated_json, extract_json  # noqa: E402
 from serve import responses as responses_api  # noqa: E402
 from serve.responses import ResponsesError, error_body as responses_error_body  # noqa: E402
@@ -4849,6 +4850,7 @@ class Service:
         self.client_disconnect_cancels = 0
         self.draining = False
         self.eager_restart = False                      # local patch: STRATA_SERVE_EAGER_RESTART=1
+        self.main_first = None                          # local patch: serve/main_first.MainFirst
         self.stopping = threading.Event()               # local patch: main() sets it when a stop is asked
         self.active_cancels: set[threading.Event] = set()
         # #332: the API request monitor (/api-monitor) keeps the last 100 requests' prompts and answers in memory,
@@ -4956,13 +4958,15 @@ class Service:
             row["outcome"] = outcome
         self.terminal_events.append(row)
 
-    def reserve_inference(self) -> bool | None:
-        """Reserve one bounded HTTP inference call before response headers are written."""
+    def reserve_inference(self, main: bool = False) -> bool | None:
+        """Reserve one bounded HTTP inference call before response headers are written.  local patch:
+        `main` = the main client of the main-first hold; it is never refused at the limit, which the requests held for
+        it would otherwise fill for as long as it works (it still counts)."""
         with self.status_lock:
             if self.draining:
                 return None
             limit = self.admission_limit()
-            if limit is not None and self.admission_reserved >= limit:
+            if limit is not None and self.admission_reserved >= limit and not main:
                 self.admission_rejected += 1
                 return False
             self.admission_reserved += 1
@@ -6421,10 +6425,33 @@ class Service:
                                                     "prompt_tokens": len(ids)}
             self._terminal_event_locked(request_id, "queued")
         queued_counted = True
+        # local patch: the main client first (serve/main_first.py); off with --batch
+        mf = self.main_first if not par else None
+        mf_main = False
         try:
+            if mf is not None and mf.is_main(getattr(cancel, "_strata_user_agent", None), max_new):
+                mf.begin()
+                mf_main = True
             # --batch: the engine runs several requests at once (StrataEngine.generate_batched orders them)
             turn = contextlib.ExitStack()
             if not par:
+                if mf is not None and not mf_main:
+                    # another client's request waits while a main one is queued, runs or ended within the grace;
+                    # it sends the same keep-alives as a queued one and leaves at a disconnect or the deadline
+                    since = mf.clock()
+                    held = mf.left(since) > 0
+                    while mf.left(since) > 0:
+                        if cancel.is_set():
+                            raise QueueCancelled("the client disconnected while waiting for the engine")
+                        left = deadline - time.monotonic() if deadline is not None else QUEUE_BEAT_S
+                        if left <= 0:
+                            raise QueueWaitExpired("the inference queue wait deadline expired; retry later")
+                        if mf.wait(since, min(QUEUE_BEAT_S, left)) > 0:
+                            yield "ping", None
+                    if held:
+                        waited, capped = mf.note_release(since)
+                        print(f"[strata] main first: a request of another client waited {waited:.1f} s "
+                              f"({'the cap' if capped else 'the main client idle'})", flush=True)
                 # #1619: a request waiting for the single turn sends a keep-alive every QUEUE_BEAT_S, so a client with
                 # a stream idle timeout does not abort a healthy queued request (and its retry read the prompt again);
                 # a client that left while queued gives its place up instead of taking the turn only to cancel there
@@ -6827,6 +6854,8 @@ class Service:
                 event = {"stop": "finished", "length": "finished", "cancel": "cancelled",
                          "disconnect": "disconnected", "timeout": "timeout", "error": "error"}.get(finish, "error")
                 self._terminal_event_locked(request_id, event, finish)
+            if mf_main:
+                mf.end()
             if emb:
                 Path(emb).unlink(missing_ok=True)
         for ev in cut(parser.finish(finish)):
@@ -7802,6 +7831,8 @@ def make_handler(svc: Service):
             request is HTTP/1.0 and fully read here, so no later bytes are expected - data is not a hang-up."""
             done = self.watch_done = threading.Event()
             self.cancel_event = cancel
+            # local patch: every inference request comes here first; serve/main_first.py reads it
+            setattr(cancel, "_strata_user_agent", self.headers.get("User-Agent", ""))
             with svc.status_lock:
                 svc.active_cancels.add(cancel)
             sock = self.connection
@@ -8329,7 +8360,10 @@ def make_handler(svc: Service):
             reserved = False
             try:
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
-                    reserved = svc.reserve_inference()
+                    # local patch: the main client of the hold (off with --batch, as the hold is)
+                    mf = svc.main_first if not getattr(svc.engine, "batch", 0) else None
+                    reserved = svc.reserve_inference(
+                        main=mf is not None and mf.is_main(self.headers.get("User-Agent", ""), None))
                     if reserved is None:
                         error = {"type": "server_error", "code": "server_draining",
                                  "message": "this instance is draining; retry against the next instance"}
@@ -10364,6 +10398,16 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
                   flush=True)
     eager_key = "STRATA_SERVE_EAGER_RESTART"           # local patch: the config's env, else the server's
     svc.eager_restart = str((cfg.get("env") or {}).get(eager_key, os.environ.get(eager_key, ""))) == "1"
+    # local patch: the main client first, the config's env, else the server's (serve/main_first.py)
+    mf_env = {k: str((cfg.get("env") or {}).get(k, os.environ.get(k, "")))
+              for k in ("STRATA_SERVE_MAIN_FIRST", "STRATA_SERVE_MAIN_UA")}
+    try:
+        svc.main_first = main_first_hold.parse(mf_env["STRATA_SERVE_MAIN_FIRST"], mf_env["STRATA_SERVE_MAIN_UA"])
+    except ValueError as e:
+        print(f"[strata] {e}; the main-first hold is off", flush=True)
+    if svc.main_first is not None:
+        print(f"[strata] STRATA_SERVE_MAIN_FIRST is ON: another client's request waits while the main one works "
+              f"({svc.main_first.describe()}; not with --batch)", flush=True)
     svc.stopping = stopping
     svc.max_queue = max_queue
     svc.queue_timeout_s = float(queue_timeout) if queue_timeout is not None else None
