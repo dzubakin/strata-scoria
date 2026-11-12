@@ -191,6 +191,32 @@ void full_session(int fmt, int mode, int experts) {
               x.checkpoints.size()==y.checkpoints.size() && equal(x.kv[0],y.kv[0]) && equal(x.kv.back(),y.kv.back()),
               "streamed file equals captured file");
         check(slurp(p1)==slurp(p2),"streamed file is byte-identical to the captured file");
+        // no --mtp: the disk park writes the session's own layers only.  The file reads under no-draft limits and
+        // restores with no draft.
+        SavedConversation meta0,z,w;
+        std::vector<SessionKvSource> sources0;
+        check(conversation_snapshot_sources(meta0,sources0,view,ss,g,nullptr,err) && sources0.size()+1==b.kv.size(),
+              "disk-save sources without a draft: the session's own layers");
+        SessionReadLimits l0,l1;
+        check(conversation_session_read_limits(l0,ss,g,nullptr,1u<<20,8,err) &&
+              conversation_session_read_limits(l1,ss,g,draft.state,1u<<20,8,err) &&
+              l0.max_kv_layers+1==l1.max_kv_layers && l0.max_kv_bytes.size()==l0.max_kv_layers,
+              "read limits without a draft leave its layer out");
+        const std::string p3=(dir/"no-draft.bin").string();
+        size_t n3=0,r3=0,r1=0;
+        check(session_file_write(p3,meta0,sources0,id,n3,err) && n3<n1,"no-draft session write, smaller by the draft");
+        check(session_file_read(p3,id,z,r3,err,l0) && r3==n3 && z.kv.size()+1==b.kv.size(),
+              "no-draft file read under its limits");
+        check(!session_file_read(p1,id,w,r1,err,l0),"a file with a draft layer is refused under the no-draft limits");
+        check(conversation_snapshot_restore(a,ss,g,draft.state,err)==ConversationRestore::restored,
+              "restore A before the no-draft file");
+        check(conversation_snapshot_restore(z,ss,g,nullptr,err)==ConversationRestore::restored,"restore the no-draft file");
+        SavedConversation back;
+        bool same=snap_save(back,view,ss,g,nullptr,err) && back.kv.size()+1==b.kv.size() &&
+                  back.live.gdn==b.live.gdn && back.live.dead==b.live.dead;
+        for (size_t j=0;same && j<back.kv.size();++j) same=equal(back.kv[j],b.kv[j]);
+        check(same,"the no-draft file brings B's session back");
+        check(conversation_snapshot_restore(b,ss,g,draft.state,err)==ConversationRestore::restored,"B whole again");
         std::error_code ec;
         fs::remove_all(dir,ec);
         auto empty_ids=std::vector<int32_t>{};

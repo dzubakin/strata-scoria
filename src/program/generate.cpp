@@ -13174,7 +13174,8 @@ int main(int argc, char** argv) {
         // A restore holds the read image in RAM until it is on the card.  The folder's session files of an earlier run
         // go at the start: the folder is this engine's.  STRATA_CONV_DISK_SLOTS caps the files (4),
         // STRATA_CONV_DISK_MIB their bytes (0: no cap), STRATA_CONV_DISK_SYNC=0 skips the flush.  It works only where a
-        // session file does (no layer split, --peer-device or --batch) and with --mtp (the image kind restored here).
+        // session file does (no layer split, --peer-device or --batch).  Without --mtp a file, like a RAM park, holds
+        // no draft K/V (DFlash2 keeps none).
         // A file stays after a read.  A later park of the same conversation keeps that copy and writes nothing while
         // the part past it is at most STRATA_CONV_DISK_TAIL tokens (8192; 0: every park writes): a ping-pong of two
         // conversations then rewrites neither on every switch, and the restore reads that tail again.  The parked,
@@ -13215,7 +13216,6 @@ int main(int argc, char** argv) {
                               : o.peer_device >= 1        ? "--peer-device"
                               : o.batch > 0               ? "--batch"
                               : o.prompt_cache <= 0       ? "--prompt-cache 0"
-                              : !use_mtp                  ? "no --mtp"
                               : disk.slots() == 0         ? "STRATA_CONV_DISK_SLOTS=0"
                                                           : "";
             std::error_code ec;
@@ -13289,7 +13289,8 @@ int main(int argc, char** argv) {
                 const strata::core::ConversationView view{live, live_imgs, keep, cvec_cached};
                 strata::core::SavedConversation meta;
                 std::vector<strata::core::SessionKvSource> sources;
-                if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g, mtp.kv_state(), err)) {
+                if (!strata::core::conversation_snapshot_sources(meta, sources, view, ss, g,
+                                                                 use_mtp ? &mtp.kv_state() : nullptr, err)) {
                     std::fprintf(stderr, "strata serve: conversation disk: skip parking (%s)\n", err.c_str());
                     err.clear();
                     return true;
@@ -13369,7 +13370,8 @@ int main(int argc, char** argv) {
                 strata::core::SessionStatus st;
                 if (id == nullptr)
                     why = "no session identity";
-                else if (strata::core::conversation_session_read_limits(limits, ss, g, mtp.kv_state(), (uint64_t) o.max_context,
+                else if (strata::core::conversation_session_read_limits(limits, ss, g, use_mtp ? &mtp.kv_state() : nullptr,
+                                                                        (uint64_t) o.max_context,
                                                                         (uint64_t) std::max(o.prompt_cache, 1), why))
                     ok = strata::core::session_file_read(e.path, *id, image, bytes, why, limits, &st);
             } catch (const std::bad_alloc&) {
