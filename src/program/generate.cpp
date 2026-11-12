@@ -17237,6 +17237,10 @@ int main(int argc, char** argv) {
                                 "captured verify graphs would read freed memory\n");
                     return 1;
                 }
+#if defined(STRATA_HAVE_DFLASH2)
+                // STRATA_DF2_HEAD=native: bind() kept the boot address of the head, unloaded right after it
+                if (use_df2) df2.retarget_head(native_head.weights());
+#endif
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode%s\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count(),
                              native_head.at_kept_address() ? " (at its reserved address)" : "");
