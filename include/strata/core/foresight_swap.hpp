@@ -19,6 +19,16 @@
 // Switches: STRATA_FS_SLOTS (per layer and card), STRATA_FS_BUDGET (copies per card per finished window, default 32),
 // STRATA_FS_ADMIT (misses within the last 4 windows before an expert is copied, default 1), STRATA_FS_DEPTH,
 // STRATA_FS_VERIFY=1 (test mode: every slot is read back and compared with its source the first time it is used).
+//
+// Ring mode (STRATA_FS_RING=N, beats STRATA_FS_SLOTS): one ring of N slots shared by all layers of one card.  Each slot
+// holds the largest blob.  Only the router look-ahead feeds it: a missed expert's layer comes back a whole window later,
+// when the ring has long turned over.  The reuse clock is the host pool's call count (`pool_call`, one call per MoE
+// layer and window) instead of finished windows: a plan reference stamps the slot with the current call, a predicted
+// copy with the next one (the layer it is for), and a slot is reusable once `depth` more calls began (STRATA_FS_DEPTH,
+// default 2 here).  Safe because the pool call for layer l + 1 needs that layer's router ids, which the GPU computes
+// only after layer l's grouped kernels, so two calls later no kernel reads the slot; with two layers per graph group the
+// second call proves it.  One card only (several cards keep two windows in flight).  STRATA_FS_BUDGET counts copies per
+// pool call here, unlimited unless set.
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -36,6 +46,7 @@ class ExpertSource;
 struct ForesightSwap {
     struct Slot {
         int32_t expert = -1;
+        int64_t layer = -1;                  ///< ring mode: the layer of `expert` (a per-layer slot keeps its own layer)
         bool ready = false;                  ///< the copy has landed (dispatch thread only)
         bool loading = false;                ///< a copy is assigned and not yet seen landed (dispatch thread only)
         std::atomic<bool> issued{false};     ///< the filler has queued the copy and recorded `ev`
@@ -47,9 +58,10 @@ struct ForesightSwap {
     };
 
     int slots = 0, budget = 32, admit = 1, depth = 4;
+    int ring = 0;                            ///< ring mode: slots of the one shared ring (0 = per-layer slots)
     int64_t n_layers = 0, n_expert = 0;
-    std::unique_ptr<Slot[]> slot;            ///< n_layers x slots
-    std::vector<int16_t> where;              ///< (layer, expert) -> slot in its layer, -1
+    std::unique_ptr<Slot[]> slot;            ///< n_layers x slots, or the ring's slots
+    std::vector<int16_t> where;              ///< (layer, expert) -> slot in its layer (ring mode: in the ring), -1
     std::vector<uint8_t> miss_cnt;           ///< STRATA_FS_ADMIT > 1: recent misses per (layer, expert)
     std::vector<uint64_t> miss_at;
     std::vector<int> layer_card, layer_dev;
@@ -59,6 +71,7 @@ struct ForesightSwap {
     std::vector<uint64_t> card_round;
     std::vector<int> card_used;
     std::atomic<uint64_t> completed{0};      ///< finished verify windows (the serve loops count them)
+    std::atomic<uint64_t> calls{0};          ///< host pool calls begun (pool_call): the ring mode's reuse clock
     std::atomic<bool> failed{false};
     // counters (dispatch thread)
     uint64_t hits = 0, copies = 0, busy = 0, over_budget = 0, pending = 0, predicted = 0;   // (under smu_)
@@ -71,7 +84,12 @@ struct ForesightSwap {
     /// Allocates the slots on each card and starts the filler.  `card_of_layer[l]` indexes `devices` (CUDA ids).
     bool init(int slots_per_layer, int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
               const std::vector<int>& devices, std::string& err);
+    /// Ring mode: allocates `ring_slots` slots of the largest blob on the one card and starts the filler.
+    bool init_ring(int ring_slots, int64_t layers, int64_t experts, const std::vector<int>& devices, std::string& err);
     ~ForesightSwap();
+
+    /// The pool, at the start of each call (one MoE layer of a window): advances the ring mode's reuse clock.
+    void pool_call() { calls.fetch_add(1, std::memory_order_acq_rel); }
 
     /// The pool, for a routed expert that is not in the cache: true and its device address when a landed slot holds it.
     bool take(int64_t layer, int32_t expert, unsigned long long& ptr);
