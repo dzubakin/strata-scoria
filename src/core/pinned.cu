@@ -1,5 +1,6 @@
 // src/core/pinned.cu - P2.S1: the pinned host arena and the parallel expert load.
 #include "strata/core/pinned.hpp"
+#include "strata/core/host_ranges.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/core/pin_budget.hpp"
 #include <cstddef>
@@ -1314,6 +1315,46 @@ StreamStats stream_bandwidth(const uint8_t* src, uint64_t bytes, uint64_t chunk,
     cudaStreamDestroy(s);
     cudaFree(dst);
     return st;
+}
+
+// ---- host ranges registered in pieces (strata/core/host_ranges.hpp)
+namespace {
+std::mutex g_range_mu;
+std::map<uintptr_t, uintptr_t> g_ranges;   // begin -> end of each noted range
+std::atomic<bool> g_range_any{false};
+// the bytes from `p` to the end of the noted range that holds it; SIZE_MAX when no range holds it
+size_t range_room(uintptr_t p) {
+    auto it = g_ranges.upper_bound(p);
+    if (it == g_ranges.begin()) return SIZE_MAX;
+    --it;
+    return p < it->second ? (size_t) (it->second - p) : SIZE_MAX;
+}
+}  // namespace
+
+void note_registered_range(const void* begin, size_t bytes) {
+    if (bytes == 0) return;
+    std::lock_guard<std::mutex> lk(g_range_mu);
+    g_ranges[(uintptr_t) begin] = (uintptr_t) begin + bytes;
+    g_range_any.store(true, std::memory_order_release);
+}
+
+cudaError_t copy_split_async(void* dst, const void* src, size_t bytes, cudaStream_t stream) {
+    if (!g_range_any.load(std::memory_order_acquire)) return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
+    auto* d = static_cast<uint8_t*>(dst);
+    auto* s = static_cast<const uint8_t*>(src);
+    while (bytes > 0) {
+        size_t n = bytes;
+        {
+            std::lock_guard<std::mutex> lk(g_range_mu);
+            n = std::min({n, range_room((uintptr_t) s), range_room((uintptr_t) d)});
+        }
+        const cudaError_t e = cudaMemcpyAsync(d, s, n, cudaMemcpyDefault, stream);
+        if (e != cudaSuccess) return e;
+        d += n;
+        s += n;
+        bytes -= n;
+    }
+    return cudaSuccess;
 }
 
 }  // namespace strata::core

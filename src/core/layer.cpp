@@ -4,6 +4,7 @@
 #include <numeric>
 #include <type_traits>
 #include "strata/core/pin_budget.hpp"
+#include "strata/core/host_ranges.hpp"
 #include "strata/core/native_dense.hpp"
 #include "strata/core/native_head.hpp"
 #include "strata/kernels/bf16_bits.hpp"
@@ -662,6 +663,7 @@ bool kv_lazy_pin(KvLazy& l, int64_t cells) {
                          (double) n / 1048576.0, (long long) (want * l.page_cells));
             return false;
         }
+        strata::core::note_registered_range(from, (size_t) n);   // a range of its own: HIP copies stop at its end
     }
     l.done = want;
     return true;
