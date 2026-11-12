@@ -19273,14 +19273,25 @@ int main(int argc, char** argv) {
             std::vector<int32_t> drafts(DS, 0), window(WS), outv(WS);
             std::vector<float> dprob(DS, 0.0f);
             std::array<float, 8> dwin_s{};   // the probabilities the current window was chosen from (STRATA_SPEC_COST)
-            // STRATA_SPEC_TRACE=<file> in serve (bench only, off by default): per round "R p T a sfx ms k match pm | probs | drafts | lookup draft |
-            // committed tokens"; pm = the main head's top-1 prob at row a, the next window's anchor (-1: no logits).  Each line is flushed:
+            // STRATA_SPEC_TRACE=<file> in serve (bench only, off by default): per round "R p T a sfx ms k match pm [shadow] | probs | drafts |
+            // lookup draft | committed tokens"; pm = the main head's top-1 prob at row a, the next window's anchor (-1: no logits); [shadow]
+            // = "sm n d.. q.." under STRATA_SPEC_SHADOW_MTP (below).  Each line is flushed:
             // the file is never closed, and a stopped engine lost its buffered tail.
             static std::FILE* const df2_trace = [] { const char* tf = std::getenv("STRATA_SPEC_TRACE"); return tf != nullptr && tf[0] != '\0' ? std::fopen(tf, "a") : nullptr; }();
             static const bool trace_nopick = std::getenv("STRATA_SPEC_TRACE_NOPICK") != nullptr;   // the lookup draft is logged but never taken
             std::array<int32_t, 8> tr_d{};
             std::array<int32_t, 16> tr_s{};
             int tr_k = 0, tr_match = 0;
+            // STRATA_SPEC_SHADOW_MTP=k with STRATA_SPEC_TRACE (bench only, off by default): each DFlash2 round also runs the loaded
+            // MTP drafter (--draft-fallback mtp) from the same anchor for k chained drafts.  Nothing uses them: the trace line of
+            // the window they shadow gets, after pm, "sm n d.. q..": sm = the ms this round's shadow call took (kept out of
+            // the round's ms and of the policy's window costs), n = the shadow drafts for this window, their tokens and probs
+            static const int shadow_mtp = [] { const char* s = std::getenv("STRATA_SPEC_SHADOW_MTP"); return s != nullptr ? std::clamp(std::atoi(s), 0, 7) : 0; }();
+            std::vector<int32_t> sh_d(DS, 0);
+            std::vector<float> sh_p(DS, 0.0f);
+            std::array<int32_t, 8> tr_md{};
+            std::array<float, 8> tr_mp{};
+            int sh_n = 0, tr_mn = 0;
             std::vector<int32_t> sbuf((size_t) S, 0);
             const bool sfx_on = o.suffix_draft > 0 || o.lookup_chain > 0;
             if (sfx_on) {
@@ -20185,7 +20196,11 @@ int main(int argc, char** argv) {
                     }
                 }
                 std::copy(dprob.begin(), dprob.begin() + (std::ptrdiff_t) std::min<size_t>(dprob.size(), 8), dwin_s.begin());
-                if (df2_trace != nullptr) std::copy(drafts.begin(), drafts.begin() + (std::ptrdiff_t) std::min<size_t>(drafts.size(), 8), tr_d.begin());
+                if (df2_trace != nullptr) {
+                    std::copy(drafts.begin(), drafts.begin() + (std::ptrdiff_t) std::min<size_t>(drafts.size(), 8), tr_d.begin());
+                    tr_mn = std::min(sh_n, 7);   // the shadow drafts from this window's anchor (-1: the shadow call failed)
+                    for (int i = 0; i < tr_mn; ++i) { tr_md[(size_t) i] = sh_d[(size_t) i]; tr_mp[(size_t) i] = sh_p[(size_t) i]; }
+                }
                 // --lookup-chain: what followed an earlier occurrence of the context + the MTP's drafts, after them
                 int chain_n = 0, cm = 0;
                 if (o.lookup_chain > 0 && !first_window && !from_sfx && T < S) {
@@ -20209,7 +20224,7 @@ int main(int argc, char** argv) {
                 const int T_mtp = T;
                 T += chain_n;
                 const bool timed_round = !first_window;
-                const Clock::time_point round0 = Clock::now();
+                Clock::time_point round0 = Clock::now();   // (moved past the shadow MTP call, STRATA_SPEC_SHADOW_MTP)
                 if (p + T > o.max_context) break;
                 window[0] = x;
                 for (int i = 1; i < T_mtp; ++i)
@@ -20588,6 +20603,28 @@ int main(int argc, char** argv) {
                     std::printf("ERR %s\n", err.c_str());
                     return 1;
                 }
+                // STRATA_SPEC_SHADOW_MTP: the MTP chain from the anchor the DFlash2 draft above used.  Its catch-up writes this
+                // round's rows into the MTP's K/V, so every DFlash2 round must run it.  A failure is logged once, never fatal.
+                double sh_ms = 0.0;
+                sh_n = 0;
+                if (shadow_mtp > 0 && df2_trace != nullptr && req_df2 && use_mtp && draft_on && !o.draft_auto && !merged && !eos &&
+                    produced_n < max_new) {
+                    const Clock::time_point ts0 = Clock::now();
+                    const int keep_k = mtp.max_drafts();
+                    mtp.set_max_drafts(shadow_mtp);
+                    std::string sh_err;
+                    int n_sh = 0;
+                    sh_n = mtp.draft_long(T, outv.data(), p, a, sh_d.data(), sh_err, sh_p.data(), 0.0f, &n_sh) ? n_sh : -1;
+                    mtp.set_max_drafts(keep_k);
+                    const Clock::duration sh_d_t = Clock::now() - ts0;
+                    sh_ms = std::chrono::duration<double, std::milli>(sh_d_t).count();
+                    round0 += sh_d_t;
+                    static bool sh_told = false;
+                    if (sh_n < 0 && !sh_told) {
+                        sh_told = true;
+                        std::fprintf(stderr, "strata serve: the shadow MTP draft failed: %s\n", sh_err.c_str());
+                    }
+                }
                 if (gated_proposal && !eos && !initial_round)
                     source_policy.observe_committed(from_sfx, from_sfx ? T : std::min<int>(S_mtp, (int) std::min<int64_t>(S, o.max_context - p)),
                                                     a, sfx_match);
@@ -20605,8 +20642,14 @@ int main(int argc, char** argv) {
                         for (const float v : lg) se += std::exp((double) v - (double) mx);
                         pm = 1.0 / se;
                     }
-                    std::fprintf(df2_trace, "R %lld %d %d %d %.3f %d %d %.4f |", (long long) p, T, a, from_sfx ? 1 : 0, round_ms,
+                    std::fprintf(df2_trace, "R %lld %d %d %d %.3f %d %d %.4f", (long long) p, T, a, from_sfx ? 1 : 0, round_ms,
                                  tr_k, tr_match, pm);
+                    if (shadow_mtp > 0) {
+                        std::fprintf(df2_trace, " %.3f %d", sh_ms, tr_mn);
+                        for (int i = 0; i < tr_mn; ++i) std::fprintf(df2_trace, " %d", (int) tr_md[(size_t) i]);
+                        for (int i = 0; i < tr_mn; ++i) std::fprintf(df2_trace, " %.4f", (double) tr_mp[(size_t) i]);
+                    }
+                    std::fprintf(df2_trace, " |");
                     for (int i = 0; i < 7; ++i) std::fprintf(df2_trace, " %.4f", (double) dwin_s[(size_t) i]);
                     std::fprintf(df2_trace, " |");
                     for (int i = 0; i < 7; ++i) std::fprintf(df2_trace, " %d", (int) tr_d[(size_t) i]);
