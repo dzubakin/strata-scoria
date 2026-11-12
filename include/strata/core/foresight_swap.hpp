@@ -23,11 +23,11 @@
 // Ring mode (STRATA_FS_RING=N, beats STRATA_FS_SLOTS): one ring of N slots shared by all layers of one card.  Each slot
 // holds the largest blob.  Only the router look-ahead feeds it: a missed expert's layer comes back a whole window later,
 // when the ring has long turned over.  The reuse clock is the host pool's call count (`pool_call`, one call per MoE
-// layer and window) instead of finished windows: a plan reference stamps the slot with the current call, a predicted
-// copy with the next one (the layer it is for), and a slot is reusable once `depth` more calls began (STRATA_FS_DEPTH,
-// default 2 here).  Safe because the pool call for layer l + 1 needs that layer's router ids, which the GPU computes
-// only after layer l's grouped kernels, so two calls later no kernel reads the slot; with two layers per graph group the
-// second call proves it.  One card only (several cards keep two windows in flight).  STRATA_FS_BUDGET counts copies per
+// layer and window) instead of finished windows.  A claim and a plan reference stamp the slot with the current call,
+// and a slot is reusable once `depth` more calls began (STRATA_FS_DEPTH, default 2 here).  An unread prediction is
+// thus free right after the call it was made for, the next one.  Safe because only a plan reference lets a kernel read
+// a slot, and the pool call for layer l + 1 needs that layer's router ids, which the GPU computes only after layer l's
+// grouped kernels: two calls later no kernel reads the slot (with two layers per graph group the second call proves it).  One card only (several cards keep two windows in flight).  STRATA_FS_BUDGET counts copies per
 // pool call here, unlimited unless set.
 #include <atomic>
 #include <condition_variable>

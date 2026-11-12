@@ -7036,7 +7036,7 @@ void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t exp
     sl.issued.store(false, std::memory_order_relaxed);
     sl.src = b;
     if (ring > 0) sl.bytes = strata::kernels::cpu::expert_layout().blob_bytes(layer);
-    sl.last_ref = ring > 0 ? now + 1 : now;   // ring: the call that reads a prediction is the next one
+    sl.last_ref = now;
     where[key] = (int16_t) best;
     ++card_used[(size_t) c];
     ++copies;

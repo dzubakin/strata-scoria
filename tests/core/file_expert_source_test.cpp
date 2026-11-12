@@ -962,8 +962,8 @@ void test_foresight_exchange(bool two_phase) {
     src.close();
 }
 
-// Ring mode (STRATA_FS_RING): only predictions are copied, and a slot is reused two pool calls after its last
-// reference - a plan's take stamps the current call, a prediction the next one (the layer it is for).
+// Ring mode (STRATA_FS_RING): only predictions are copied; a claim and a plan's take stamp the slot with the current
+// pool call, and the slot is reused two calls later - an unread prediction right after the call it was made for.
 void test_foresight_ring() {
     using namespace strata::core;
     using namespace strata::kernels::cpu;
@@ -1005,6 +1005,20 @@ void test_foresight_ring() {
         }
         return false;
     };
+    // the copies of `n` slots issued and landed, so a scan sees them as landed
+    auto settle = [&](int n) {
+        for (int i = 0; i < 5000; ++i) {
+            bool all = true;
+            for (int j = 0; j < n; ++j) all = all && fs.slot[(size_t) j].issued.load();
+            if (all) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(cudaDeviceSynchronize() == cudaSuccess, "sync failed");
+    };
+    std::vector<uint8_t> back(bytes);
+    auto holds = [&](int32_t e) {
+        return cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess && back == truth[e];
+    };
     fs.pool_call();                                              // call 1: the look-ahead predicts the next layer
     fs.note_miss(&src, 0, 4);
     require(fs.copies == 0, "the ring copied a miss");
@@ -1014,22 +1028,24 @@ void test_foresight_ring() {
     fs.predict(&src, 0, 4);
     require(fs.copies == 2 && fs.busy == 1, "a full ring took a third copy");
     fs.pool_call();                                              // call 2 reads expert 0; expert 1 stays unread
-    require(landed(0), "the predicted copy did not land");
-    fs.pool_call();                                              // call 3: call 2's kernels may still read both slots
+    require(landed(0) && holds(0), "the predicted copy did not land");
+    settle(2);
     fs.predict(&src, 0, 4);
-    require(fs.copies == 2 && fs.busy == 2, "a slot was reused one call after its last reference");
+    require(fs.copies == 2 && fs.busy == 2, "a slot was reused in the call it was made for");
+    fs.pool_call();                                              // call 3: expert 1's call is over, call 2 may still read 0
+    fs.predict(&src, 0, 4);
+    require(fs.copies == 3, "an unread prediction kept its slot after its call");
+    require(!fs.take(0, 1, ptr), "the evicted prediction was served");
+    require(landed(4) && holds(4), "the copy into the reused slot did not land");
+    settle(2);
+    fs.predict(&src, 0, 1);
+    require(fs.copies == 3 && fs.busy == 3, "a slot was reused one call after a plan pointed at it");
     fs.pool_call();                                              // call 4: call 2's kernels are done
-    fs.predict(&src, 0, 4);
-    require(fs.copies == 3, "no slot was reused two calls after its last reference");
-    require(landed(4), "the copy into the reused slot did not land");
-    std::vector<uint8_t> back(bytes);
-    require(cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess && back == truth[4],
-            "the reused slot does not hold expert 4's bytes");
+    fs.predict(&src, 0, 1);
+    require(fs.copies == 4, "no slot was reused two calls after its last reference");
     require(!fs.take(0, 0, ptr), "the evicted expert was served");
-    require(landed(1), "the unread prediction was lost");   // may turn ready in the scan of call 4 (no verify read)
-    require(cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess && back == truth[1],
-            "the unread slot does not hold expert 1's bytes");
-    require(fs.verify_bad == 0 && fs.verify_ok >= 2, "verify counted a bad slot");
+    require(landed(1) && holds(1), "the copy into the slot of expert 0 did not land");
+    require(fs.verify_bad == 0 && fs.verify_ok == 3, "verify counted a bad slot");
     std::cout << "foresight ring: " << fs.report() << ": PASS\n";
     src.close();
 }
