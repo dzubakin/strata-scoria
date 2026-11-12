@@ -1130,6 +1130,72 @@ void test_foresight_ring_ahead() {
     src.close();
 }
 
+long rss_anon_kb() {   // -1 without /proc
+    std::ifstream in("/proc/self/status");
+    std::string line;
+    while (std::getline(in, line))
+        if (line.rfind("RssAnon:", 0) == 0) return std::atol(line.c_str() + 8);
+    return -1;
+}
+
+// The HIP runtime holds host heap per copy and event until their stream is synchronized.  The filler must not grow
+// the process by that much a copy.  Run it on the engine's runtime: ROCm 7.1 keeps ~800 B a copy that no sync frees.
+void test_foresight_ring_heap() {
+    using namespace strata::core;
+    using namespace strata::kernels::cpu;
+    TempDirectory dir;
+    std::string err;
+    require(expert_layout_load(dir.path.string(), 2, 5, err), err);
+    const size_t bytes = (size_t) BLOB;
+    const std::vector<uint8_t> blob(bytes, 7);
+    {
+        std::ofstream out(dir.path / "experts.bin", std::ios::binary);
+        for (int e = 0; e < 10; ++e) out.write((const char*) blob.data(), (std::streamsize) bytes);
+        require((bool) out, "fixture write failed");
+    }
+    FileExpertSource src;
+    ExpertCache cache;
+    require(src.open(dir.path.string(), 2, 5, err), err);
+    require(cache.open(2, 2, 5, BLOB, err), err);
+    for (int e : {2, 3}) {
+        const int slot = cache.admit(0, e);
+        require(slot >= 0 && cache.fill_slot_blocking(slot, blob.data(), err), err);
+    }
+    const std::vector<std::pair<int32_t, int32_t>> rank{{1,0},{1,1},{1,4},{1,2},{1,3},{0,0},{0,1},{0,4},{0,2},{0,3}};
+    require(src.pin_cache_complement(cache, err, true, {}, -1, 0, 3 * bytes, &rank), err);
+    int dev = 0;
+    cudaGetDevice(&dev);
+    ForesightSwap fs;
+    fs.depth = 2;
+    require(fs.init_ring(2, 2, 5, {dev}, err), err);
+    const int32_t pinned[3] = {0, 1, 4};
+    uint64_t issued = 0;
+    unsigned long long ptr = 0;
+    auto run = [&](int calls) {   // one guess for layer 1 a call, served before the next call
+        for (int i = 0; i < calls; ++i) {
+            fs.pool_call(0);
+            const int32_t e = pinned[i % 3];
+            const uint64_t before = fs.copies;
+            fs.predict(&src, 1, e);
+            if (fs.copies == before) continue;
+            for (int k = 0; k < 1000000 && !fs.take(1, e, ptr); ++k) std::this_thread::yield();
+            ++issued;
+        }
+    };
+    run(3000);
+    const long warm = rss_anon_kb();
+    const uint64_t from = issued;
+    run(30000);
+    const long grown = rss_anon_kb() - warm;
+    require(issued - from >= 10000, "only " + std::to_string(issued - from) + " ring copies were issued: " + fs.report());
+    if (warm >= 0) {
+        const double per = (double) grown * 1024.0 / (double) (issued - from);
+        require(per < 256, "the filler grew the host heap by " + std::to_string((long) per) + " B a copy");
+    }
+    std::cout << "foresight ring heap: " << (issued - from) << " copies, host heap " << grown << " kB: PASS\n";
+    src.close();
+}
+
 // STRATA_RAM_ADAPT: an expert read from the file takes the RAM place of another of its layer.
 void test_replace_resident(bool pin) {
     using namespace strata::core;
@@ -1293,6 +1359,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string(argv[1]) == "--ring-gpu") {
             test_foresight_ring();
             test_foresight_ring_ahead();
+            test_foresight_ring_heap();
         }
         std::cout << "file_expert_source_test: PASS\n";
         return 0;
