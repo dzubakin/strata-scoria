@@ -108,7 +108,7 @@ Prompts went up to about 150K tokens, with `--prompt-cache 3` prefix reuse.
 - Default: 1,200 requests over 8 loop cycles.
 - `--prefill-head-alias`: 2,649 requests over 20 cycles.
 
-The flag also needs `--short-read 0`; the default run had 64. Everything else was the same. Rates come from the engine's
+The flag run used `--short-read 0` (the flag required it then); the default run had 64. Everything else was the same. Rates come from the engine's
 own lines (`reading the prompt` progress over at least 5 s, and the decode rate of requests with at least 32 output
 tokens). They are compared inside 16K-token context bands, so a heavier or lighter mix of prompts on either side does not
 count as a speed change. Intervals are 95% bootstrap intervals.
@@ -155,9 +155,10 @@ for the default and 0 MiB with the flag.
 - **A fixed address for the head.** The head goes back with `cudaMalloc`, which does not promise the same address. The
   check above makes a moved head a clean engine restart. A cleaner design would keep the head's virtual range and swap
   its backing (CUDA VMM), or lay prompt buffers directly into the head's allocation instead of freeing it.
-- **Skip the swap for short reads.** A request that reads a few dozen fresh tokens pays about 0.6 s (table above) for a
-  2,048-token chunk it does not need. A threshold on fresh tokens, below which the head stays and the read goes through
-  the decode windows as `--short-read` does, would remove that cost.
+- **The short-read threshold.** A request that reads a few dozen fresh tokens paid about 0.6 s (table above) for a
+  2,048-token chunk it did not need. With `--short-read S` (S > 0), a read of at most S fresh tokens now keeps the head
+  and goes through the decode windows; a longer read lends the head and reads every part batched. The best S for each
+  card is not measured yet.
 - **Other cards.** We measured only the 8 GB card above, on Windows. A larger card already gets a large chunk without
   the flag, so we expect the gain to be smaller there.
 

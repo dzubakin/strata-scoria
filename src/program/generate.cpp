@@ -1266,7 +1266,8 @@ void usage() {
                  "  --float-extras N     --serve, STRATA_EXPERT_MASK + STRATA_FLOAT_BASE=<mask>: N extras a layer float\n"
                  "                       on top of the base experts, swapped in the background by demand (default 37)\n"
                  "  --prefill-head-alias --serve: unload the native output head while each fresh prompt is read,\n"
-                 "                       then release prompt buffers and reload it before decode\n"
+                 "                       then release prompt buffers and reload it before decode; a read of at most\n"
+                 "                       --short-read tokens keeps the head and goes through the decode windows\n"
                  "  --suffix-draft N     prompt lookup: draft from an earlier repeat of the last N+ tokens of context\n"
                  "                       when it pays (default 3; 0 = MTP only)\n"
                  "  --mtp-max-t M        cap the MTP's windows at M tokens (0 = --spec; longer ones come from suffixes)\n"
@@ -8028,7 +8029,6 @@ int main(int argc, char** argv) {
                         : multi_gpu || !stages.empty() ? "it supports one GPU only"
                         : o.batch > 0 ? "it does not support --batch"
                         : o.pipeline_windows > 0 ? "it does not support --pipeline-windows"
-                        : o.short_read > 0 ? "it needs --short-read 0"
                         : o.expert_cache != 1 && o.expert_cache >= 0 ? "it needs --expert-cache 1 or auto"
                         : o.mtp.empty() && !use_df2 ? "it needs --mtp or --draft dflash2"
                         : !native_head.loaded() ? "it needs the native output head"
@@ -17274,7 +17274,8 @@ int main(int argc, char** argv) {
                 return 0;
             };
             if (mtp_room_open && room_close("left open") != 0) return 1;
-            if (o.prefill_head_alias && native_head.loaded()) {
+            auto head_lend = [&]() -> int {
+                if (!o.prefill_head_alias || !native_head.loaded()) return 0;
                 const auto head_t0 = Clock::now();
                 native_head.unload();
                 sp.reset();
@@ -17285,7 +17286,9 @@ int main(int argc, char** argv) {
                 arm_prompt_helpers();   // the rebuild above dropped them (they live inside the layout)
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: prompt workspace rebuilt in %.1f ms\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count());
-            }
+                return 0;
+            };
+            if (o.short_read <= 0 && head_lend() != 0) return 1;   // (with --short-read: once the read's size is known)
             auto kv_quiesce = adapt_quiesce;
             if (kvg.on || strata::core::qsa_kv_host_lazy()) {   // the elastic K/V or the lazy host copy: this prompt's cells
                 // a failed growth may leave the tier half-changed: the engine stops (as for any CUDA failure)
@@ -17913,6 +17916,13 @@ int main(int argc, char** argv) {
             // KV streaming: the drafter's ring may hold cells past `resume` from a longer turn; the main layers'
             // host copies and slots are always current (every writer writes both), so they need nothing
             if (use_mtp && resume > 0 && reread_to <= 0) mtp.kv_restore(resume);
+            // --prefill-head-alias with --short-read S: a read of at most S fresh text tokens keeps the head and goes
+            // through the decode windows, so it pays no workspace rebuild, no batched part and no head restore.  A longer
+            // read lends the head here and reads every part batched.
+            const bool alias_windows = o.prefill_head_alias && o.short_read > 0 && !short_read_off_once && !geni &&
+                                       n - (reread_to > 0 ? 0 : resume) <= o.short_read &&
+                                       std::getenv("STRATA_CKPT_REREAD") == nullptr;
+            if (o.prefill_head_alias && o.short_read > 0 && (alias_windows ? head_restore() : head_lend()) != 0) return 1;
             tr("request", n, geni ? 1 : 0);
             req_times = ReqTimes{};
             if (use_mtp) mtp.set_prompt_len(n);
@@ -17988,6 +17998,7 @@ int main(int argc, char** argv) {
             }
             auto windows_ok = [&](int64_t a, int64_t b) -> bool {
                 if (no_short || b - a > req_short_read) return false;
+                if (o.prefill_head_alias && !alias_windows) return false;   // the head is the prompt's workspace
                 if (sp.embd_rows != nullptr)
                     for (int64_t i = a; i < b; ++i)
                         if (sp.embd_rows[i] != nullptr) return false;
