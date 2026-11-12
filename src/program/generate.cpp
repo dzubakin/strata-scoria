@@ -12792,6 +12792,7 @@ int main(int argc, char** argv) {
         std::vector<int32_t> live;
         std::vector<ImgKey> live_imgs, req_imgs;
         bool live_ok = false;
+        int64_t live_max_new = 0;   // the new tokens the request that left `live` asked for (STRATA_CONV_DISK_MIN_REPLY)
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
         // #3465: the non-finite logits came in a window that reads the PROMPT's tail (the last few tokens, read through
@@ -13188,6 +13189,10 @@ int main(int argc, char** argv) {
                                                  env_u64("STRATA_CONV_DISK_MIB", 0) << 20);
         const bool disk_sync = env_u64("STRATA_CONV_DISK_SYNC", 1) != 0;
         const int64_t disk_tail = (int64_t) env_u64("STRATA_CONV_DISK_TAIL", 8192);
+        // STRATA_CONV_DISK_MIN_REPLY=N (0: off): a park straight from the card skips a conversation whose last request
+        // asked fewer than N new tokens.  An agent asks tens of thousands; a batch job or a probe asks a short reply and
+        // rarely comes back, yet its park writes as much as an agent's.
+        const int64_t disk_min_reply = (int64_t) env_u64("STRATA_CONV_DISK_MIN_REPLY", 0);
         uint64_t disk_written = 0;   // the bytes parks and spills wrote since the start
         const auto disk_since = Clock::now();
         auto disk_wear = [&] {
@@ -13230,11 +13235,12 @@ int main(int argc, char** argv) {
             disk_on = why.empty();
             if (disk_on)
                 std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s, %s (up to %zu files%s, "
-                                     "flush %s, a kept copy's tail up to %lld tokens); %zu files of an earlier run removed\n",
+                                     "flush %s, a kept copy's tail up to %lld tokens, replies asked from %lld); %zu files of an "
+                                     "earlier run removed\n",
                              disk_dir.c_str(),
                              conversations.enabled() ? "the RAM cache's second tier" : "straight from the card", disk.slots(),
                              env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
-                             disk_sync ? "on" : "off", (long long) disk_tail, stale);
+                             disk_sync ? "on" : "off", (long long) disk_tail, (long long) disk_min_reply, stale);
             else
                 std::fprintf(stderr, "strata serve: conversation disk: off (%s); parking stays in RAM\n", why.c_str());
         }
@@ -13259,6 +13265,12 @@ int main(int argc, char** argv) {
             if (!conversations.wants((int64_t) live.size())) {
                 std::fprintf(stderr, "strata serve: conversation disk: skip parking (%zu tokens, below the %lld minimum)\n",
                              live.size(), (long long) o.conversation_cache_min_tokens);
+                return true;
+            }
+            if (live_max_new < disk_min_reply) {
+                std::fprintf(stderr, "strata serve: conversation disk: skip parking (%zu tokens, its last request asked %lld "
+                                     "new tokens, below the %lld minimum)\n",
+                             live.size(), (long long) live_max_new, (long long) disk_min_reply);
                 return true;
             }
             struct ParkStage {
@@ -20744,6 +20756,7 @@ int main(int argc, char** argv) {
                 // (the checkpoints taken while reading it are still good)
                 live.swap(consumed);
                 live_imgs = imgs_below(req_imgs, (int64_t) live.size());
+                live_max_new = max_new;
                 live_ok = o.prompt_cache > 0 && req_ckpt;   // ckpt=0: nothing to continue or park (#830)
                 if (nf_hit) live_ok = false;   // #879 (the next request's start drops the rest)
             } else if (!nf_hit && pp_exact && pp_reached > 0 && o.prompt_cache > 0 && req_ckpt &&
@@ -20753,6 +20766,7 @@ int main(int argc, char** argv) {
                 // Without this a cancelled request that had restored a parked conversation dropped it.
                 live.assign(cur.begin(), cur.begin() + pp_reached);
                 live_imgs = imgs_below(req_imgs, pp_reached);
+                live_max_new = max_new;
                 live_ok = true;
                 std::fprintf(stderr, "strata serve: cancelled request keeps its conversation: %lld tokens live\n",
                              (long long) pp_reached);
