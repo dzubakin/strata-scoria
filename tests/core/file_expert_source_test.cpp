@@ -1049,6 +1049,87 @@ void test_foresight_ring() {
     src.close();
 }
 
+// STRATA_FS_RING_AHEAD: a guess one layer past the next one keeps its slot until its layer's pool call has read it, and
+// frees it right after that call when unread.
+void test_foresight_ring_ahead() {
+    using namespace strata::core;
+    using namespace strata::kernels::cpu;
+    TempDirectory dir;
+    std::string err;
+    require(expert_layout_load(dir.path.string(), 5, 5, err), err);
+    const size_t bytes = (size_t) BLOB;
+    std::vector<std::vector<uint8_t>> truth(25, std::vector<uint8_t>(bytes));   // layer x 5 + expert
+    {
+        std::ofstream out(dir.path / "experts.bin", std::ios::binary);
+        for (size_t e = 0; e < truth.size(); ++e) {
+            for (size_t i = 0; i < bytes; ++i) truth[e][i] = (uint8_t) ((i * 131u + e * 37u) ^ (i >> 8));
+            out.write((const char*) truth[e].data(), (std::streamsize) bytes);
+        }
+        require((bool) out, "fixture write failed");
+    }
+    FileExpertSource src;
+    ExpertCache cache;
+    require(src.open(dir.path.string(), 5, 5, err), err);
+    require(cache.open(2, 5, 5, BLOB, err), err);
+    for (int e : {2, 3}) {
+        const int slot = cache.admit(0, e);
+        require(slot >= 0 && cache.fill_slot_blocking(slot, truth[(size_t) e].data(), err), err);
+    }
+    std::vector<std::pair<int32_t, int32_t>> rank{{2,0},{2,1},{3,0},{4,0},{4,1}};
+    for (int32_t l = 0; l < 5; ++l)
+        for (int32_t e = 0; e < 5; ++e)
+            if (std::find(rank.begin(), rank.end(), std::make_pair(l, e)) == rank.end()) rank.emplace_back(l, e);
+    require(src.pin_cache_complement(cache, err, true, {}, -1, 0, 5 * bytes, &rank), err);
+    require(src.pinned(2, 0) && src.pinned(2, 1) && src.pinned(3, 0) && src.pinned(4, 0) && src.pinned(4, 1),
+            "the guessed experts are not pinned");
+    int dev = 0;
+    cudaGetDevice(&dev);
+    ForesightSwap fs;
+    fs.depth = 2;
+    fs.ahead = 2;
+    require(fs.init_ring(2, 5, 5, {dev}, err), err);   // two ring slots
+    fs.verify = true;
+    unsigned long long ptr = 0;
+    auto landed = [&](int64_t l, int32_t e) {
+        for (int i = 0; i < 5000; ++i) {
+            if (fs.take(l, e, ptr)) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    auto settle = [&] {
+        for (int i = 0; i < 5000 && !(fs.slot[0].issued.load() && fs.slot[1].issued.load()); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        require(cudaDeviceSynchronize() == cudaSuccess, "sync failed");
+    };
+    std::vector<uint8_t> back(bytes);
+    auto holds = [&](int64_t l, int32_t e) {
+        return cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+               back == truth[(size_t) (l * 5 + e)];
+    };
+    require(fs.predict_layers() == 2, "the ring does not ask for the guesses past the next layer");
+    fs.pool_call(0);                                             // call 1, layer 0: the look-ahead guesses layers 1 and 2
+    fs.predict(&src, 2, 0, 1);
+    fs.predict(&src, 2, 1, 1);
+    require(fs.copies == 2 && fs.predicted == 2 && fs.late == 0, "the guesses for layer 2 were not copied");
+    settle();
+    fs.pool_call(1);                                             // call 2, layer 1
+    fs.pool_call(2);                                             // call 3, layer 2: the look-ahead guesses layer 3 first
+    fs.predict(&src, 3, 0);
+    require(fs.copies == 2 && fs.busy == 1, "a guess two layers ahead lost its slot before its layer's call read it");
+    require(landed(2, 0) && holds(2, 0), "the guess two layers ahead did not land");   // layer 2 reads expert 0
+    fs.pool_call(3);                                             // call 4, layer 3: expert 1 of layer 2 stayed unread
+    fs.predict(&src, 4, 0);
+    require(fs.copies == 3, "an unread guess two layers ahead kept its slot after its layer's call");
+    require(!fs.take(2, 1, ptr), "the evicted guess was served");
+    fs.predict(&src, 4, 1);
+    require(fs.copies == 3 && fs.busy == 2, "a slot was reused one call after a plan pointed at it");
+    require(landed(4, 0) && holds(4, 0), "the copy into the reused slot did not land");
+    require(fs.verify_bad == 0 && fs.verify_ok == 2, "verify counted a bad slot");
+    std::cout << "foresight ring ahead: " << fs.report() << ": PASS\n";
+    src.close();
+}
+
 // STRATA_RAM_ADAPT: an expert read from the file takes the RAM place of another of its layer.
 void test_replace_resident(bool pin) {
     using namespace strata::core;
@@ -1209,7 +1290,10 @@ int main(int argc, char** argv) {
             test_replace_resident(true);
             test_replace_resident(false);
         }
-        if (argc == 2 && std::string(argv[1]) == "--ring-gpu") test_foresight_ring();
+        if (argc == 2 && std::string(argv[1]) == "--ring-gpu") {
+            test_foresight_ring();
+            test_foresight_ring_ahead();
+        }
         std::cout << "file_expert_source_test: PASS\n";
         return 0;
     } catch (const std::exception& error) {

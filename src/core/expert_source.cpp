@@ -3123,7 +3123,8 @@ void RouterLookahead::submit(int64_t layer, const float* x, int64_t n_tok, const
         layer_ = layer + 1;
         has_res_ = host_res != nullptr;
         if (has_res_) {   // the rows of layer + 1 .. + depth, as they are now: the table changes while this runs
-            const int64_t l1 = std::min<int64_t>(layer_ + depth_, (int64_t) routers_.size());
+            const int rows = std::max(depth_, fs_ != nullptr ? fs_->predict_layers() : 1);   // run(): the deeper of the two
+            const int64_t l1 = std::min<int64_t>(layer_ + rows, (int64_t) routers_.size());
             res_.assign(host_res + (size_t) (layer_ * n_expert_), host_res + (size_t) (l1 * n_expert_));
         }
         sub_gen_ = gen_.load(std::memory_order_relaxed);
@@ -3233,7 +3234,7 @@ void RouterLookahead::run() {
     std::vector<int64_t> want;
     std::vector<float> wconf;   // 149-prefetch: per wanted expert, its best rank's confidence (warm_scored)
     for (;;) {
-        int64_t layer, nt;
+        int64_t layer, nt, nrows;
         const int32_t* host_res;   // res_: layer_'s row first (submit leaves it alone while busy_)
         ForesightSwap* fs;
         uint64_t sgen;
@@ -3246,13 +3247,16 @@ void RouterLookahead::run() {
             layer = layer_;
             nt = n_tok_;
             host_res = has_res_ ? res_.data() : nullptr;
+            nrows = has_res_ ? (int64_t) res_.size() / n_expert_ : INT64_MAX;
             fs = fs_;
             sgen = sub_gen_;
         }
         const auto t0 = std::chrono::steady_clock::now();
         const int64_t layer0 = layer;
-        const int depth = src_ != nullptr && !src_->read_ahead_open() ? 1 : depth_;   // 149: the gate closed
-        for (int dj = 0; dj < depth && layer0 + dj < (int64_t) routers_.size(); ++dj) {
+        const int wdepth = src_ != nullptr && !src_->read_ahead_open() ? 1 : depth_;   // 149: the gate closed
+        const int fdepth = fs != nullptr ? fs->predict_layers() : 0;   // pinned-RAM copies: the read gate does not cap it
+        const int depth = std::max(wdepth, fdepth);
+        for (int dj = 0; dj < depth && dj < nrows && layer0 + dj < (int64_t) routers_.size(); ++dj) {
         layer = layer0 + dj;
         want.clear();
         wconf.clear();
@@ -3340,10 +3344,12 @@ void RouterLookahead::run() {
                 pmask_[(size_t) (layer * 3 * words_ + i)].store(sm[(size_t) i], std::memory_order_relaxed);
             pstamp_[(size_t) layer].store(sgen + 1, std::memory_order_release);
         }
-        if (scored) src_->warm_scored(layer, want.data(), wconf.data(), (int64_t) want.size(), dj + 1);
-        else src_->warm(layer, want.data(), (int64_t) want.size());
-        if (fs != nullptr && dj == 0)   // the next layer only: a deeper guess is too often wrong to spend a copy on
-            for (const int64_t e : want) fs->predict(src_, layer, (int32_t) e);
+        if (dj < wdepth) {
+            if (scored) src_->warm_scored(layer, want.data(), wconf.data(), (int64_t) want.size(), dj + 1);
+            else src_->warm(layer, want.data(), (int64_t) want.size());
+        }
+        if (fs != nullptr && dj < fdepth)   // the next layer only (the ring: STRATA_FS_RING_AHEAD): a deeper guess is
+            for (const int64_t e : want) fs->predict(src_, layer, (int32_t) e, dj);   // too often wrong to spend a copy on
         predicted_.fetch_add((int64_t) want.size(), std::memory_order_relaxed);
         }
         busy_us_.fetch_add((uint64_t) std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(),
@@ -7005,18 +7011,19 @@ void ForesightSwap::note_miss(ExpertSource* src, int64_t layer, int32_t expert) 
     request_locked(src, layer, expert, false);
 }
 
-void ForesightSwap::predict(ExpertSource* src, int64_t layer, int32_t expert) {
+void ForesightSwap::predict(ExpertSource* src, int64_t layer, int32_t expert, int past_next) {
     if (layer < 0 || layer >= n_layers || expert < 0 || expert >= n_expert) return;
     std::lock_guard<std::mutex> smu_lk(smu_);
-    request_locked(src, layer, expert, true);
+    request_locked(src, layer, expert, true, ring > 0 ? past_next : 0);
 }
 
-void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t expert, bool predicted_copy) {
+void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t expert, bool predicted_copy, int past_next) {
     if (failed.load(std::memory_order_relaxed)) return;
     const size_t key = (size_t) (layer * n_expert + expert);
     if (where[key] != -1) return;                       // already on its way, or held by an exchange (#2134)
     const uint64_t now = ring > 0 ? calls.load(std::memory_order_acquire) : completed.load(std::memory_order_acquire);
-    if (ring > 0 && ring_late(layer, now)) { ++late; return; }
+    const uint64_t ref = now + (uint64_t) past_next;   // ring mode: the call before this layer's pool call
+    if (ring > 0 && ring_late(layer, ref)) { ++late; return; }
     if (admit > 1 && !predicted_copy) {
         if (now > miss_at[key] + 4) miss_cnt[key] = 0;
         miss_at[key] = now;
@@ -7056,7 +7063,7 @@ void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t exp
     sl.issued.store(false, std::memory_order_relaxed);
     sl.src = b;
     if (ring > 0) sl.bytes = strata::kernels::cpu::expert_layout().blob_bytes(layer);
-    sl.last_ref = now;
+    sl.last_ref = ref;
     where[key] = (int16_t) best;
     ++card_used[(size_t) c];
     ++copies;
@@ -7101,6 +7108,7 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
     f->depth = env_int("STRATA_FS_DEPTH", ring > 0 ? 2 : 4, 2);
     f->verify = env_int("STRATA_FS_VERIFY", 0, 0) != 0;
     f->inflight = env_int("STRATA_FS_RING_INFLIGHT", 4, 1);
+    f->ahead = std::min(env_int("STRATA_FS_RING_AHEAD", 1, 1), 4);   // the look-ahead predicts at most 4 layers
     std::string err;
     if (ring > 0) {
         if (!f->init_ring(std::min(ring, 4096), layers, experts, devices, err)) {
@@ -7109,10 +7117,11 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
             return nullptr;
         }
         std::fprintf(stderr, "strata serve: foresight ring: %d slots of %.2f MiB on one card (%llu MiB), the router look-ahead "
-                             "only, %s copies per pool call, reuse after %d pool calls%s\n",
+                             "only (%d layer%s ahead), %s copies per pool call, reuse after %d pool calls, %d copies in "
+                             "flight%s\n",
                      f->ring, (double) f->slot[0].bytes / 1048576.0,
-                     (unsigned long long) (((uint64_t) f->ring * f->slot[0].bytes) >> 20),
-                     f->budget == INT_MAX ? "unlimited" : std::to_string(f->budget).c_str(), f->depth,
+                     (unsigned long long) (((uint64_t) f->ring * f->slot[0].bytes) >> 20), f->ahead, f->ahead > 1 ? "s" : "",
+                     f->budget == INT_MAX ? "unlimited" : std::to_string(f->budget).c_str(), f->depth, f->inflight,
                      slots > 0 ? " (STRATA_FS_SLOTS ignored)" : "");
         return f;
     }

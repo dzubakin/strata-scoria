@@ -31,7 +31,10 @@
 // pool call here, unlimited unless set.  A ring copy is useful only before the pool call of its layer: a prediction
 // for a layer the host has reached is not copied, a queued copy whose layer the host reached is dropped before it takes
 // the bus, and at most STRATA_FS_RING_INFLIGHT copies (default 4) are in the copy stream at once, so the stream holds
-// no backlog that would land after its layers.
+// no backlog that would land after its layers.  STRATA_FS_RING_AHEAD=N (1..4, default 1): the ring also takes the
+// look-ahead's guesses for the N - 1 layers past the next one, so a copy gets more layers of bus time.  A guess `ahead`
+// layers past the next one stamps the current call + `ahead`: the call its layer's pool call follows, so its slot is
+// neither reused before that call reads it nor kept longer than an unread guess for the next layer.
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -77,6 +80,7 @@ struct ForesightSwap {
     std::atomic<uint64_t> calls{0};          ///< host pool calls begun (pool_call): the ring mode's reuse clock
     std::atomic<int64_t> host_layer{-1};     ///< the layer of the last pool call (ring mode: a copy for it is late)
     int inflight = 4;                        ///< ring mode: copies in the copy stream at once
+    int ahead = 1;                           ///< ring mode: look-ahead layers whose guesses are copied (1 = the next)
     uint64_t late = 0;                       ///< ring mode: predictions not copied, their layer reached (under smu_)
     std::atomic<bool> failed{false};
     // counters (dispatch thread)
@@ -107,8 +111,11 @@ struct ForesightSwap {
     /// The router look-ahead (any thread), for an expert the next layer's router predicts and no cache holds: maybe copy
     /// it into a slot of that layer now, so that the copy has landed when the layer's plan is made.  One prefetch design
     /// with note_miss (the same slots, budget and reuse rule); a prediction only ever moves bytes, the plan is still made
-    /// by the host pool and the model's own router stays authoritative.
-    void predict(ExpertSource* src, int64_t layer, int32_t expert);
+    /// by the host pool and the model's own router stays authoritative.  `past_next`: how many layers past the next one
+    /// `layer` is (ring mode only; see STRATA_FS_RING_AHEAD in the header).
+    void predict(ExpertSource* src, int64_t layer, int32_t expert, int past_next = 0);
+    /// The look-ahead layers whose guesses go to predict: the ring's `ahead`, else the next layer only.
+    int predict_layers() const { return ring > 0 ? ahead : 1; }
     /// #2134: the adaptive tier moves this expert's bytes in the RAM copy (an exchange, its two halves or a rotation),
     /// so a copy issued from its old place may land holding another expert's bytes.  Its slot is dropped (never served;
     /// refilled only once `depth` windows finished, like any slot a window may still read; a copy in flight finishes
@@ -118,7 +125,7 @@ struct ForesightSwap {
     std::string report() const;
 
 private:
-    void request_locked(ExpertSource* src, int64_t layer, int32_t expert, bool predicted);
+    void request_locked(ExpertSource* src, int64_t layer, int32_t expert, bool predicted, int past_next = 0);
     /// Ring mode: a copy claimed at call `ref` for `layer` can no longer land before that layer's pool call.
     bool ring_late(int64_t layer, uint64_t ref) const {
         return calls.load(std::memory_order_acquire) > ref || host_layer.load(std::memory_order_acquire) >= layer;
