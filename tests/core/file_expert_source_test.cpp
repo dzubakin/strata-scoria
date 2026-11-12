@@ -1031,7 +1031,7 @@ void test_foresight_ring() {
     require(landed(0) && holds(0), "the predicted copy did not land");
     settle(2);
     fs.predict(&src, 0, 4);
-    require(fs.copies == 2 && fs.busy == 2, "a slot was reused in the call it was made for");
+    require(fs.copies == 2 && fs.busy == 2, "a slot was reused in the call that reads it");
     fs.pool_call();                                              // call 3: expert 1's call is over, call 2 may still read 0
     fs.predict(&src, 0, 4);
     require(fs.copies == 3, "an unread prediction kept its slot after its call");
