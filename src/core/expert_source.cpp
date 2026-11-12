@@ -4909,7 +4909,7 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         d.fail_layer = d.layers;
         return;
     }
-    if (d.fs != nullptr) d.fs->pool_call();   // the ring's reuse clock, before the look-ahead predicts layer + 1
+    if (d.fs != nullptr) d.fs->pool_call(d.layers);   // the ring's reuse clock, before the look-ahead predicts layer + 1
     if (d.lookahead != nullptr) {
         if (d.lookahead->stats_on()) {
             if (d.layers == 0) d.lookahead->stats_window_start();
@@ -6899,6 +6899,7 @@ ForesightSwap::~ForesightSwap() {
 void ForesightSwap::fill_loop() {
     strata::platform::name_this_thread("strata-fill");
     int cur_dev = -1;
+    std::deque<int64_t> flying;   // ring mode: issued copies not yet seen landed, the oldest first
     for (;;) {
         int64_t idx;
         {
@@ -6909,6 +6910,23 @@ void ForesightSwap::fill_loop() {
             queue_.pop_front();
         }
         Slot& sl = slot[(size_t) idx];
+        if (ring > 0) {
+            while ((int) flying.size() >= inflight) {   // a deeper stream queue would land after its layers
+                const cudaError_t q = cudaEventQuery((cudaEvent_t) slot[(size_t) flying.front()].ev);
+                if (q == cudaErrorNotReady) { std::this_thread::sleep_for(std::chrono::microseconds(20)); continue; }
+                if (q != cudaSuccess) cudaGetLastError();
+                flying.pop_front();
+            }
+            std::lock_guard<std::mutex> smu_lk(smu_);
+            if (sl.loading && ring_late(sl.layer, sl.last_ref)) {   // never issued, so never served: free at once
+                if (sl.expert >= 0 && where[(size_t) (sl.layer * n_expert + sl.expert)] == (int16_t) idx)
+                    where[(size_t) (sl.layer * n_expert + sl.expert)] = -1;
+                sl.expert = -1;
+                sl.loading = false;
+                ++late;
+                continue;
+            }
+        }
         const int c = ring > 0 ? 0 : layer_card[(size_t) (idx / slots)];   // the ring lives on its one card
         const int dev = card_dev[(size_t) c];
         if (dev != cur_dev) { cudaSetDevice(dev); cur_dev = dev; }
@@ -6920,6 +6938,7 @@ void ForesightSwap::fill_loop() {
             continue;   // never marked issued: the slot is never used
         }
         sl.issued.store(true, std::memory_order_release);
+        if (ring > 0) flying.push_back(idx);
     }
 }
 
@@ -6997,6 +7016,7 @@ void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t exp
     const size_t key = (size_t) (layer * n_expert + expert);
     if (where[key] != -1) return;                       // already on its way, or held by an exchange (#2134)
     const uint64_t now = ring > 0 ? calls.load(std::memory_order_acquire) : completed.load(std::memory_order_acquire);
+    if (ring > 0 && ring_late(layer, now)) { ++late; return; }
     if (admit > 1 && !predicted_copy) {
         if (now > miss_at[key] + 4) miss_cnt[key] = 0;
         miss_at[key] = now;
@@ -7057,7 +7077,7 @@ std::string ForesightSwap::report() const {
                   (unsigned long long) pending, (unsigned long long) busy, (unsigned long long) over_budget, verify ? "" : "");
     std::string r = buf;
     if (dropped > 0) r += ", " + std::to_string(dropped) + " dropped by exchanges";
-    if (ring > 0) r += ", ring of " + std::to_string(ring) + " slots";
+    if (ring > 0) r += ", " + std::to_string(late) + " late, ring of " + std::to_string(ring) + " slots";
     if (verify) r += ", verified " + std::to_string(verify_ok) + " ok / " + std::to_string(verify_bad) + " BAD";
     return r;
 }
@@ -7080,6 +7100,7 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
     f->admit = env_int("STRATA_FS_ADMIT", 1, 1);
     f->depth = env_int("STRATA_FS_DEPTH", ring > 0 ? 2 : 4, 2);
     f->verify = env_int("STRATA_FS_VERIFY", 0, 0) != 0;
+    f->inflight = env_int("STRATA_FS_RING_INFLIGHT", 4, 1);
     std::string err;
     if (ring > 0) {
         if (!f->init_ring(std::min(ring, 4096), layers, experts, devices, err)) {

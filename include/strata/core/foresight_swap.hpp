@@ -28,7 +28,10 @@
 // thus free right after the call it was made for, the next one.  Safe because only a plan reference lets a kernel read
 // a slot, and the pool call for layer l + 1 needs that layer's router ids, which the GPU computes only after layer l's
 // grouped kernels: two calls later no kernel reads the slot (with two layers per graph group the second call proves it).  One card only (several cards keep two windows in flight).  STRATA_FS_BUDGET counts copies per
-// pool call here, unlimited unless set.
+// pool call here, unlimited unless set.  A ring copy is useful only before the pool call of its layer: a prediction
+// for a layer the host has reached is not copied, a queued copy whose layer the host reached is dropped before it takes
+// the bus, and at most STRATA_FS_RING_INFLIGHT copies (default 4) are in the copy stream at once, so the stream holds
+// no backlog that would land after its layers.
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -72,6 +75,9 @@ struct ForesightSwap {
     std::vector<int> card_used;
     std::atomic<uint64_t> completed{0};      ///< finished verify windows (the serve loops count them)
     std::atomic<uint64_t> calls{0};          ///< host pool calls begun (pool_call): the ring mode's reuse clock
+    std::atomic<int64_t> host_layer{-1};     ///< the layer of the last pool call (ring mode: a copy for it is late)
+    int inflight = 4;                        ///< ring mode: copies in the copy stream at once
+    uint64_t late = 0;                       ///< ring mode: predictions not copied, their layer reached (under smu_)
     std::atomic<bool> failed{false};
     // counters (dispatch thread)
     uint64_t hits = 0, copies = 0, busy = 0, over_budget = 0, pending = 0, predicted = 0;   // (under smu_)
@@ -89,7 +95,10 @@ struct ForesightSwap {
     ~ForesightSwap();
 
     /// The pool, at the start of each call (one MoE layer of a window): advances the ring mode's reuse clock.
-    void pool_call() { calls.fetch_add(1, std::memory_order_acq_rel); }
+    void pool_call(int64_t layer) {
+        host_layer.store(layer, std::memory_order_release);
+        calls.fetch_add(1, std::memory_order_acq_rel);
+    }
 
     /// The pool, for a routed expert that is not in the cache: true and its device address when a landed slot holds it.
     bool take(int64_t layer, int32_t expert, unsigned long long& ptr);
@@ -110,6 +119,10 @@ struct ForesightSwap {
 
 private:
     void request_locked(ExpertSource* src, int64_t layer, int32_t expert, bool predicted);
+    /// Ring mode: a copy claimed at call `ref` for `layer` can no longer land before that layer's pool call.
+    bool ring_late(int64_t layer, uint64_t ref) const {
+        return calls.load(std::memory_order_acquire) > ref || host_layer.load(std::memory_order_acquire) >= layer;
+    }
     std::mutex smu_;                         ///< slot, where, card_* and the counters: the pool thread and the look-ahead thread
     std::mutex mu_;
     std::condition_variable cv_;

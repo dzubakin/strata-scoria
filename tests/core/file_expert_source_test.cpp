@@ -962,16 +962,17 @@ void test_foresight_exchange(bool two_phase) {
     src.close();
 }
 
-// Ring mode (STRATA_FS_RING): only predictions are copied; a claim and a plan's take stamp the slot with the current
-// pool call, and the slot is reused two calls later - an unread prediction right after the call it was made for.
+// Ring mode (STRATA_FS_RING): only predictions are copied, none for the layer the host pool is at; a claim and a plan's
+// take stamp the slot with the current pool call, and the slot is reused two calls later - an unread prediction right
+// after the call it was made for.
 void test_foresight_ring() {
     using namespace strata::core;
     using namespace strata::kernels::cpu;
     TempDirectory dir;
     std::string err;
-    require(expert_layout_load(dir.path.string(), 1, 5, err), err);
+    require(expert_layout_load(dir.path.string(), 2, 5, err), err);
     const size_t bytes = (size_t) BLOB;
-    std::vector<std::vector<uint8_t>> truth(5, std::vector<uint8_t>(bytes));
+    std::vector<std::vector<uint8_t>> truth(10, std::vector<uint8_t>(bytes));   // layer x 5 + expert
     {
         std::ofstream out(dir.path / "experts.bin", std::ios::binary);
         for (size_t e = 0; e < truth.size(); ++e) {
@@ -982,68 +983,66 @@ void test_foresight_ring() {
     }
     FileExpertSource src;
     ExpertCache cache;
-    require(src.open(dir.path.string(), 1, 5, err), err);
-    require(cache.open(2, 1, 5, BLOB, err), err);
+    require(src.open(dir.path.string(), 2, 5, err), err);
+    require(cache.open(2, 2, 5, BLOB, err), err);
     for (int e : {2, 3}) {
         const int slot = cache.admit(0, e);
-        require(slot >= 0 && cache.fill_slot_blocking(slot, truth[e].data(), err), err);
+        require(slot >= 0 && cache.fill_slot_blocking(slot, truth[(size_t) e].data(), err), err);
     }
-    const std::vector<std::pair<int32_t, int32_t>> rank{{0,0},{0,1},{0,2},{0,3},{0,4}};
+    const std::vector<std::pair<int32_t, int32_t>> rank{{1,0},{1,1},{1,4},{1,2},{1,3},{0,0},{0,1},{0,4},{0,2},{0,3}};
     require(src.pin_cache_complement(cache, err, true, {}, -1, 0, 3 * bytes, &rank), err);
-    require(src.pinned(0, 0) && src.pinned(0, 1) && src.pinned(0, 4), "experts 0, 1 and 4 are not in the pinned RAM copy");
+    require(src.pinned(1, 0) && src.pinned(1, 1) && src.pinned(1, 4), "layer 1's experts 0, 1 and 4 are not pinned");
     int dev = 0;
     cudaGetDevice(&dev);
     ForesightSwap fs;
     fs.depth = 2;
-    require(fs.init_ring(2, 1, 5, {dev}, err), err);   // two ring slots
+    require(fs.init_ring(2, 2, 5, {dev}, err), err);   // two ring slots
     fs.verify = true;
     unsigned long long ptr = 0;
     auto landed = [&](int32_t e) {
         for (int i = 0; i < 5000; ++i) {
-            if (fs.take(0, e, ptr)) return true;
+            if (fs.take(1, e, ptr)) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return false;
     };
-    // the copies of `n` slots issued and landed, so a scan sees them as landed
-    auto settle = [&](int n) {
-        for (int i = 0; i < 5000; ++i) {
-            bool all = true;
-            for (int j = 0; j < n; ++j) all = all && fs.slot[(size_t) j].issued.load();
-            if (all) break;
+    // the copies of both slots issued and landed, so a scan sees them as landed
+    auto settle = [&] {
+        for (int i = 0; i < 5000 && !(fs.slot[0].issued.load() && fs.slot[1].issued.load()); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
         require(cudaDeviceSynchronize() == cudaSuccess, "sync failed");
     };
     std::vector<uint8_t> back(bytes);
     auto holds = [&](int32_t e) {
-        return cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess && back == truth[e];
+        return cudaMemcpy(back.data(), (const void*) ptr, bytes, cudaMemcpyDeviceToHost) == cudaSuccess &&
+               back == truth[(size_t) (5 + e)];
     };
-    fs.pool_call();                                              // call 1: the look-ahead predicts the next layer
-    fs.note_miss(&src, 0, 4);
+    fs.pool_call(0);                                             // call 1, layer 0: the look-ahead predicts layer 1
+    fs.note_miss(&src, 1, 4);
     require(fs.copies == 0, "the ring copied a miss");
-    fs.predict(&src, 0, 0);
-    fs.predict(&src, 0, 1);
+    fs.predict(&src, 1, 0);
+    fs.predict(&src, 1, 1);
     require(fs.copies == 2 && fs.predicted == 2, "the two predictions were not copied");
-    fs.predict(&src, 0, 4);
+    fs.predict(&src, 1, 4);
     require(fs.copies == 2 && fs.busy == 1, "a full ring took a third copy");
-    fs.pool_call();                                              // call 2 reads expert 0; expert 1 stays unread
+    settle();                                                    // issued before their layer's call, or dropped late
+    fs.pool_call(1);                                             // call 2, layer 1 reads expert 0; expert 1 stays unread
     require(landed(0) && holds(0), "the predicted copy did not land");
-    settle(2);
-    fs.predict(&src, 0, 4);
-    require(fs.copies == 2 && fs.busy == 2, "a slot was reused in the call that reads it");
-    fs.pool_call();                                              // call 3: expert 1's call is over, call 2 may still read 0
-    fs.predict(&src, 0, 4);
+    fs.predict(&src, 1, 4);
+    require(fs.copies == 2 && fs.busy == 1 && fs.late == 1, "a prediction for the layer the host is at was copied");
+    settle();
+    fs.pool_call(0);                                             // call 3: call 2 may still read expert 0's slot
+    fs.predict(&src, 1, 4);
     require(fs.copies == 3, "an unread prediction kept its slot after its call");
-    require(!fs.take(0, 1, ptr), "the evicted prediction was served");
+    require(!fs.take(1, 1, ptr), "the evicted prediction was served");
     require(landed(4) && holds(4), "the copy into the reused slot did not land");
-    settle(2);
-    fs.predict(&src, 0, 1);
-    require(fs.copies == 3 && fs.busy == 3, "a slot was reused one call after a plan pointed at it");
-    fs.pool_call();                                              // call 4: call 2's kernels are done
-    fs.predict(&src, 0, 1);
+    settle();
+    fs.predict(&src, 1, 1);
+    require(fs.copies == 3 && fs.busy == 2, "a slot was reused one call after a plan pointed at it");
+    fs.pool_call(0);                                             // call 4: call 2's kernels are done
+    fs.predict(&src, 1, 1);
     require(fs.copies == 4, "no slot was reused two calls after its last reference");
-    require(!fs.take(0, 0, ptr), "the evicted expert was served");
+    require(!fs.take(1, 0, ptr), "the evicted expert was served");
     require(landed(1) && holds(1), "the copy into the slot of expert 0 did not land");
     require(fs.verify_bad == 0 && fs.verify_ok == 3, "verify counted a bad slot");
     std::cout << "foresight ring: " << fs.report() << ": PASS\n";
