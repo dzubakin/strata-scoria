@@ -172,8 +172,9 @@ public:
         return true;
     }
     // a session to restore: the name itself is opened, never what a link or reparse point there points to; it must be
-    // an ordinary disk file with one name
-    bool open_session(const std::string& path, uint64_t& size) {
+    // an ordinary disk file with one name (`direct`: unused here, the handle reads buffered)
+    bool open_session(const std::string& path, uint64_t& size, bool direct = true) {
+        (void) direct;
         std::wstring w;
         if (!wide(path, w)) { refused_ = true; error_ = "the path is not valid UTF-8"; return false; }
         h_ = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -354,8 +355,9 @@ public:
         return true;
     }
     // a session to restore: the name itself is opened, never what a symbolic link there points to; it must be a
-    // regular file with one name (no hard link to a file elsewhere).  Checked on the opened descriptor.
-    bool open_session(const std::string& path, uint64_t& size) {
+    // regular file with one name (no hard link to a file elsewhere).  Checked on the opened descriptor.  `direct`
+    // false: buffered reads at any offset (the index reads a few small fields)
+    bool open_session(const std::string& path, uint64_t& size, bool direct = true) {
         fd_ = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);   // NONBLOCK: a FIFO cannot hang
         if (fd_ < 0) {
             refused_ = errno == ELOOP;
@@ -370,7 +372,7 @@ public:
         const int fl = ::fcntl(fd_, F_GETFL);
         if (fl >= 0) ::fcntl(fd_, F_SETFL, fl & ~O_NONBLOCK);
         size = (uint64_t) st.st_size;
-        try_direct();
+        if (direct) try_direct();
         return true;
     }
     // a model input: links followed (model folders are often linked)
@@ -1171,6 +1173,28 @@ bool session_file_write(const std::string& path, const SavedConversation& image,
 }
 
 namespace {
+// The header of a file of `size` bytes: magic, checksum, version, fields, identity, and the payload size it states.
+bool check_header(const uint8_t* h, uint64_t size, const SessionFileIdentity& id, uint64_t& payload,
+                  std::string& error) {
+    uint32_t version = 0, hsize = 0;
+    uint64_t model = 0, config = 0, r0 = 0, r1 = 0, hh = 0;
+    std::memcpy(&version, h + 8, 4); std::memcpy(&hsize, h + 12, 4);
+    std::memcpy(&model, h + 16, 8); std::memcpy(&config, h + 24, 8); std::memcpy(&payload, h + 32, 8);
+    std::memcpy(&r0, h + 40, 8); std::memcpy(&r1, h + 48, 8); std::memcpy(&hh, h + 56, 8);
+    if (std::memcmp(h, kMagic, 8) != 0) { error = "session file: not a Strata session file (magic)"; return false; }
+    if (hh != session_hash64(h, 56, 0)) { error = "session file: header checksum mismatch"; return false; }
+    if (version != kVersion) { error = "session file: unsupported version " + std::to_string(version); return false; }
+    if (hsize != kHeader || r0 || r1) { error = "session file: invalid header fields"; return false; }
+    if (model != id.model) { error = "session file: saved with another model (model fingerprint differs)"; return false; }
+    if (config != id.config) { error = "session file: saved with another engine configuration (config fingerprint differs)"; return false; }
+    if (payload > size || size - kHeader - kTrailer != payload) {
+        error = "session file: size " + std::to_string(size) + " does not match the header (" +
+                std::to_string(kHeader + payload + kTrailer) + ")";
+        return false;
+    }
+    return true;
+}
+
 bool read_impl(const std::string& path, const SessionFileIdentity& id, SavedConversation& image,
                size_t& bytes, std::string& error, const SessionReadLimits& limits, SessionStatus& st) {
     error.clear();
@@ -1197,22 +1221,8 @@ bool read_impl(const std::string& path, const SessionFileIdentity& id, SavedConv
     f.expected = size;
     uint8_t h[kHeader];
     if (!f.read(h, kHeader)) { st.error = f.kind(); error = "session file: header read error: " + f.error(); return false; }
-    uint32_t version = 0, hsize = 0;
-    uint64_t model = 0, config = 0, payload = 0, r0 = 0, r1 = 0, hh = 0;
-    std::memcpy(&version, h + 8, 4); std::memcpy(&hsize, h + 12, 4);
-    std::memcpy(&model, h + 16, 8); std::memcpy(&config, h + 24, 8); std::memcpy(&payload, h + 32, 8);
-    std::memcpy(&r0, h + 40, 8); std::memcpy(&r1, h + 48, 8); std::memcpy(&hh, h + 56, 8);
-    if (std::memcmp(h, kMagic, 8) != 0) { error = "session file: not a Strata session file (magic)"; return false; }
-    if (hh != session_hash64(h, 56, 0)) { error = "session file: header checksum mismatch"; return false; }
-    if (version != kVersion) { error = "session file: unsupported version " + std::to_string(version); return false; }
-    if (hsize != kHeader || r0 || r1) { error = "session file: invalid header fields"; return false; }
-    if (model != id.model) { error = "session file: saved with another model (model fingerprint differs)"; return false; }
-    if (config != id.config) { error = "session file: saved with another engine configuration (config fingerprint differs)"; return false; }
-    if (payload > size || size - kHeader - kTrailer != payload) {
-        error = "session file: size " + std::to_string(size) + " does not match the header (" +
-                std::to_string(kHeader + payload + kTrailer) + ")";
-        return false;
-    }
+    uint64_t payload = 0;
+    if (!check_header(h, size, id, payload, error)) return false;
     if (limits.admit) {
         std::string why;
         if (!limits.admit(session_read_peak_bytes(size), why)) {
@@ -1236,7 +1246,211 @@ bool read_impl(const std::string& path, const SessionFileIdentity& id, SavedConv
     st.error = SessionError::none;
     return true;
 }
+
+// ---- the index of a parked file: the payload's lists and counts read at their offsets, every other byte passed over
+struct IndexIn {
+    RawFile& f;
+    uint64_t at, end;   // the payload: [at, end)
+    std::string& error;
+    const SessionReadLimits& limits;
+    SessionError kind = SessionError::invalid;
+    bool fail(const std::string& m) { if (error.empty()) error = "session file: " + m; return false; }
+    bool raw(void* p, size_t c) {
+        if (c > end - at) return fail("payload ends early");
+        if (c && !f.read_at(at, static_cast<uint8_t*>(p), c)) { kind = f.kind(); return fail("read error: " + f.error()); }
+        at += c;
+        return true;
+    }
+    bool u64(uint64_t& v) { return raw(&v, 8); }
+    bool i64(int64_t& v) { return raw(&v, 8); }
+    // as In::count
+    bool count(uint64_t& n, size_t elem, uint64_t limit = UINT64_MAX) {
+        if (!u64(n)) return false;
+        if (elem && n > (end - at) / elem) return fail("element count exceeds the payload");
+        if (n > limit) return fail("element count " + std::to_string(n) + " exceeds this engine's limit " +
+                                   std::to_string(limit));
+        if (n > (uint64_t) std::numeric_limits<size_t>::max() / (elem ? elem : 1)) return fail("element count too large");
+        return true;
+    }
+    template<class T> bool vec(std::vector<T>& v, uint64_t limit = UINT64_MAX) {
+        uint64_t n = 0;
+        if (!count(n, sizeof(T), limit)) return false;
+        v.resize((size_t) n);
+        return raw(v.data(), (size_t) n * sizeof(T));
+    }
+    // a byte array the index does not keep: its count checked as a read checks it, its bytes passed over
+    bool skip(uint64_t limit) {
+        uint64_t n = 0;
+        if (!count(n, 1, limit)) return false;
+        at += n;
+        return true;
+    }
+};
+
+bool index_checkpoint(IndexIn& in, ConversationCheckpoint& c) {
+    if (!in.vec(c.ids, in.limits.max_tokens)) return false;
+    uint64_t n = 0;
+    if (!in.count(n, 16, in.limits.max_tokens)) return false;
+    c.imgs.resize((size_t) n);
+    for (auto& k : c.imgs) if (!in.i64(k.start) || !in.u64(k.hash)) return false;
+    const auto& m = in.limits.max_state_bytes;
+    uint64_t used = 0;
+    return in.skip(m[0]) && in.skip(m[1]) && in.skip(m[2]) && in.skip(m[3]) && in.skip(m[4]) && in.u64(used);
+}
+
+// The walk of get_payload, keeping the lists and passing over the state and the K/V.
+bool index_payload(IndexIn& in, SessionFileIndex& out) {
+    std::array<int64_t, 18> geometry{};
+    for (auto& g : geometry) if (!in.i64(g)) return false;
+    if (in.limits.geometry && *in.limits.geometry != geometry)
+        return in.fail("saved with another model geometry than this runtime's");
+    int64_t lo = 0, hi = 0;
+    uint64_t cvec = 0;
+    if (!in.i64(lo) || !in.i64(hi) || !in.u64(cvec)) return false;
+    if (in.limits.layer_range && (in.limits.layer_range->first != lo || in.limits.layer_range->second != hi))
+        return in.fail("saved with another layer range than this runtime's");
+    if (cvec > 1) return in.fail("invalid cvec flag");
+    out.cvec = cvec == 1;
+    if (!index_checkpoint(in, out.live)) return false;
+    uint64_t n = 0;
+    if (!in.count(n, 72, in.limits.max_checkpoints)) return false;
+    // the deepest one, as session_deepest_checkpoint picks it from a chain read back (no pin is saved)
+    for (uint64_t i = 0; i < n; ++i) {
+        ConversationCheckpoint c;
+        if (!index_checkpoint(in, c)) return false;
+        if (i == 0 || c.ids.size() > out.deepest.ids.size()) out.deepest = std::move(c);
+    }
+    if (!in.count(n, 96, in.limits.max_kv_layers)) return false;
+    for (uint64_t layer = 0; layer < n; ++layer) {
+        int64_t format = 0, v = 0;
+        if (!in.i64(format)) return false;
+        for (int i = 0; i < 6; ++i) if (!in.i64(v)) return false;   // cells, heads, head_dim, page_size, pooled, idx
+        if (format < INT32_MIN || format > INT32_MAX) return in.fail("invalid K/V format");
+        for (size_t part = 0; part < 5; ++part)
+            if (!in.skip(layer < in.limits.max_kv_bytes.size() ? in.limits.max_kv_bytes[(size_t) layer][part] : UINT64_MAX))
+                return false;
+    }
+    if (in.at != in.end) return in.fail("payload has " + std::to_string(in.end - in.at) + " unparsed bytes");
+    return true;
+}
+
+bool index_impl(const std::string& path, const SessionFileIdentity& id, SessionFileIndex& out, std::string& error,
+                const SessionReadLimits& limits, SessionStatus& st) {
+    error.clear();
+    st = {};
+    st.error = SessionError::invalid;
+    RawFile raw;
+    uint64_t size = 0;
+    if (!raw.open_session(path, size, false)) {
+        st.error = raw.refused() ? SessionError::invalid : raw.kind();
+        error = "session file: " + path + ": " + raw.error();
+        return false;
+    }
+    if (size < kHeader + kTrailer) { error = "session file: size " + std::to_string(size) + " is below the minimum"; return false; }
+    const uint64_t max_size = session_read_max_file_bytes(limits);
+    if (size > max_size) {
+        error = "session file: size " + std::to_string(size) + " exceeds this engine's limit of " + std::to_string(max_size);
+        return false;
+    }
+    uint8_t h[kHeader];
+    if (!raw.read_at(0, h, kHeader)) { st.error = raw.kind(); error = "session file: header read error: " + raw.error(); return false; }
+    uint64_t payload = 0;
+    if (!check_header(h, size, id, payload, error)) return false;
+    uint8_t t[kTrailer];
+    if (!raw.read_at(size - kTrailer, t, kTrailer)) { st.error = raw.kind(); error = "session file: trailer read error: " + raw.error(); return false; }
+    if (std::memcmp(t + 8, kEnd, 8) != 0) { error = "session file: bad end marker"; return false; }
+    SessionFileIndex parsed;
+    IndexIn in{raw, kHeader, kHeader + payload, error, limits};
+    if (!index_payload(in, parsed)) { st.error = in.kind; return false; }
+    parsed.bytes = size;
+    out = std::move(parsed);
+    st.error = SessionError::none;
+    return true;
+}
 } // namespace
+
+bool session_file_index(const std::string& path, const SessionFileIdentity& id, SessionFileIndex& out,
+                        std::string& error, const SessionReadLimits& limits, SessionStatus* status) {
+    SessionStatus st;
+    bool ok = false;
+    try {
+        ok = index_impl(path, id, out, error, limits, st);
+    } catch (const std::bad_alloc&) {
+        error = "session file: out of memory while indexing " + path;
+        st.error = SessionError::memory;
+        ok = false;
+    }
+    if (status) *status = st;
+    return ok;
+}
+
+std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment) {
+    std::vector<std::string> out;
+    for (const std::string& e : environment)
+        if (e.rfind("STRATA_", 0) == 0 && e.rfind("STRATA_CONV_DISK_", 0) != 0) out.push_back(e);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> session_cmdline_args(const std::string& cmdline) {
+    std::vector<std::string> args;
+    // each argument ends with a NUL (the last one may not); the first one is the program's name
+    for (size_t at = cmdline.find('\0'); at != std::string::npos && at + 1 < cmdline.size();) {
+        const size_t end = cmdline.find('\0', at + 1);
+        args.push_back(cmdline.substr(at + 1, (end == std::string::npos ? cmdline.size() : end) - at - 1));
+        at = end;
+    }
+    return args;
+}
+
+SessionRunDigest session_run_digest(const SessionRunInputs& run) {
+    SessionRunDigest d;
+    d.build = run.build;
+    const std::vector<std::string> env = session_keep_environment(run.environment);
+    SessionIdentityBuilder e(0x656e76);   // "env"
+    e.u64("count", env.size());
+    for (const std::string& v : env) e.str("var", v);
+    d.environment = e.digest();
+    d.variables = env.size();
+    SessionIdentityBuilder a(0x61726773);   // "args"
+    a.u64("count", run.args.size());
+    for (const std::string& v : run.args) a.str("arg", v);
+    d.args = a.digest();
+    return d;
+}
+
+SessionFileIdentity session_keep_identity(const SessionFileIdentity& base, const SessionRunDigest& run) {
+    SessionIdentityBuilder b(0x6b656570);   // "keep"
+    b.u64("config", base.config);
+    b.u64("build", run.build);
+    b.u64("environment", run.environment);
+    b.u64("args", run.args);
+    return {base.model, b.digest()};
+}
+
+bool session_file_digest(const std::string& path, uint64_t& digest, std::string& error) {
+    try {
+        RawFile f;
+        uint64_t size = 0;
+        if (!f.open_model(path, size)) { error = path + ": " + f.error(); return false; }
+        std::vector<uint8_t> buf(16u << 20);
+        SessionHasher h(0);
+        uint64_t done = 0;
+        for (;;) {
+            const long long r = f.read_some(buf.data(), buf.size());
+            if (r < 0) { error = path + ": " + f.error(); return false; }
+            if (r == 0) break;
+            h.update(buf.data(), (size_t) r);
+            done += (uint64_t) r;
+        }
+        if (done != size) { error = path + ": its size changed while it was read"; return false; }
+        digest = h.digest();
+        return true;
+    } catch (const std::bad_alloc&) {
+        error = "out of memory for the read buffer";
+        return false;
+    }
+}
 
 bool session_file_read(const std::string& path, const SessionFileIdentity& id, SavedConversation& image,
                        size_t& bytes, std::string& error, const SessionReadLimits& limits, SessionStatus* status) {

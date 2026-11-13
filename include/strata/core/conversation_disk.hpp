@@ -18,6 +18,32 @@
 
 namespace strata::core {
 
+// What a name in the folder is to the start of a run (STRATA_CONV_DISK_KEEP sorts it; the default removes every
+// strata-conv-* file).  A park: "strata-conv-<digits>-<digits>.session", the serve's own name.  A temporary file:
+// ".strata-conv-<any>.tmp", the name session_file_write gives a write that did not finish.  Other: any other
+// strata-conv-* name.  Foreign: none of the tier's names; it stays.
+enum class ConversationDiskName { park, temporary, other, foreign };
+inline ConversationDiskName conversation_disk_name(const std::string& name) {
+    static const std::string stem = "strata-conv-", park_end = ".session", temp_end = ".tmp";
+    auto ends = [&](const std::string& end) {
+        return name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0;
+    };
+    if (name.rfind("." + stem, 0) == 0 && ends(temp_end)) return ConversationDiskName::temporary;
+    if (name.rfind(stem, 0) != 0) return ConversationDiskName::foreign;
+    if (!ends(park_end)) return ConversationDiskName::other;
+    // <digits>-<digits> between the stem and the end
+    const std::string mid = name.substr(stem.size(), name.size() - stem.size() - park_end.size());
+    const size_t dash = mid.find('-');
+    auto digits = [](const std::string& s) {
+        if (s.empty()) return false;
+        for (char c : s) if (c < '0' || c > '9') return false;
+        return true;
+    };
+    return dash != std::string::npos && digits(mid.substr(0, dash)) && digits(mid.substr(dash + 1))
+               ? ConversationDiskName::park
+               : ConversationDiskName::other;
+}
+
 struct ConversationDiskEntry {
     std::string path;
     ConversationCheckpoint live, deepest;   // ids and pictures only (deepest: empty when the file holds none)
@@ -111,6 +137,16 @@ public:
         std::vector<std::string> gone;
         while (!entries_.empty() &&
                (entries_.size() >= slots_ || (budget_ != 0 && bytes_ + incoming > budget_)))
+            gone.push_back(take(0).path);
+        return gone;
+    }
+
+    // Within the limits again after entries were added as found.  STRATA_CONV_DISK_KEEP indexes an earlier run's
+    // files, oldest first.  The oldest entries leave until at most `slots` stay and their bytes fit the budget.
+    // Removed; their paths returned.
+    std::vector<std::string> fit() {
+        std::vector<std::string> gone;
+        while (!entries_.empty() && (entries_.size() > slots_ || (budget_ != 0 && bytes_ > budget_)))
             gone.push_back(take(0).path);
         return gone;
     }

@@ -235,6 +235,48 @@ bool session_file_read(const std::string& path, const SessionFileIdentity& id, S
                        size_t& bytes, std::string& error, const SessionReadLimits& limits = {},
                        SessionStatus* status = nullptr);
 
+// What the disk tier keeps of a parked file it finds at start (STRATA_CONV_DISK_KEEP).  These are the token and
+// picture lists of the live state and of the deepest checkpoint, and the steering flag.  The file is opened as
+// session_file_read opens it.  The header, the identity, the size, the end marker, the geometry and the layer range
+// are checked against `limits` as that read checks them.  So is every count of the payload, the K/V layers' counts
+// and sizes to the last byte.  No state array and no K/V byte is read, so the payload hash is NOT checked.
+// session_file_read checks it before a restore, and the caller compares the lists it restores with these.  On
+// failure `out` is unchanged.
+struct SessionFileIndex {
+    ConversationCheckpoint live, deepest;   // ids and imgs only (deepest: empty when the file holds no checkpoint)
+    bool cvec = true;
+    uint64_t bytes = 0;                     // the file's size
+};
+bool session_file_index(const std::string& path, const SessionFileIdentity& id, SessionFileIndex& out,
+                        std::string& error, const SessionReadLimits& limits = {}, SessionStatus* status = nullptr);
+
+// STRATA_CONV_DISK_KEEP: the identity of the parks a later run reads back.  The session identity covers the model
+// files and the settings that change what the saved bytes mean.  But one engine version string covers many builds.
+// And many STRATA_* variables and command-line options change how the K/V is computed.  So a kept park is bound to
+// all of them:
+//   build        the engine binary's content hash.
+//   environment  STRATA_* but the disk tier's own STRATA_CONV_DISK_* (where and how much it parks), sorted.
+//   args         the arguments after the program name, in order.
+// Any difference makes the file another run's.  The model fingerprint stays as it is.
+struct SessionRunInputs {
+    uint64_t build = 0;
+    std::vector<std::string> environment;   // "NAME=value", every variable of the process (filtered here)
+    std::vector<std::string> args;          // argv[1..]
+};
+// One digest per part, so the start line of two runs shows which part changed.
+struct SessionRunDigest {
+    uint64_t build = 0, environment = 0, args = 0;
+    size_t variables = 0;   // how many variables the environment digest covers
+};
+SessionRunDigest session_run_digest(const SessionRunInputs& run);
+SessionFileIdentity session_keep_identity(const SessionFileIdentity& base, const SessionRunDigest& run);
+// The variables a kept park is bound to, sorted.
+std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment);
+// The arguments after the program name in a NUL-separated command line (/proc/self/cmdline), empty ones kept.
+std::vector<std::string> session_cmdline_args(const std::string& cmdline);
+// The content hash of a whole file (the engine binary), read in 16 MiB blocks; links followed.
+bool session_file_digest(const std::string& path, uint64_t& digest, std::string& error);
+
 // The folder the free-space preflight asks about for `path`, by the rules of Windows or of POSIX (exposed so both can
 // be tested anywhere).  Windows: backslashes and a trailing backslash, as GetDiskFreeSpaceExW requires for a UNC
 // folder (\\server\share\dir\) and gives a drive root (C:\); empty for a bare file name (the current folder).

@@ -111,5 +111,42 @@ int main() {
         check(disk.keeps(state({9, 9}), true, 100).index == SIZE_MAX, "no copy covers another conversation");
         check(disk.keeps(state({1, 2, 3, 4, 5, 6}), false, 100).index == SIZE_MAX, "another steering mode keeps nothing");
     }
+    {   // fit (STRATA_CONV_DISK_KEEP): an earlier run's files, added oldest first, within the slots and the budget
+        ConversationDiskIndex disk(2, 0);
+        disk.add(entry("old", {1}));
+        disk.add(entry("mid", {2}));
+        disk.add(entry("new", {3}));
+        const auto over = disk.fit();
+        check(over.size() == 1 && over[0] == "old" && disk.size() == 2, "fit: one entry over the slots, the oldest goes");
+        check(disk.fit().empty() && disk.size() == 2, "fit: at the slots nothing goes (make_room frees one for a write)");
+        ConversationDiskIndex budget(8, 250);
+        budget.add(entry("a", {1}, {}, 100));
+        budget.add(entry("b", {2}, {}, 100));
+        budget.add(entry("c", {3}, {}, 100));
+        const auto heavy = budget.fit();
+        check(heavy.size() == 1 && heavy[0] == "a" && budget.bytes() == 200, "fit: over the budget, the oldest goes");
+        ConversationDiskIndex exact(8, 200);
+        exact.add(entry("a", {1}, {}, 100));
+        exact.add(entry("b", {2}, {}, 100));
+        check(exact.fit().empty(), "fit: bytes equal to the budget fit");
+        ConversationDiskIndex none(0, 0);
+        none.add(entry("a", {1}));
+        check(none.fit().size() == 1 && none.size() == 0, "fit: no slot, no entry");
+    }
+    {   // the names a start sorts
+        using N = ConversationDiskName;
+        check(conversation_disk_name("strata-conv-1762990000-3.session") == N::park, "name: a park");
+        check(conversation_disk_name(".strata-conv-1762990000-3.session.0123456789abcdef.tmp") == N::temporary,
+              "name: a write that did not finish");
+        check(conversation_disk_name("strata-conv-1762990000-3.session.bak") == N::other, "name: another end");
+        check(conversation_disk_name("strata-conv-1-2.archive") == N::other, "name: another end of the park end's length");
+        check(conversation_disk_name("strata-conv-1-2") == N::other, "name: no end");
+        check(conversation_disk_name("strata-conv-x-3.session") == N::other, "name: no digits");
+        check(conversation_disk_name("strata-conv-17-.session") == N::other, "name: no serial");
+        check(conversation_disk_name("strata-conv-17.session") == N::other, "name: no dash");
+        check(conversation_disk_name("strata-conv-17-3-4.session") == N::other, "name: two dashes");
+        check(conversation_disk_name("my-notes.txt") == N::foreign, "name: not the tier's");
+        check(conversation_disk_name(".strata-conv-x") == N::foreign, "name: a dot name that is no temporary");
+    }
     std::printf("conversation_disk_test: %d checks passed\n", checks);
 }

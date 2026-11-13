@@ -2335,6 +2335,37 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h = 1469598103934665603ull) 
     return h;
 }
 
+#if defined(__linux__)
+extern char** environ;
+#endif
+// STRATA_CONV_DISK_KEEP: what a kept park is bound to besides the session identity (session_keep_identity): this
+// binary's content, the environment and the arguments, as the process has them.
+static bool keep_run_inputs(strata::core::SessionRunInputs& run, std::string& why) {
+#if defined(__linux__)
+    std::error_code ec;
+    const uintmax_t exe = std::filesystem::file_size("/proc/self/exe", ec);
+    // one blocking read of the whole binary, announced to the watchdog before it starts
+    strata::core::progress_allow(strata::core::session_phase_limit_s(ec ? (1ull << 30) : (uint64_t) exe));
+    if (!strata::core::session_file_digest("/proc/self/exe", run.build, why)) {
+        why = "the engine binary: " + why;
+        return false;
+    }
+    std::ifstream f("/proc/self/cmdline", std::ios::binary);
+    if (!f) {
+        why = "cannot read /proc/self/cmdline";
+        return false;
+    }
+    run.args = strata::core::session_cmdline_args(
+        std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()));
+    for (char** e = environ; e != nullptr && *e != nullptr; ++e) run.environment.emplace_back(*e);
+    return true;
+#else
+    (void) run;
+    why = "kept parks need /proc/self (Linux)";
+    return false;
+#endif
+}
+
 using ConvStateSizes = strata::core::ConversationStateSizes;
 
 ConvStateSizes conv_state_sizes(const strata::core::ModelGeometry& g, const strata::core::SessionState& ss) {
@@ -13191,7 +13222,8 @@ int main(int argc, char** argv) {
         //     its pool into the file, so the park copies only the running state and the deepest checkpoint, and a
         //     parked conversation holds no RAM.
         // A restore holds the read image in RAM until it is on the card.  The folder's session files of an earlier run
-        // go at the start: the folder is this engine's.  STRATA_CONV_DISK_SLOTS caps the files (4),
+        // go at the start (STRATA_CONV_DISK_KEEP=1 keeps those of the same identity: below): the folder is this
+        // engine's.  STRATA_CONV_DISK_SLOTS caps the files (4),
         // STRATA_CONV_DISK_MIB their bytes (0: no cap), STRATA_CONV_DISK_SYNC=0 skips the flush.  It works only where a
         // session file does (no layer split, --peer-device or --batch).  Without --mtp a file, like a RAM park, holds
         // no draft K/V (DFlash2 keeps none).
@@ -13227,12 +13259,25 @@ int main(int argc, char** argv) {
         const std::string disk_stem = "strata-conv-" + std::to_string((long long) std::time(nullptr)) + "-";
         uint64_t disk_serial = 0;
         bool disk_on = false;
+        // STRATA_CONV_DISK_KEEP=1: parks outlive the engine.  At start the parks of this run's identity are indexed
+        // back (session_file_index: the lists, no K/V) and the others removed.  At QUIT the conversation on the card
+        // is parked too.  The identity of a kept park also binds the build, the STRATA_* variables and the arguments
+        // (session_keep_identity).  Off (the default): every strata-conv-* file is removed at start, as before.
+        bool disk_keep = env_u64("STRATA_CONV_DISK_KEEP", 0) != 0;
         auto disk_remove = [](const std::vector<std::string>& paths) {
             for (const std::string& p : paths) {
                 std::error_code ec;
                 std::filesystem::remove(p, ec);
             }
             return paths.size();
+        };
+        // A new park's name.  A name an earlier run's park holds (STRATA_CONV_DISK_KEEP) is never reused.
+        auto disk_next_path = [&] {
+            std::string p;
+            std::error_code ec;
+            do p = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
+            while (std::filesystem::exists(p, ec));
+            return p;
         };
         if (!disk_dir.empty()) {
             std::string why = !stages.empty() || multi_gpu ? "a layer split"
@@ -13243,8 +13288,15 @@ int main(int argc, char** argv) {
                                                           : "";
             std::error_code ec;
             if (why.empty() && !std::filesystem::create_directories(disk_dir, ec) && ec) why = ec.message();
+#if !defined(__linux__)
+            if (why.empty() && disk_keep) {
+                std::fprintf(stderr, "strata serve: conversation disk: STRATA_CONV_DISK_KEEP needs /proc/self (Linux); "
+                                     "parks do not outlive this run\n");
+                disk_keep = false;
+            }
+#endif
             size_t stale = 0;
-            if (why.empty())
+            if (why.empty() && !disk_keep)
                 for (const auto& f : std::filesystem::directory_iterator(disk_dir, ec)) {
                     const std::string name = f.path().filename().string();
                     if (name.rfind("strata-conv-", 0) == 0 && f.is_regular_file(ec))
@@ -13253,12 +13305,13 @@ int main(int argc, char** argv) {
             disk_on = why.empty();
             if (disk_on)
                 std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s, %s (up to %zu files%s, "
-                                     "flush %s, a kept copy's tail up to %lld tokens, replies asked from %lld); %zu files of an "
-                                     "earlier run removed\n",
+                                     "flush %s, a kept copy's tail up to %lld tokens, replies asked from %lld); %s\n",
                              disk_dir.c_str(),
                              conversations.enabled() ? "the RAM cache's second tier" : "straight from the card", disk.slots(),
                              env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
-                             disk_sync ? "on" : "off", (long long) disk_tail, (long long) disk_min_reply, stale);
+                             disk_sync ? "on" : "off", (long long) disk_tail, (long long) disk_min_reply,
+                             disk_keep ? "parks kept across runs (STRATA_CONV_DISK_KEEP)"
+                                       : (std::to_string(stale) + " files of an earlier run removed").c_str());
             else
                 std::fprintf(stderr, "strata serve: conversation disk: off (%s); parking stays in RAM\n", why.c_str());
         }
@@ -13272,9 +13325,91 @@ int main(int argc, char** argv) {
                     disk_on = false;
                     return nullptr;
                 }
+                if (disk_keep) {
+                    strata::core::SessionRunInputs run;
+                    if (!keep_run_inputs(run, e)) {
+                        std::fprintf(stderr, "strata serve: conversation disk: off (park identity: %s)\n", e.c_str());
+                        disk_on = false;
+                        return nullptr;
+                    }
+                    const strata::core::SessionRunDigest d = strata::core::session_run_digest(run);
+                    id = strata::core::session_keep_identity(id, d);
+                    // two runs' lines show which part moved when an earlier run's parks were not taken
+                    std::fprintf(stderr, "strata serve: conversation disk: park identity %016llx: build %016llx, %zu STRATA_* "
+                                         "variables %016llx, %zu arguments %016llx\n",
+                                 (unsigned long long) id.config, (unsigned long long) d.build, d.variables,
+                                 (unsigned long long) d.environment, run.args.size(), (unsigned long long) d.args);
+                }
                 disk_id = id;
             }
             return &*disk_id;
+        };
+        // STRATA_CONV_DISK_KEEP: an earlier run's parks of this identity go back in the index, within the slots and
+        // the budget.  Oldest first by the file time: a park writes it, a read sets it.  A park of another identity,
+        // one that does not index, a write that did not finish and any other strata-conv-* file are removed.
+        if (disk_on && disk_keep) {
+            const auto t0 = Clock::now();
+            struct Found {
+                std::filesystem::file_time_type at;
+                std::string path;
+            };
+            std::vector<Found> parks;
+            size_t other = 0, unfinished = 0;
+            std::error_code ec;
+            for (const auto& f : std::filesystem::directory_iterator(disk_dir, ec)) {
+                std::error_code fe;
+                if (!f.is_regular_file(fe)) continue;
+                const std::string path = f.path().string();
+                switch (strata::core::conversation_disk_name(f.path().filename().string())) {
+                    case strata::core::ConversationDiskName::park: parks.push_back({f.last_write_time(fe), path}); break;
+                    case strata::core::ConversationDiskName::temporary: unfinished += disk_remove({path}); break;
+                    case strata::core::ConversationDiskName::other: other += disk_remove({path}); break;
+                    case strata::core::ConversationDiskName::foreign: break;
+                }
+            }
+            std::sort(parks.begin(), parks.end(),
+                      [](const Found& a, const Found& b) { return a.at != b.at ? a.at < b.at : a.path < b.path; });
+            const strata::core::SessionFileIdentity* id = parks.empty() ? nullptr : disk_identity();
+            strata::core::SessionReadLimits limits;
+            std::string why;
+            const bool limits_ok =
+                id != nullptr && strata::core::conversation_session_read_limits(
+                                     limits, ss, g, use_mtp ? &mtp.kv_state() : nullptr, (uint64_t) o.max_context,
+                                     (uint64_t) std::max(o.prompt_cache, 1), why);
+            if (id != nullptr && !limits_ok) why = "this engine's read limits: " + why;
+            size_t foreign_id = 0, unreadable = 0;
+            for (const Found& p : parks) {
+                strata::core::SessionFileIndex x;
+                std::string e = why;
+                if (limits_ok && strata::core::session_file_index(p.path, *id, x, e, limits)) {
+                    strata::core::ConversationDiskEntry entry;
+                    entry.path = p.path;
+                    entry.live = std::move(x.live);
+                    entry.deepest = std::move(x.deepest);
+                    entry.cvec = x.cvec;
+                    entry.bytes = x.bytes;
+                    disk.add(std::move(entry));
+                    continue;
+                }
+                if (e.find("fingerprint differs") != std::string::npos) ++foreign_id; else ++unreadable;
+                disk_remove({p.path});
+                std::fprintf(stderr, "strata serve: conversation disk: removed %s (%s)\n", p.path.c_str(),
+                             e.empty() ? "no park identity" : e.c_str());
+            }
+            const size_t over = disk_remove(disk.fit());
+            std::fprintf(stderr, "strata serve: conversation disk: %zu parks of an earlier run indexed in %.1f ms (%.1f MiB); "
+                                 "removed: %zu over the limits, %zu of another identity, %zu unreadable, %zu other and %zu "
+                                 "unfinished files\n",
+                         disk.size(), std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
+                         disk.bytes() / 1048576.0, over, foreign_id, unreadable, other, unfinished);
+        }
+        // Entry `index` becomes the most recently used.  A kept park's file time says so to the next run.
+        auto disk_touch = [&](size_t index) {
+            if (disk_keep) {
+                std::error_code ec;
+                std::filesystem::last_write_time(disk.at(index).path, std::filesystem::file_time_type::clock::now(), ec);
+            }
+            disk.touch(index);
         };
         // The outgoing conversation to a file: what SAVE writes (the running state, the deepest checkpoint, every K/V
         // layer streamed from its pool).  A failure skips the park, as a RAM park that does not fit does.
@@ -13308,7 +13443,7 @@ int main(int argc, char** argv) {
                 out.imgs = live_imgs;
                 if (const auto c = disk.keeps(out, cvec_cached, disk_tail); c.index != SIZE_MAX) {
                     const std::string kept = disk.at(c.index).path;
-                    disk.touch(c.index);
+                    disk_touch(c.index);
                     std::fprintf(stderr, "strata serve: conversation disk: kept the copy %s (%lld of %zu tokens, a restore "
                                          "reads the tail of %lld again); no write; %s\n", kept.c_str(), (long long) c.tokens,
                                  live.size(), (long long) live.size() - (long long) c.tokens, disk_wear().c_str());
@@ -13327,7 +13462,7 @@ int main(int argc, char** argv) {
                 }
                 const double state_ms = ms();
                 const size_t evicted = disk_remove(disk.make_room(0));   // a free slot; the byte cap after the write
-                const std::string path = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
+                const std::string path = disk_next_path();
                 strata::core::SessionWriteOptions wo;
                 wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
                 wo.durable = disk_sync;
@@ -13404,6 +13539,14 @@ int main(int argc, char** argv) {
                                                                         (uint64_t) o.max_context,
                                                                         (uint64_t) std::max(o.prompt_cache, 1), why))
                     ok = strata::core::session_file_read(e.path, *id, image, bytes, why, limits, &st);
+                // The restore goes on from the tokens the index matched.  A kept park's entry comes from the file's
+                // head (session_file_index), read before this whole-file check: the lists must be the same.
+                const ConvCheckpoint* d = ok ? strata::core::session_deepest_checkpoint(image.checkpoints) : nullptr;
+                if (ok && !(image.live.ids == e.live.ids && image.live.imgs == e.live.imgs && image.cvec == e.cvec &&
+                            (d != nullptr ? d->ids == e.deepest.ids && d->imgs == e.deepest.imgs : e.deepest.ids.empty()))) {
+                    ok = false;
+                    why = "its token lists are not the index entry's";
+                }
             } catch (const std::bad_alloc&) {
                 why = "not enough RAM to read it";
                 ok = false;
@@ -13420,7 +13563,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: conversation disk: read %zu tokens from %s, %.1f MiB in %.1f ms; on disk=%zu "
                                  "(the file stays)\n", image.live.ids.size(), e.path.c_str(), bytes / 1048576.0,
                          std::chrono::duration<double, std::milli>(Clock::now() - t0).count(), disk.size());
-            disk.touch(index);   // (after the line: `e` refers into the index)
+            disk_touch(index);   // (after the line: `e` refers into the index)
             return true;
         };
         // The RAM cache's second tier: an entry evicted from RAM to a file (its deepest checkpoint only, as a park to
@@ -13442,7 +13585,7 @@ int main(int argc, char** argv) {
                 key.imgs = s.live.imgs;
                 if (const auto c = disk.keeps(key, s.cvec, disk_tail); c.index != SIZE_MAX) {
                     const std::string kept = disk.at(c.index).path;
-                    disk.touch(c.index);
+                    disk_touch(c.index);
                     std::fprintf(stderr, "strata serve: conversation disk: kept the copy %s for an entry evicted from RAM "
                                          "(%lld of %zu tokens, a restore reads the tail of %lld again); no write; %s\n",
                                  kept.c_str(), (long long) c.tokens, key.ids.size(),
@@ -13451,7 +13594,7 @@ int main(int argc, char** argv) {
                 }
                 const size_t dropped = disk_remove(disk.drop_superseded(key, s.cvec));
                 const size_t evicted = disk_remove(disk.make_room(0));
-                const std::string path = disk_dir + "/" + disk_stem + std::to_string(++disk_serial) + ".session";
+                const std::string path = disk_next_path();
                 strata::core::SessionWriteOptions wo;
                 wo.min_free_bytes = (uint64_t) o.session_min_free_mib << 20;
                 wo.durable = disk_sync;
@@ -21288,6 +21431,10 @@ int main(int argc, char** argv) {
             }
         }
         save_profile("exit");   // #477: QUIT, or the server closed stdin
+        // STRATA_CONV_DISK_KEEP: the conversation on the card is parked as well, so the next run goes on from it.  A
+        // park's own gates apply (its size, the reply its last request asked, a copy that already covers it).
+        if (disk_on && disk_keep && !park_to_disk())
+            std::fprintf(stderr, "strata serve: conversation disk: no park at exit (%s)\n", err.c_str());
 #if defined(STRATA_GPU_METAL)
         // the stdin reader (detached above) may still take in_mu when the server closes the pipe after QUIT; on macOS
         // locking that mutex once this scope has destroyed it throws (the engine ended with an abort): end here

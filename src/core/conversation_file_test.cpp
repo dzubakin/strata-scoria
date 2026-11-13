@@ -769,6 +769,200 @@ int main() {
     }
 #endif
 
+    // ---- the index of a parked file (STRATA_CONV_DISK_KEEP): the lists without the state or the K/V.  A small image
+    // (the golden one's 17 MiB K buffer cut to 4 KiB): every case below writes a copy of it
+    SavedConversation small = sample();
+    small.kv[0].k = pattern(4096, 0);
+    const fs::path sgood = dir / "index-good.bin";
+    check(session_file_write(sgood.string(), small, id, written, error), "index: write the small image");
+    const std::vector<char> simage = slurp(sgood);
+    {
+        SessionFileIndex x;
+        check(session_file_index(sgood.string(), id, x, error), "index: a good file");
+        check(x.live.ids == original.live.ids && x.live.imgs == original.live.imgs, "index: the live lists");
+        check(x.deepest.ids == original.checkpoints[1].ids && x.deepest.imgs == original.checkpoints[1].imgs,
+              "index: the deepest checkpoint's lists (the longer of two)");
+        check(x.live.gdn.empty() && x.deepest.gdn.empty() && x.live.used == 0, "index: no state array is read");
+        check(x.cvec == original.cvec && x.bytes == fs::file_size(sgood), "index: the steering flag and the size");
+        SavedConversation one = sample();
+        one.cvec = true;
+        one.checkpoints.clear();
+        const fs::path p = dir / "index-none.bin";
+        check(session_file_write(p.string(), one, id, written, error), "index: write a file without a checkpoint");
+        SessionFileIndex y;
+        check(session_file_index(p.string(), id, y, error) && y.deepest.ids.empty() && y.cvec, "index: no checkpoint");
+    }
+    auto index_rejects = [&](const fs::path& p, const SessionFileIdentity& with, const char* expect,
+                             const SessionReadLimits& limits = {}) {
+        SessionFileIndex x;
+        x.live.ids = {7};
+        std::string e;
+        const bool ok = session_file_index(p.string(), with, x, e, limits);
+        if (!ok && expect && e.find(expect) == std::string::npos) {
+            std::fprintf(stderr, "  unexpected index error text: %s (wanted %s)\n", e.c_str(), expect);
+            return false;
+        }
+        return !ok && !e.empty() && x.live.ids == std::vector<int32_t>{7};   // `out` unchanged
+    };
+    check(index_rejects(sgood, {id.model ^ 1, id.config}, "model"), "index: another model rejected");
+    check(index_rejects(sgood, {id.model, id.config ^ 1}, "config"), "index: another configuration rejected");
+    for (size_t cut : {size_t(0), size_t(63), size_t(64), size_t(200), simage.size() / 2, simage.size() - 17,
+                       simage.size() - 16, simage.size() - 1}) {
+        const fs::path p = dir / "index-cut.bin";
+        spit(p, std::vector<char>(simage.begin(), simage.begin() + (std::ptrdiff_t) cut));
+        check(index_rejects(p, id, nullptr), "index: a torn (truncated) file rejected");
+    }
+    {
+        auto d = simage; d.push_back('x');
+        const fs::path p = dir / "index-tail.bin"; spit(p, d);
+        check(index_rejects(p, id, "size"), "index: trailing bytes rejected");
+    }
+    {
+        auto d = simage; d[simage.size() - 3] ^= 0x40;
+        const fs::path p = dir / "index-end.bin"; spit(p, d);
+        check(index_rejects(p, id, "end marker"), "index: a broken end marker rejected");
+    }
+    {
+        auto d = simage; d[20] ^= 0x40;
+        const fs::path p = dir / "index-head.bin"; spit(p, d);
+        check(index_rejects(p, id, "header"), "index: a corrupted header rejected");
+    }
+    {
+        // a file the same size, its tail lost (zeros where a power cut left no data): the end marker is gone
+        auto d = simage;
+        std::fill(d.begin() + (std::ptrdiff_t) (d.size() / 2), d.end(), 0);
+        const fs::path p = dir / "index-zero.bin"; spit(p, d);
+        check(index_rejects(p, id, "end marker"), "index: a file whose tail was never written rejected");
+    }
+    {
+        SessionReadLimits l;
+        std::array<int64_t, 18> g{};
+        for (size_t i = 0; i < g.size(); ++i) g[i] = original.geometry[i];
+        g[3] ^= 1;
+        l.geometry = g;
+        check(index_rejects(sgood, id, "geometry", l), "index: another geometry rejected");
+        SessionReadLimits r;
+        r.layer_range = std::make_pair(int64_t(0), int64_t(47));
+        check(index_rejects(sgood, id, "layer range", r), "index: another layer range rejected");
+        SessionReadLimits t;
+        t.max_tokens = 999;
+        check(index_rejects(sgood, id, "limit", t), "index: a conversation over the token limit rejected");
+        SessionReadLimits k;
+        k.max_kv_layers = 2;
+        check(index_rejects(sgood, id, "limit", k), "index: more K/V layers than this engine has rejected");
+        SessionReadLimits b;
+        b.max_kv_bytes = {{UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX},
+                          {UINT64_MAX, 4096, UINT64_MAX, UINT64_MAX, UINT64_MAX}};
+        check(index_rejects(sgood, id, "limit", b), "index: a K/V part over this engine's size rejected");
+        SessionReadLimits s;
+        s.max_state_bytes = {4098, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+        check(index_rejects(sgood, id, "limit", s), "index: a state array over this engine's size rejected");
+    }
+    {
+        // a corrupted count: refused on the bounds, as a read refuses it (the index checks no payload hash)
+        uint64_t n = 0;
+        std::memcpy(&n, simage.data() + 64 + 21 * 8, 8);
+        check(n == original.live.ids.size(), "index: the live ids count sits after the geometry");
+        auto d = simage;
+        uint64_t huge = 0x0fffffffffffffffull; std::memcpy(d.data() + 64 + 21 * 8, &huge, 8);
+        const fs::path p = dir / "index-count.bin"; spit(p, d);
+        check(index_rejects(p, id, "count"), "index: an oversized count rejected");
+        // one live id fewer: every later field one place off, the walk does not end at the payload's end
+        auto e = simage;
+        n -= 1; std::memcpy(e.data() + 64 + 21 * 8, &n, 8);
+        const fs::path q = dir / "index-shift.bin"; spit(q, e);
+        check(index_rejects(q, id, nullptr), "index: a count off by one rejected");
+        // 8 bytes past the last K/V layer, the header's payload size and checksum made to agree
+        auto u = simage;
+        u.insert(u.end() - 16, 8, '\0');
+        uint64_t payload = 0; std::memcpy(&payload, u.data() + 32, 8);
+        payload += 8; std::memcpy(u.data() + 32, &payload, 8);
+        const uint64_t hh = session_hash64(u.data(), 56, 0); std::memcpy(u.data() + 56, &hh, 8);
+        const fs::path r = dir / "index-unparsed.bin"; spit(r, u);
+        check(index_rejects(r, id, "unparsed"), "index: bytes past the last K/V layer rejected");
+    }
+    {
+        // a flipped byte inside the live ids.  The index cannot see it (no payload hash); the full read refuses it.
+        // That is why the restore compares the lists it read with the index entry's
+        auto d = simage; d[64 + 22 * 8 + 4] ^= 0x01;
+        const fs::path p = dir / "index-ids.bin"; spit(p, d);
+        SessionFileIndex x;
+        check(session_file_index(p.string(), id, x, error) && x.live.ids != original.live.ids,
+              "index: a flipped id passes the index with another list");
+        check(rejects(p, id, "checksum"), "index: the full read refuses the flipped id");
+    }
+
+    // ---- the identity of a kept park: the build, the environment and the arguments
+    {
+        check(session_keep_environment({"PATH=/bin", "STRATA_B=2", "STRATA_CONV_DISK_DIR=/d", "STRATA_A=1",
+                                        "XSTRATA_C=3"}) == std::vector<std::string>{"STRATA_A=1", "STRATA_B=2"},
+              "keep: STRATA_* only, without STRATA_CONV_DISK_*, sorted");
+        SessionRunInputs run;
+        run.build = 0xb1;
+        run.environment = {"STRATA_A=1", "PATH=/bin", "STRATA_B=2", "STRATA_CONV_DISK_SLOTS=4"};
+        run.args = {"--serve", "--kv", "q4_0"};
+        const SessionRunDigest d0 = session_run_digest(run);
+        const SessionFileIdentity k0 = session_keep_identity(id, d0);
+        check(d0.variables == 2 && d0.build == 0xb1, "keep: the digest counts the bound variables");
+        check(k0.model == id.model && k0.config != id.config, "keep: the model fingerprint stays, the config one moves");
+        auto moved = [&](SessionRunInputs r) { return session_keep_identity(id, session_run_digest(r)).config != k0.config; };
+        SessionRunInputs r = run; r.build ^= 1;
+        check(moved(r), "keep: another build is another identity");
+        r = run; r.environment[0] = "STRATA_A=0";
+        check(moved(r), "keep: another value of a STRATA_* variable is another identity");
+        r = run; r.environment.push_back("STRATA_KVA=1");
+        check(moved(r), "keep: one more STRATA_* variable is another identity");
+        r = run; r.environment.erase(r.environment.begin() + 2);
+        check(moved(r), "keep: one STRATA_* variable fewer is another identity");
+        r = run; r.args[2] = "f16";
+        check(moved(r), "keep: another argument is another identity");
+        r = run; std::swap(r.args[1], r.args[2]);
+        check(moved(r), "keep: the arguments' order counts");
+        r = run; r.args.push_back("--prefill-head-alias");
+        check(moved(r), "keep: one more argument is another identity");
+        check(session_keep_identity({id.model, id.config ^ 1}, d0).config != k0.config,
+              "keep: another session configuration is another identity");
+        r = run; r.environment[3] = "STRATA_CONV_DISK_SLOTS=8"; r.environment[1] = "PATH=/usr/bin";
+        std::swap(r.environment[0], r.environment[2]);
+        check(!moved(r), "keep: the disk tier's own variables, other variables and the order do not count");
+        // a park written under one identity is not indexed or read under another
+        const fs::path p = dir / "keep.session";
+        check(session_file_write(p.string(), original, k0, written, error), "keep: write under the kept identity");
+        SessionFileIndex x;
+        check(session_file_index(p.string(), k0, x, error), "keep: indexed under the same identity");
+        r = run; r.environment[0] = "STRATA_A=0";
+        const SessionFileIdentity k1 = session_keep_identity(id, session_run_digest(r));
+        check(index_rejects(p, k1, "config"), "keep: not indexed under another run's identity");
+        check(rejects(p, k1, "config"), "keep: not read under another run's identity");
+        check(index_rejects(p, id, "config"), "keep: not indexed under the plain session identity");
+    }
+    {
+        const fs::path a = dir / "digest-a.bin", b = dir / "digest-b.bin";
+        std::vector<char> d(3u << 20, 'q');
+        spit(a, d);
+        spit(b, d);
+        uint64_t da = 0, db = 0;
+        check(session_file_digest(a.string(), da, error) && session_file_digest(b.string(), db, error) && da == db,
+              "digest: the same bytes give the same digest");
+        d[d.size() / 2] ^= 1;
+        spit(b, d);
+        check(session_file_digest(b.string(), db, error) && da != db, "digest: a byte in the middle counts");
+        d[d.size() / 2] ^= 1;
+        d.push_back('q');
+        spit(b, d);
+        check(session_file_digest(b.string(), db, error) && da != db, "digest: the size counts");
+        check(!session_file_digest((dir / "absent.bin").string(), db, error) && !error.empty(), "digest: a missing file");
+    }
+    {
+        using V = std::vector<std::string>;
+        check(session_cmdline_args(std::string("strata\0--serve\0--kv\0q4_0\0", 25)) == V{"--serve", "--kv", "q4_0"},
+              "cmdline: the arguments after the program name");
+        check(session_cmdline_args(std::string("strata\0a\0\0b", 11)) == V{"a", "", "b"},
+              "cmdline: an empty argument kept, a last one without its NUL");
+        check(session_cmdline_args(std::string("strata\0", 7)).empty() && session_cmdline_args("strata").empty() &&
+              session_cmdline_args("").empty(), "cmdline: no argument");
+    }
+
     fs::remove_all(dir);
     std::printf("conversation_file_test: %d checks passed\n", checks);
     return 0;
