@@ -13264,6 +13264,9 @@ int main(int argc, char** argv) {
         // is parked too.  The identity of a kept park also binds the build, the STRATA_* variables and the arguments
         // (session_keep_identity).  Off (the default): every strata-conv-* file is removed at start, as before.
         bool disk_keep = env_u64("STRATA_CONV_DISK_KEEP", 0) != 0;
+        // STRATA_CONV_DISK_BENCH=1, with KEEP: the bench allowlist (session_bench_flags, session_bench_variables) leaves
+        // the park identity, so a bench arm reads back its reference row's park.  A bench park is never a plain one.
+        const bool disk_bench = env_u64("STRATA_CONV_DISK_BENCH", 0) != 0;
         auto disk_remove = [](const std::vector<std::string>& paths) {
             for (const std::string& p : paths) {
                 std::error_code ec;
@@ -13303,15 +13306,18 @@ int main(int argc, char** argv) {
                         stale += disk_remove({f.path().string()});
                 }
             disk_on = why.empty();
+            const std::string disk_mode =
+                !disk_keep ? std::to_string(stale) + " files of an earlier run removed" +
+                                 (disk_bench ? "; STRATA_CONV_DISK_BENCH needs STRATA_CONV_DISK_KEEP=1: ignored" : "")
+                : disk_bench ? "parks kept across runs, the bench identity (STRATA_CONV_DISK_BENCH)"
+                             : "parks kept across runs (STRATA_CONV_DISK_KEEP)";
             if (disk_on)
                 std::fprintf(stderr, "strata serve: conversation disk: parked conversations go to %s, %s (up to %zu files%s, "
                                      "flush %s, a kept copy's tail up to %lld tokens, replies asked from %lld); %s\n",
                              disk_dir.c_str(),
                              conversations.enabled() ? "the RAM cache's second tier" : "straight from the card", disk.slots(),
                              env_u64("STRATA_CONV_DISK_MIB", 0) ? (", " + std::to_string(env_u64("STRATA_CONV_DISK_MIB", 0)) + " MiB").c_str() : "",
-                             disk_sync ? "on" : "off", (long long) disk_tail, (long long) disk_min_reply,
-                             disk_keep ? "parks kept across runs (STRATA_CONV_DISK_KEEP)"
-                                       : (std::to_string(stale) + " files of an earlier run removed").c_str());
+                             disk_sync ? "on" : "off", (long long) disk_tail, (long long) disk_min_reply, disk_mode.c_str());
             else
                 std::fprintf(stderr, "strata serve: conversation disk: off (%s); parking stays in RAM\n", why.c_str());
         }
@@ -13332,13 +13338,17 @@ int main(int argc, char** argv) {
                         disk_on = false;
                         return nullptr;
                     }
+                    run.bench = disk_bench;
                     const strata::core::SessionRunDigest d = strata::core::session_run_digest(run);
                     id = strata::core::session_keep_identity(id, d);
+                    std::string left;   // bench: what the identity left out
+                    for (const std::string& k : d.ignored) left += (left.empty() ? "" : ", ") + k;
+                    if (d.bench) left = "; bench, left out: " + (left.empty() ? std::string("none") : left);
                     // two runs' lines show which part moved when an earlier run's parks were not taken
                     std::fprintf(stderr, "strata serve: conversation disk: park identity %016llx: build %016llx, %zu STRATA_* "
-                                         "variables %016llx, %zu arguments %016llx\n",
+                                         "variables %016llx, %zu arguments %016llx%s\n",
                                  (unsigned long long) id.config, (unsigned long long) d.build, d.variables,
-                                 (unsigned long long) d.environment, run.args.size(), (unsigned long long) d.args);
+                                 (unsigned long long) d.environment, run.args.size(), (unsigned long long) d.args, left.c_str());
                 }
                 disk_id = id;
             }

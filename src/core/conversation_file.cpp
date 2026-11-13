@@ -1384,11 +1384,50 @@ bool session_file_index(const std::string& path, const SessionFileIdentity& id, 
     return ok;
 }
 
-std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment) {
+// The bench allowlist: knobs that only move experts between VRAM, RAM and the CPU pool in the decode drive and the
+// adaptive tier.  Neither the prompt path (src/prefill) nor the session configuration reads them.  Left out on
+// purpose:
+//   --vram-reserve-mib                  sizes the VRAM the prompt read gets.
+//   STRATA_ROUTE_TAIL_SKIP              skips missed experts (lossy).
+//   --float-extras, STRATA_EXPERT_MASK, STRATA_FLOAT_BASE   set the router's expert mask.
+//   --kv, --kv-resident, --prefill-head-alias, STRATA_KVA   change the K/V or the prompt read.
+const std::vector<std::string>& session_bench_flags() {
+    static const std::vector<std::string> flags = {"--adapt-async", "--adapt-decay", "--adapt-swaps", "--pcie-frac"};
+    return flags;
+}
+
+const std::vector<std::string>& session_bench_variables() {
+    static const std::vector<std::string> variables = {"STRATA_ADAPT_FETCH"};
+    return variables;
+}
+
+std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment, bool bench,
+                                                  std::vector<std::string>* ignored) {
+    const std::vector<std::string>& allowed = session_bench_variables();
     std::vector<std::string> out;
-    for (const std::string& e : environment)
-        if (e.rfind("STRATA_", 0) == 0 && e.rfind("STRATA_CONV_DISK_", 0) != 0) out.push_back(e);
+    for (const std::string& e : environment) {
+        if (e.rfind("STRATA_", 0) != 0 || e.rfind("STRATA_CONV_DISK_", 0) == 0) continue;
+        if (bench && std::find(allowed.begin(), allowed.end(), e.substr(0, e.find('='))) != allowed.end()) {
+            if (ignored != nullptr) ignored->push_back(e);
+            continue;
+        }
+        out.push_back(e);
+    }
     std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::vector<std::string> session_bench_args(const std::vector<std::string>& args, std::vector<std::string>* ignored) {
+    const std::vector<std::string>& allowed = session_bench_flags();
+    std::vector<std::string> out;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i + 1 < args.size() && std::find(allowed.begin(), allowed.end(), args[i]) != allowed.end()) {
+            if (ignored != nullptr) ignored->push_back(args[i] + " " + args[i + 1]);
+            ++i;
+            continue;
+        }
+        out.push_back(args[i]);
+    }
     return out;
 }
 
@@ -1406,16 +1445,20 @@ std::vector<std::string> session_cmdline_args(const std::string& cmdline) {
 SessionRunDigest session_run_digest(const SessionRunInputs& run) {
     SessionRunDigest d;
     d.build = run.build;
-    const std::vector<std::string> env = session_keep_environment(run.environment);
+    std::vector<std::string> ignored;
+    const std::vector<std::string> env = session_keep_environment(run.environment, run.bench, &ignored);
     SessionIdentityBuilder e(0x656e76);   // "env"
     e.u64("count", env.size());
     for (const std::string& v : env) e.str("var", v);
     d.environment = e.digest();
     d.variables = env.size();
+    const std::vector<std::string> args = run.bench ? session_bench_args(run.args, &ignored) : run.args;
     SessionIdentityBuilder a(0x61726773);   // "args"
-    a.u64("count", run.args.size());
-    for (const std::string& v : run.args) a.str("arg", v);
+    a.u64("count", args.size());
+    for (const std::string& v : args) a.str("arg", v);
     d.args = a.digest();
+    d.bench = run.bench;
+    d.ignored = std::move(ignored);
     return d;
 }
 
@@ -1425,6 +1468,7 @@ SessionFileIdentity session_keep_identity(const SessionFileIdentity& base, const
     b.u64("build", run.build);
     b.u64("environment", run.environment);
     b.u64("args", run.args);
+    if (run.bench) b.u64("bench", 1);
     return {base.model, b.digest()};
 }
 

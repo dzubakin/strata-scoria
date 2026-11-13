@@ -936,6 +936,67 @@ int main() {
         check(rejects(p, k1, "config"), "keep: not read under another run's identity");
         check(index_rejects(p, id, "config"), "keep: not indexed under the plain session identity");
     }
+
+    // ---- STRATA_CONV_DISK_BENCH: the allowlisted knobs leave the identity, every other knob binds
+    {
+        using V = std::vector<std::string>;
+        V ign;
+        check(session_bench_args({"--serve", "--pcie-frac", "0.75", "--kv", "q4_0", "--adapt-swaps", "640"}, &ign) ==
+                      V{"--serve", "--kv", "q4_0"} &&
+                  ign == V{"--pcie-frac 0.75", "--adapt-swaps 640"},
+              "bench: a bench flag leaves with its value");
+        check(session_bench_args({"--serve", "--pcie-frac"}) == V{"--serve", "--pcie-frac"},
+              "bench: a bench flag with no value after it stays");
+        check(session_keep_environment({"STRATA_ADAPT_FETCH=2", "STRATA_ADAPT_FETCH_MIN=3", "STRATA_A=1"}, true) ==
+                  V{"STRATA_A=1", "STRATA_ADAPT_FETCH_MIN=3"},
+              "bench: a bench variable leaves, a longer name stays");
+        check(session_keep_environment({"STRATA_ADAPT_FETCH=2"}).size() == 1, "bench: off, every variable binds");
+        SessionRunInputs b;
+        b.build = 0xb1;
+        b.bench = true;
+        b.environment = {"STRATA_A=1", "STRATA_ADAPT_FETCH=1"};
+        b.args = {"--serve", "--kv", "q4_0", "--pcie-frac", "0.75"};
+        const SessionRunDigest db = session_run_digest(b);
+        check(db.bench && db.variables == 1 && db.ignored == V{"STRATA_ADAPT_FETCH=1", "--pcie-frac 0.75"},
+              "bench: the digest names what it left out");
+        const uint64_t b0 = session_keep_identity(id, db).config;
+        auto of = [&](const SessionRunInputs& r) { return session_keep_identity(id, session_run_digest(r)).config; };
+        SessionRunInputs r = b;
+        r.args = {"--serve", "--adapt-async", "1", "--kv", "q4_0", "--pcie-frac", "0", "--adapt-swaps", "640",
+                  "--adapt-decay", "0.5"};
+        r.environment = {"STRATA_ADAPT_FETCH=2", "STRATA_A=1"};
+        check(of(r) == b0, "bench: the bench knobs do not count");
+        for (const std::string& f : session_bench_flags()) {
+            r = b;
+            r.args.insert(r.args.begin() + 1, {f, "7"});
+            check(of(r) == b0, ("bench: " + f + " does not count").c_str());
+        }
+        for (const char* f : {"--vram-reserve-mib", "--float-extras", "--kv-resident", "--prefill-head-alias",
+                              "--adapt-every", "--expert-cache"}) {
+            r = b;
+            r.args.insert(r.args.begin() + 1, {f, "7"});
+            check(of(r) != b0, (std::string("bench: ") + f + " binds").c_str());
+        }
+        for (const char* v : {"STRATA_ROUTE_TAIL_SKIP=2", "STRATA_EXPERT_MASK=/m", "STRATA_FLOAT_BASE=/b", "STRATA_KVA=1",
+                              "STRATA_ADAPT_FETCH_MIN=3"}) {
+            r = b;
+            r.environment.push_back(v);
+            check(of(r) != b0, (std::string("bench: ") + v + " binds").c_str());
+        }
+        r = b; r.args[2] = "f16";
+        check(of(r) != b0, "bench: another --kv binds");
+        r = b; r.build ^= 1;
+        check(of(r) != b0, "bench: another build binds");
+        r = b; r.args[4] = "0.5"; r.args[3] = "--vram-reserve-mib";
+        check(of(r) != b0, "bench: a denied flag binds where a bench flag stood");
+        SessionRunInputs plain = b;
+        plain.bench = false;
+        plain.environment = {"STRATA_A=1"};
+        plain.args = {"--serve", "--kv", "q4_0"};
+        check(of(plain) != b0, "bench: a bench park is never a plain kept park");
+        plain.bench = true;
+        check(of(plain) == b0, "bench: without the bench knobs, the same bench identity");
+    }
     {
         const fs::path a = dir / "digest-a.bin", b = dir / "digest-b.bin";
         std::vector<char> d(3u << 20, 'q');

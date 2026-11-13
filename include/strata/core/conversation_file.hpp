@@ -262,16 +262,29 @@ struct SessionRunInputs {
     uint64_t build = 0;
     std::vector<std::string> environment;   // "NAME=value", every variable of the process (filtered here)
     std::vector<std::string> args;          // argv[1..]
+    bool bench = false;                     // STRATA_CONV_DISK_BENCH: the bench allowlist leaves the digests
 };
 // One digest per part, so the start line of two runs shows which part changed.
 struct SessionRunDigest {
     uint64_t build = 0, environment = 0, args = 0;
-    size_t variables = 0;   // how many variables the environment digest covers
+    size_t variables = 0;               // how many variables the environment digest covers
+    bool bench = false;
+    std::vector<std::string> ignored;   // bench: the "NAME=value" variables and "flag value" pairs left out
 };
 SessionRunDigest session_run_digest(const SessionRunInputs& run);
 SessionFileIdentity session_keep_identity(const SessionFileIdentity& base, const SessionRunDigest& run);
-// The variables a kept park is bound to, sorted.
-std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment);
+// The variables a kept park is bound to, sorted.  `bench`: the bench variables leave too, into `ignored`.
+std::vector<std::string> session_keep_environment(const std::vector<std::string>& environment, bool bench = false,
+                                                  std::vector<std::string>* ignored = nullptr);
+// STRATA_CONV_DISK_BENCH (with STRATA_CONV_DISK_KEEP): a bench arm reads back the park of a reference row that differs
+// only in these knobs.  Each flag takes one value.  Every other knob still binds, and a bench park's identity is never
+// a plain kept park's.
+const std::vector<std::string>& session_bench_flags();
+const std::vector<std::string>& session_bench_variables();
+// `args` without the bench flags and their values, each left out as "flag value" into `ignored`.  A bench flag with no
+// value after it stays.
+std::vector<std::string> session_bench_args(const std::vector<std::string>& args,
+                                            std::vector<std::string>* ignored = nullptr);
 // The arguments after the program name in a NUL-separated command line (/proc/self/cmdline), empty ones kept.
 std::vector<std::string> session_cmdline_args(const std::string& cmdline);
 // The content hash of a whole file (the engine binary), read in 16 MiB blocks; links followed.
