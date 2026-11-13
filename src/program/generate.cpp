@@ -2335,9 +2335,6 @@ uint64_t fnv1a(const void* data, size_t n, uint64_t h = 1469598103934665603ull) 
     return h;
 }
 
-#if defined(__linux__)
-extern char** environ;
-#endif
 // STRATA_CONV_DISK_KEEP: what a kept park is bound to besides the session identity (session_keep_identity): this
 // binary's content, the environment and the arguments, as the process has them.
 static bool keep_run_inputs(strata::core::SessionRunInputs& run, std::string& why) {
@@ -2357,7 +2354,8 @@ static bool keep_run_inputs(strata::core::SessionRunInputs& run, std::string& wh
     }
     run.args = strata::core::session_cmdline_args(
         std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()));
-    for (char** e = environ; e != nullptr && *e != nullptr; ++e) run.environment.emplace_back(*e);
+    // ::environ of <unistd.h>: a declaration inside this anonymous namespace names another symbol, undefined at link.
+    for (char** e = ::environ; e != nullptr && *e != nullptr; ++e) run.environment.emplace_back(*e);
     return true;
 #else
     (void) run;
