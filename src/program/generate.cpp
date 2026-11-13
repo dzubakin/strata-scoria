@@ -13348,6 +13348,10 @@ int main(int argc, char** argv) {
         // the budget.  Oldest first by the file time: a park writes it, a read sets it.  A park of another identity,
         // one that does not index, a write that did not finish and any other strata-conv-* file are removed.
         if (disk_on && disk_keep) {
+            // systemd stops the unit with SIGTERM to every process, the engine too.  The park at QUIT needs the engine
+            // alive when the server's QUIT comes; the server kills it if the QUIT hangs.
+            signal(SIGTERM, SIG_IGN);
+            std::fprintf(stderr, "strata serve: conversation disk: SIGTERM ignored, a stop parks through the server's QUIT\n");
             const auto t0 = Clock::now();
             struct Found {
                 std::filesystem::file_time_type at;
