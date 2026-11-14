@@ -22412,6 +22412,10 @@ int main(int argc, char** argv) {
                                drive.d.pcie_experts};
             };
             const DecSnap ds0 = dec_snap();
+            // STRATA_POOL_HOT_PROBE: this request's share of the probe counters
+            const double hp_cold0 = drive.d.probe_cold_ms, hp_hot0 = drive.d.probe_hot_ms, hp_extra0 = drive.d.probe_extra_ms;
+            const int64_t hp_runs0 = drive.d.probe_runs, hp_jobs0 = drive.d.probe_jobs, hp_bytes0 = drive.d.probe_bytes,
+                          hp_diff0 = drive.d.probe_diff_rows;
             double dt_run = 0, dt_commit = 0, dt_draft = 0;
             double dt_adapt_wait = 0, dt_adapt_join = 0;   // the tier's wait before a window / join after the draft (ms, summed)
             const int64_t dt_sw0 = ajob ? a_swapped : adapt_nswaps;
@@ -24067,6 +24071,22 @@ int main(int argc, char** argv) {
                     if (st == 0) std::fprintf(stderr, "strata decode GPU stages (ms/window):%s\n", pr.c_str());   // text as before
                     else std::fprintf(stderr, "strata decode GPU stages, stage %d (ms/window):%s\n", st, pr.c_str());
                 }
+            }
+            if (dec_windows > 0 && drive.d.probe_runs > hp_runs0) {
+                // the decode without the probe's reruns, and what it would take if every CPU run were the hot one
+                // (an upper bound: it assumes the whole CPU run is on the window's critical path)
+                const double w = (double) dec_windows, runs = (double) (drive.d.probe_runs - hp_runs0);
+                const double cold = drive.d.probe_cold_ms - hp_cold0, hot = drive.d.probe_hot_ms - hp_hot0;
+                const double base = decode_ms - (drive.d.probe_extra_ms - hp_extra0), saved = cold - hot;
+                std::fprintf(stderr,
+                             "strata pool hot probe: %lld windows, %.0f runs, %.2f jobs/run, %.2f MB blobs/run; cold %.2f hot %.2f "
+                             "ms/window (saved %.2f = %.1f %% of cold); decode %.2f ms/window without the reruns -> ceiling "
+                             "+%.1f %% decode if every run were hot; %lld rows changed by a rerun\n",
+                             (long long) dec_windows, runs, (double) (drive.d.probe_jobs - hp_jobs0) / runs,
+                             (double) (drive.d.probe_bytes - hp_bytes0) / 1e6 / runs, cold / w, hot / w, saved / w,
+                             cold > 0 ? 100.0 * saved / cold : 0.0, base / w,
+                             base > saved ? 100.0 * saved / (base - saved) : 0.0,
+                             (long long) (drive.d.probe_diff_rows - hp_diff0));
             }
             if (drive.d.fs) std::fprintf(stderr, "strata serve: %s\n", drive.d.fs->report().c_str());
             if (!cancelled) {

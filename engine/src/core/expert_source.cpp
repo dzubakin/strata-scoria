@@ -5694,7 +5694,67 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     int njobs = 0, njobs_all = 0;
     bool first_pass = true;
     uint8_t want = 0;
-    double run_ms_extra = 0, cr_ms = 0;
+    double run_ms_extra = 0, cr_ms = 0, loop_probe_ms = 0;
+    // STRATA_POOL_HOT_PROBE=1 measures the ceiling of an L3 prefetch of the CPU's blobs: each run of the jobs runs again
+    // at once, over the blobs the first run left in the caches.  STRATA_POOL_HOT_PROBE_GROUP=G reruns them G jobs at a
+    // time, each group twice with its second run timed, so a group that fits the L3 is hot even when the layer's whole
+    // set does not.  The jobs write their rows with `=`, so a rerun changes no value (STRATA_POOL_HOT_PROBE_CHECK=1
+    // counts the rows it changed).  The pool's phase counters are put back and the probe's time stays out of `ms_run`,
+    // which PcieAuto reads.  `hot_run_jobs` (jobs o.. o+n) returns the wall ms the probe added.
+    static const int hot_probe = [] { const char* v = std::getenv("STRATA_POOL_HOT_PROBE"); return v ? std::atoi(v) : 0; }();
+    static const int hot_group = [] { const char* v = std::getenv("STRATA_POOL_HOT_PROBE_GROUP"); return v ? std::atoi(v) : 0; }();
+    static const bool hot_check = std::getenv("STRATA_POOL_HOT_PROBE_CHECK") != nullptr;
+    auto hot_run_jobs = [&](int o, int n) -> double {
+        auto run = [&](int j0, int m) {
+            if (native) d.pool->run_split_multi_native(lay.fmt[(size_t) d.layers], d.jobs_multi.data() + o + j0, m, arithmetic);
+            else d.pool->run_split_multi(d.jobs_multi.data() + o + j0, m);
+        };
+        auto ms_since = [](std::chrono::steady_clock::time_point a) {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        };
+        const auto a = std::chrono::steady_clock::now();
+        run(0, n);
+        if (hot_probe <= 0 || n <= 0) return 0.0;
+        const double cold = ms_since(a);
+        const auto b = std::chrono::steady_clock::now();
+        static thread_local std::vector<float> keep;
+        if (hot_check) {
+            keep.clear();
+            for (int jx = 0; jx < n; ++jx)
+                for (int t = 0; t < d.jobs_multi[(size_t) (o + jx)].nt; ++t)
+                    keep.insert(keep.end(), d.jobs_multi[(size_t) (o + jx)].out[t], d.jobs_multi[(size_t) (o + jx)].out[t] + H);
+        }
+        const double gu = d.pool->ms_multi_gu, mq = d.pool->ms_multi_q, md = d.pool->ms_multi_down;
+        const int64_t mb = d.pool->multi_bytes;
+        const int g = hot_group > 0 ? std::min(hot_group, n) : n;
+        double hot = 0;
+        for (int j0 = 0; j0 < n; j0 += g) {
+            const int m = std::min(g, n - j0);
+            if (g < n) run(j0, m);   // the group's own blobs into the caches
+            const auto h0 = std::chrono::steady_clock::now();
+            run(j0, m);
+            hot += ms_since(h0);
+        }
+        d.pool->ms_multi_gu = gu;
+        d.pool->ms_multi_q = mq;
+        d.pool->ms_multi_down = md;
+        d.pool->multi_bytes = mb;
+        if (hot_check) {
+            size_t at = 0;
+            for (int jx = 0; jx < n; ++jx)
+                for (int t = 0; t < d.jobs_multi[(size_t) (o + jx)].nt; ++t, at += (size_t) H)
+                    if (std::memcmp(keep.data() + at, d.jobs_multi[(size_t) (o + jx)].out[t], (size_t) H * sizeof(float)) != 0)
+                        ++d.probe_diff_rows;
+        }
+        d.probe_cold_ms += cold;
+        d.probe_hot_ms += hot;
+        ++d.probe_runs;
+        d.probe_jobs += n;
+        if (native) d.probe_bytes += (int64_t) n * (int64_t) lay.fmt[(size_t) d.layers].bytes;
+        const double extra = ms_since(b);
+        d.probe_extra_ms += extra;
+        return extra;
+    };
     for (;;) {
     for (int64_t t = 0; t < n_tok; ++t)
         for (int64_t j = 0; j < k; ++j) {
@@ -5782,14 +5842,15 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     // 149-cold: run this batch now (the ready experts, then each landed group), then wait for the next landing
     {
         const auto b0 = std::chrono::steady_clock::now();
+        double bprobe = 0;
         if (njobs > 0) {
-            if (native) d.pool->run_split_multi_native(lay.fmt[(size_t) d.layers], d.jobs_multi.data(), njobs, arithmetic);
-            else d.pool->run_split_multi(d.jobs_multi.data(), njobs);
+            bprobe = hot_run_jobs(0, njobs);
             ++d.cold_batches;
         }
         const auto b1 = std::chrono::steady_clock::now();
-        const double bm = std::chrono::duration<double, std::milli>(b1 - b0).count();
+        const double bm = std::chrono::duration<double, std::milli>(b1 - b0).count() - bprobe;
         run_ms_extra += bm;
+        loop_probe_ms += bprobe;
         if (first_pass) { d.ms_cold_cr += bm; cr_ms = bm; }
         else d.ms_cold_cc += bm;
         if (first_pass) d.cold_ready += njobs;
@@ -5863,10 +5924,10 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     const auto c3 = std::chrono::steady_clock::now();
     if (d.plan != nullptr) d.plan->cpu_jobs = njobs;
     pt("run", njobs);
+    double probe_ms = 0;
     auto run_jobs = [&](ExpertJobMulti* jobs, int nj) {
         if (nj <= 0 || npend != 0) return;   // a cold layer's batches ran in the loop above
-        if (native) d.pool->run_split_multi_native(lay.fmt[(size_t) d.layers], jobs, nj, arithmetic);
-        else d.pool->run_split_multi(jobs, nj);
+        probe_ms += hot_run_jobs((int) (jobs - d.jobs_multi.data()), nj);
     };
     const bool stats = heavy && defer_stats_on();   // STRATA_VERIFY_DEFER_CPU_STATS
     const auto r0 = std::chrono::steady_clock::now();
@@ -5923,8 +5984,8 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
     d.ms_plan += ms(c0, c1);
     d.ms_actq += ms(c1, c2);
-    d.ms_jobs += ms(c2, c3);
-    d.ms_run += ms(c3, c4);
+    d.ms_jobs += ms(c2, c3) - loop_probe_ms;
+    d.ms_run += ms(c3, c4) - probe_ms;
     // STRATA_PCIE_ROWS: this layer's CPU part, from its plan to the end of its rows, into the model's scale s
     if (d.pcie_rows.mode != 0 && rows_fetches >= 0 && njobs > 0) {
         int cpu_rows = 0;

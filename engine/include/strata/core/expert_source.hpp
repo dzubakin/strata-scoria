@@ -738,6 +738,11 @@ struct ExpertDispatch {
     int64_t tail_skipped = 0;
     int64_t tail_experts = 0;
     double ms_plan = 0, ms_actq = 0, ms_jobs = 0, ms_run = 0;   ///< verify-window dispatch sections
+    /// STRATA_POOL_HOT_PROBE=1 (`expert_pool_dispatch_multi`): the first run's wall ms, the hot rerun's, all the probe
+    /// added; the probed runs, their jobs and blob bytes; the rows a rerun changed (STRATA_POOL_HOT_PROBE_CHECK=1, must
+    /// stay 0).
+    double probe_cold_ms = 0, probe_hot_ms = 0, probe_extra_ms = 0;
+    int64_t probe_runs = 0, probe_jobs = 0, probe_bytes = 0, probe_diff_rows = 0;
     /// 149-cold STRATA_COLD_OVERLAP: 0 off (the CPU starts once every blob of the layer is read), 1 the blobs that
     /// must be read are read in the background while the pool computes the ready experts, each landed one computed
     /// as it lands; 2 measure only (read everything first, then the ready experts, then the read ones, timed apart).
