@@ -849,6 +849,17 @@ bool qsa_kv_host_ensure(int64_t cells) {
 }
 bool qsa_kv_host_lazy() { return !g_kv_lazy.empty(); }
 
+// Two kinds of kernel read the RoPE table.  The non-native rope and indexer ones (rope_neox_apply,
+// indexer_key_append) read it always, the native ones only under STRATA_ROPE_TABLE=1 (rope_table_set).  Native rope
+// with the native indexer and no opt-in compute their angles in place, so the session neither sizes nor builds the
+// table: 64 MiB of VRAM at 262K cells, which the expert cache (allocated after the session) takes as slots.
+// generate sets the native switches before it allocates the session, and nothing toggles them later; the multi-GPU
+// split walk estimates the session earlier and still counts the table, an overestimate.
+static bool qsa_rope_table_needed() {
+    using namespace strata::kernels;
+    return !(native_rope_enabled() && native_qsa_indexer_enabled()) || rope_table_opted_in();
+}
+
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope, int64_t ring_cells) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
@@ -862,7 +873,7 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
     n += (uint64_t) s.idx_dim * 4;                                             // dead
     n += (uint64_t) p.pooled_rows * s.idx_dim * 4;                             // pooled
     n += 16;                                                                   // block_pos
-    if (with_rope) n += (uint64_t) max_cells * (s.n_rot / 2) * 4 * 2;          // cos + sin tables
+    if (with_rope && qsa_rope_table_needed()) n += (uint64_t) max_cells * (s.n_rot / 2) * 4 * 2;   // cos + sin
     n += strata::kernels::qsa_step_bytes() + 16;                               // counts and aligned attention status
     n += (uint64_t) s.n_head * 4;                                              // pos_dev
     return align_up16(n) + 256;
@@ -963,9 +974,19 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     if (share_rope != nullptr) {
         st.cos_tab = share_rope->cos_tab;
         st.sin_tab = share_rope->sin_tab;
-    } else {
+    } else if (qsa_rope_table_needed()) {
         st.cos_tab = c.take<float>((uint64_t) max_cells * (s.n_rot / 2));
         st.sin_tab = c.take<float>((uint64_t) max_cells * (s.n_rot / 2));
+    } else {   // no reader (qsa_rope_table_needed): the states that borrow it borrow the nulls
+        st.cos_tab = nullptr;
+        st.sin_tab = nullptr;
+        static bool said = false;
+        if (!said) {
+            said = true;
+            std::fprintf(stderr, "strata: RoPE table not built (native rope and indexer, no STRATA_ROPE_TABLE): "
+                                 "%.1f MiB of VRAM left to the expert cache\n",
+                         (double) max_cells * (s.n_rot / 2) * 4 * 2 / 1048576.0);
+        }
     }
     st.step = c.take<int32_t>((uint64_t) strata::kernels::kStepCount);
     st.attention_status = c.take<int32_t>(1);
@@ -1033,7 +1054,7 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     // frequencies in float64 and reproducing that on device means double-precision `pow`/`cos` that need not
     // agree with the host's libm.  A table shorter than the sequence would have the rotation read past it.
     // The process's rope scaling (none by default) is INSIDE the table - the rotation kernels cannot tell.
-    if (share_rope == nullptr) {
+    if (share_rope == nullptr && st.cos_tab != nullptr) {
         std::vector<float> hc((size_t) max_cells * (s.n_rot / 2)), hs((size_t) max_cells * (s.n_rot / 2));
         strata::kernels::build_rope_table((int) s.n_rot, strata::kernels::rope_scaling(), (int) max_cells,
                                           hc.data(), hs.data());
