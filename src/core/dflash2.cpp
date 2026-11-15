@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,7 +54,7 @@ Dflash2Drafter::~Dflash2Drafter() {
     fr(landing_); if (dpend_) cudaFreeHost(dpend_); fr(tag_); fr(d_meta_); fr(xq_); fr(xil_); fr(xqp_); fr(xdp_); fr(xqc_); fr(xdc_); fr(rt_ctx_); fr(rope_inv_);
     for (int l = 0; l < 8; ++l) { fr(kring_[l]); fr(vring_[l]); }
     fr(fcy_); fr(hctx_); fr(kc_); fr(vc_); fr(h_); fr(xn_); fr(xc_); fr(dyn_); fr(q_); fr(qn_); fr(k_); fr(v_); fr(kblk_); fr(ao_); fr(o_);
-    fr(gate_); fr(up_); fr(mlp_); fr(part_); fr(fn_); fr(logits_); fr(topval_); fr(hsel_); fr(toptok_); fr(topscratch_);
+    fr(gate_); fr(up_); fr(mlp_); fr(part_); fr(fn_); fr(logits_); fr(span_out_); fr(topval_); fr(hsel_); fr(toptok_); fr(topscratch_);
     if (!dhead_shared_ && !blob_shared_) { fr(dvocab_); fr(dhead_); }
     if (h_meta_) cudaFreeHost(h_meta_);
     if (h_out_) cudaFreeHost(h_out_);
@@ -378,6 +379,33 @@ bool Dflash2Drafter::bind(const WeightTable& wt, const NativeHead* head, const s
         vram_ += bytes;
         hw = dhead_;
         head_rows = (int64_t) vocab.size();
+    } else if (!vocab.empty() && head_runs()) {
+        spans_ = head_spans(vocab);
+        head_row_bytes_ = row_bytes;
+        std::vector<int32_t> ids;   // the copied spans' vocabulary ids, back to back
+        int64_t widest = 0;
+        for (const HeadSpan& s : spans_) {
+            if (s.row < 0) ids.insert(ids.end(), vocab.begin() + s.pos, vocab.begin() + s.pos + s.len);
+            widest = std::max(widest, s.len);
+        }
+        int32_t* dv = nullptr;
+        const size_t bytes = ids.size() * (size_t) row_bytes;
+        if ((!ids.empty() && (cudaMalloc((void**) &dv, ids.size() * 4) != cudaSuccess || cudaMalloc((void**) &dhead_, bytes) != cudaSuccess)) ||
+            cudaMalloc((void**) &span_out_, (size_t) kDrafts * (size_t) widest * 4) != cudaSuccess) {
+            if (dv) cudaFree(dv);
+            err = "dflash2: the draft head's copied rows do not fit";
+            return false;
+        }
+        if (!ids.empty()) {
+            cudaMemcpy(dv, ids.data(), ids.size() * 4, cudaMemcpyHostToDevice);
+            kernels::gather_rows((const uint8_t*) hw, row_bytes, dv, (int64_t) ids.size(), dhead_, nullptr);
+            cudaDeviceSynchronize();
+            cudaFree(dv);
+        }
+        vram_ += (uint64_t) bytes + (uint64_t) kDrafts * (uint64_t) widest * 4;
+        std::fprintf(stderr, "strata dflash2: STRATA_DF2_HEAD=runs: %zu spans, %lld rows read in place, %zu copied (%.1f MiB, %.1f MiB less than the pruned copy)\n",
+                     spans_.size(), (long long) ((int64_t) vocab.size() - (int64_t) ids.size()), ids.size(), (double) bytes / 1048576.0,
+                     (double) (((int64_t) vocab.size() - (int64_t) ids.size()) * row_bytes) / 1048576.0);
     } else if (!vocab.empty()) {
         int32_t* dv = nullptr;
         if (cudaMalloc((void**) &dv, vocab.size() * 4) != cudaSuccess || cudaMalloc((void**) &dhead_, (size_t) ((int64_t) vocab.size() * row_bytes)) != cudaSuccess) {
@@ -394,8 +422,17 @@ bool Dflash2Drafter::bind(const WeightTable& wt, const NativeHead* head, const s
         head_rows = (int64_t) vocab.size();
     }
     if (!bind_raw(embed, hw, head->type(), head_rows, vocab, err)) return false;
+    point_spans();
+    if (!spans_.empty()) {
+        if (const char* e = std::getenv("STRATA_DF2_HEAD_CHECK"); e && e[0] == '1' && !check_spans(hw, vocab, err)) return false;
+    }
+    int64_t own_rows = n_dvocab_;   // the head rows this drafter holds
+    if (!spans_.empty()) {
+        own_rows = 0;
+        for (const HeadSpan& s : spans_) own_rows += s.row < 0 ? s.len : 0;
+    }
     std::fprintf(stderr, "strata dflash2: %lld-token draft head (%.1f MiB%s), drafter %.0f MiB of VRAM (%s weights)\n", (long long) n_dvocab_,
-                 (double) (n_dvocab_ * row_bytes) / 1048576.0, dhead_shared_ ? ", the MTP drafter's copy, no second one" : "", (double) vram_ / 1048576.0, q4_ ? "Q4_0" : "Q8_0");
+                 (double) (own_rows * row_bytes) / 1048576.0, dhead_shared_ ? ", the MTP drafter's copy, no second one" : "", (double) vram_ / 1048576.0, q4_ ? "Q4_0" : "Q8_0");
     // the pack's selector codebooks as Q4_0 rows (tools/dflash2_pack.py --q4_0-selector; strata_control/drafting.py reads this text from the program to know it can use that pack)
     if (find("candidate_selector.predecessor_codebook").dtype == "q4_0")
         std::fprintf(stderr, "strata dflash2: selector codebooks: Q4_0 rows (about 174 MiB less than bf16)\n");
@@ -519,7 +556,9 @@ bool Dflash2Drafter::record_block(cudaStream_t cs, std::string& err, bool rope) 
             gemm({"candidate_selector.hidden_projection.weight"}, {hsel_}, ndraft_, cs2_, xqp_, xdp_);
             cudaEventRecord(ev_hs_[1], cs2_);
         }
-        if (!skip_part("head")) {
+        if (!skip_part("head") && !spans_.empty()) {
+            run_spans(cs);
+        } else if (!skip_part("head")) {
             // the verify window's head kernel (interleaved activations, rows a warp by the card's table): bitwise native_mmvq's output, so the drafts are the same
             static const bool il_on = [] { const char* e = std::getenv("STRATA_DF2_HEAD_IL"); return !(e && e[0] == '0'); }();
             if (il_on && native_mmvq_il_supported(head_type_, ndraft_, (int) n_dvocab_)) {
@@ -597,7 +636,14 @@ bool Dflash2Drafter::clone_bind(const Dflash2Drafter& parent, std::string& err) 
     const OnDevice on_device(device_);
     embed_ = parent.embed_; head_w_ = parent.head_w_; head_type_ = parent.head_type_; n_dvocab_ = parent.n_dvocab_;
     dvocab_ = parent.dvocab_; dhead_ = parent.dhead_; dhead_shared_ = true;
+    spans_ = parent.spans_; span_w_ = parent.span_w_; head_row_bytes_ = parent.head_row_bytes_;
     ndraft_ = parent.ndraft_;
+    if (!spans_.empty()) {
+        int64_t widest = 0;
+        for (const HeadSpan& s : spans_) widest = std::max(widest, s.len);
+        if (cudaMalloc((void**) &span_out_, (size_t) kDrafts * (size_t) widest * 4) != cudaSuccess) { err = "dflash2: the slot drafter's span logits do not fit"; return false; }
+        vram_ += (uint64_t) kDrafts * (uint64_t) widest * 4;
+    }
     if (cudaMalloc((void**) &logits_, (size_t) kDrafts * (size_t) n_dvocab_ * 4) != cudaSuccess) { err = "dflash2: the slot drafter's draft logits do not fit"; return false; }
     vram_ += (uint64_t) kDrafts * (uint64_t) n_dvocab_ * 4;
     bound_ = true;
@@ -676,13 +722,89 @@ void Dflash2Drafter::set_max_drafts(int n) {
 }
 
 void Dflash2Drafter::retarget_head(const void* head_w) {
-    if (dhead_ != nullptr || head_w == head_w_) return;
+    if ((dhead_ != nullptr && spans_.empty()) || head_w == head_w_) return;
     const OnDevice on_device(device_);
     cudaDeviceSynchronize();
     for (auto& e : exec_)
         if (e) { cudaGraphExecDestroy(e); e = nullptr; }
     graph_taps_ = nullptr;
     head_w_ = head_w;
+    point_spans();
+}
+
+std::vector<Dflash2Drafter::HeadSpan> Dflash2Drafter::head_spans(const std::vector<int32_t>& vocab) {
+    std::vector<HeadSpan> out;
+    const int64_t n = (int64_t) vocab.size();
+    int64_t gap = 0;   // the first draft position not in a span yet
+    for (int64_t s = 0, i = 1; i <= n; ++i) {
+        if (i < n && vocab[i] == vocab[i - 1] + 1) continue;
+        if (i - s >= kHeadRunMin) {
+            if (s > gap) out.push_back({gap, s - gap, -1});
+            out.push_back({s, i - s, vocab[s]});
+            gap = i;
+        }
+        s = i;
+    }
+    if (n > gap) out.push_back({gap, n - gap, -1});
+    return out;
+}
+
+void Dflash2Drafter::point_spans() {
+    span_w_.clear();
+    int64_t copied = 0;
+    for (const HeadSpan& s : spans_) {
+        span_w_.push_back(s.row >= 0 ? (const void*) ((const uint8_t*) head_w_ + s.row * head_row_bytes_) : (const void*) (dhead_ + copied * head_row_bytes_));
+        if (s.row < 0) copied += s.len;
+    }
+}
+
+// one head kernel a span; its logits move into the span's columns of each draft's logits row
+void Dflash2Drafter::run_spans(cudaStream_t cs) {
+    for (size_t i = 0; i < spans_.size(); ++i) {
+        const HeadSpan& s = spans_[i];
+        kernels::native_mmvq(head_type_, span_w_[i], xq_, span_out_, N_, (int) s.len, ndraft_, cs);
+        cudaMemcpy2DAsync(logits_ + s.pos, (size_t) n_dvocab_ * 4, span_out_, (size_t) s.len * 4, (size_t) s.len * 4, (size_t) ndraft_, cudaMemcpyDeviceToDevice, cs);
+    }
+}
+
+// STRATA_DF2_HEAD_CHECK=1: the span head against a full pruned copy once at bind, on a fixed input; prints how many logits differ
+bool Dflash2Drafter::check_spans(const void* head_w, const std::vector<int32_t>& vocab, std::string& err) {
+    const int64_t n = (int64_t) vocab.size();
+    const size_t cells = (size_t) n * (size_t) ndraft_;
+    std::vector<float> hx((size_t) N_ * (size_t) ndraft_);
+    uint32_t r = 12345;
+    for (float& v : hx) { r = r * 1664525u + 1013904223u; v = (float) ((int32_t) (r >> 8) - (1 << 23)) / (float) (1 << 23); }
+    float *dx = nullptr, *ref = nullptr;
+    int32_t* dv = nullptr;
+    uint8_t* full = nullptr;
+    bool ok = cudaMalloc((void**) &dx, hx.size() * 4) == cudaSuccess && cudaMalloc((void**) &ref, cells * 4) == cudaSuccess &&
+              cudaMalloc((void**) &dv, (size_t) n * 4) == cudaSuccess && cudaMalloc((void**) &full, (size_t) n * (size_t) head_row_bytes_) == cudaSuccess;
+    if (ok) try {
+        cudaMemcpy(dx, hx.data(), hx.size() * 4, cudaMemcpyHostToDevice);
+        cudaMemcpy(dv, vocab.data(), (size_t) n * 4, cudaMemcpyHostToDevice);
+        kernels::gather_rows((const uint8_t*) head_w, head_row_bytes_, dv, n, full, nullptr);
+        cudaDeviceSynchronize();
+        kernels::native_quantize_q8_1(dx, xq_, N_, ndraft_, cs_);
+        kernels::native_mmvq(head_type_, full, xq_, ref, N_, (int) n, ndraft_, cs_);
+        run_spans(cs_);
+        ok = cudaStreamSynchronize(cs_) == cudaSuccess;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "strata dflash2: STRATA_DF2_HEAD_CHECK: %s\n", e.what());
+        ok = false;
+    }
+    if (ok) {
+        std::vector<float> a(cells), b(cells);
+        cudaMemcpy(a.data(), ref, cells * 4, cudaMemcpyDeviceToHost);
+        cudaMemcpy(b.data(), logits_, cells * 4, cudaMemcpyDeviceToHost);
+        size_t differ = 0;
+        double worst = 0.0;
+        for (size_t i = 0; i < cells; ++i)
+            if (std::memcmp(&a[i], &b[i], 4) != 0) { ++differ; worst = std::max(worst, (double) std::fabs(a[i] - b[i])); }
+        std::fprintf(stderr, "strata dflash2: STRATA_DF2_HEAD_CHECK: %zu of %zu span-head logits differ from the pruned copy's (max |d| %g)\n", differ, cells, worst);
+    }
+    cudaFree(dx); cudaFree(ref); cudaFree(dv); cudaFree(full);
+    if (!ok) err = "dflash2: STRATA_DF2_HEAD_CHECK could not run";
+    return ok;
 }
 
 bool Dflash2Drafter::prepare(const float* taps, std::string& err) {

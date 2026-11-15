@@ -54,7 +54,15 @@ public:
     bool bind(const WeightTable& wt, const NativeHead* head, const std::string& vocab_file, std::string& err, int head_device = -1);
     /// STRATA_DF2_HEAD=native (CUDA / HIP): bind() ignores the vocabulary file and runs the draft head on the target's whole head (no pruned copy).
     static bool head_native() { const char* e = std::getenv("STRATA_DF2_HEAD"); return e != nullptr && e[0] == 'n'; }
-    /// The whole-head form reads the target head in place. Call it after --prefill-head-alias maps the head again.
+    /// STRATA_DF2_HEAD=runs (CUDA / HIP): the draft head reads its long runs of consecutive vocabulary ids in place from the target head and copies
+    /// only the other rows (about 55 of 213 MiB on Flash-Next). The logits and the drafts stay those of the pruned copy.
+    static bool head_runs() { const char* e = std::getenv("STRATA_DF2_HEAD"); return e != nullptr && e[0] == 'r'; }
+    /// Draft positions [pos, pos + len) over contiguous head rows: the target head's rows from `row`, or copied rows (row < 0).
+    struct HeadSpan { int64_t pos = 0, len = 0, row = -1; };
+    static constexpr int64_t kHeadRunMin = 1024;
+    /// The spans of a draft vocabulary in its order: each run of kHeadRunMin or more consecutive ids in place, each stretch between them copied.
+    static std::vector<HeadSpan> head_spans(const std::vector<int32_t>& vocab);
+    /// The whole-head and the runs forms read the target head in place. Call it after --prefill-head-alias maps the head again.
     /// A moved head drops the round graphs captured over the old address; each round size captures again on its next use.
     void retarget_head(const void* head_w);
     /// DF-05: before bind, the MTP drafter's gathered draft-head rows and vocabulary (device pointers it keeps owning) when they are the same bytes this
@@ -176,6 +184,9 @@ private:
     void gemm(std::initializer_list<const char*> names, std::initializer_list<float*> outs, int ncols, cudaStream_t cs, const uint8_t* xq, const float* xd);
     bool record_context(const float* taps, int n, cudaStream_t cs, std::string& err, bool rope = true);
     bool record_block(cudaStream_t cs, std::string& err, bool rope = true);
+    void point_spans();
+    void run_spans(cudaStream_t cs);
+    bool check_spans(const void* head_w, const std::vector<int32_t>& vocab, std::string& err);
     bool capture(int n, const float* taps, std::string& err);
     bool alloc(std::string& err);
     struct Prof;
@@ -210,6 +221,10 @@ private:
     uint8_t* dhead_ = nullptr;      ///< the draft vocabulary's head rows (owned), or null with head_w_ the whole head
     SharedHead shared_;             ///< offered by the MTP drafter (DF-05)
     bool dhead_shared_ = false;     ///< dhead_ / dvocab_ are the MTP drafter's, not freed here
+    std::vector<HeadSpan> spans_;   ///< STRATA_DF2_HEAD=runs: the head in draft order; dhead_ holds the copied spans back to back
+    std::vector<const void*> span_w_;   ///< each span's first row, in head_w_ or in dhead_
+    float* span_out_ = nullptr;     ///< one span's logits, ndraft_ rows, before they move into logits_
+    int64_t head_row_bytes_ = 0;
     bool bound_ = false;
 
     // device buffers

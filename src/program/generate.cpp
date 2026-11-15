@@ -8050,13 +8050,28 @@ int main(int argc, char** argv) {
     auto df2_head_bytes = [&]() -> int64_t {
         if (df2_expect_share) return 0;   // (its logits are in the 48 MiB the callers add)
         if (strata::core::Dflash2Drafter::head_native()) return (int64_t) 7 * n_vocab * (int64_t) sizeof(float);   // STRATA_DF2_HEAD=native: no pruned copy, the logits of every row
-        if (!df2_solo) return (int64_t) mtp.bind_bytes(native_head.row_bytes(), n_vocab);
+        const bool runs = strata::core::Dflash2Drafter::head_runs();   // STRATA_DF2_HEAD=runs: only the rows outside the long id runs are copied
+        if (!df2_solo && !runs) return (int64_t) mtp.bind_bytes(native_head.row_bytes(), n_vocab);
         int64_t bytes = (int64_t) std::min(o.spec, (int) strata::kernels::kVerifyNarrowT) * n_vocab * (int64_t) sizeof(float);
         if (FILE* f = std::fopen(df2_vocab_path().c_str(), "rb")) {
             std::fseek(f, 0, SEEK_END);
             const long size = std::ftell(f);
+            int64_t rows = size / 4;
+            if (runs && size >= 4 && size % 4 == 0) {
+                std::vector<int32_t> vocab((size_t) rows);
+                std::fseek(f, 0, SEEK_SET);
+                if (std::fread(vocab.data(), 4, vocab.size(), f) == vocab.size()) {
+                    int64_t widest = 0;
+                    rows = 0;
+                    for (const auto& s : strata::core::Dflash2Drafter::head_spans(vocab)) {
+                        rows += s.row < 0 ? s.len : 0;
+                        widest = std::max(widest, s.len);
+                    }
+                    bytes += (int64_t) strata::core::Dflash2Drafter::kDrafts * widest * (int64_t) sizeof(float);
+                }
+            }
             std::fclose(f);
-            if (size >= 4 && size % 4 == 0) bytes += (int64_t) (size / 4) * (int64_t) native_head.row_bytes() + (int64_t) size;
+            if (size >= 4 && size % 4 == 0) bytes += rows * (int64_t) native_head.row_bytes() + (int64_t) size;
         }
         return bytes;
     };
