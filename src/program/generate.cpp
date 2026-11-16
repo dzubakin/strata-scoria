@@ -17491,6 +17491,8 @@ int main(int argc, char** argv) {
 #if defined(STRATA_HAVE_DFLASH2)
                 // STRATA_DF2_HEAD=native: bind() kept the boot address of the head, unloaded right after it
                 if (use_df2) df2.retarget_head(native_head.weights());
+                // the slot drafters copied that boot address in clone_bind
+                for (auto& d : slot_df2) d->retarget_head(native_head.weights());
 #endif
                 std::fprintf(stderr, "strata serve: --prefill-head-alias: output head restored in %.1f ms before decode%s\n",
                              std::chrono::duration<double, std::milli>(Clock::now() - head_t0).count(),

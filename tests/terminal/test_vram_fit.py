@@ -358,6 +358,16 @@ class CudaSpill(unittest.TestCase):
         args, par, note = self.start(8192, user=["--kv-resident", "32768"])
         self.assertEqual(self.flag(args, "--kv-resident"), "32768")
 
+    def test_a_window_changed_by_hand_since_setup_wrote_the_config_is_kept(self):
+        # user_args.capture: an option of "args" that differs from "args_written" was set by hand, the same as one in "user_args"
+        written = self.A + self.MTP
+        hand = list(written)
+        hand[hand.index("--kv-resident") + 1] = "20480"
+        win = lambda cfg, a: self.flag(V.fit_start({"model_name": self.M, **cfg}, list(a), 8192, "cuda")[0], "--kv-resident")
+        self.assertEqual(win({"args": hand, "args_written": written}, hand), "20480")
+        self.assertEqual(win({"args": written, "args_written": written}, written), "8192")    # setup's own window still walks down
+        self.assertEqual(win({"args": hand}, hand), "8192")                                   # no args_written: nothing to compare, the args count as generated
+
     def test_metal_and_unknown_backends_are_not_claimed(self):
         for backend in ("metal", "vulkan", None, ""):
             a = self.A + self.DF2
