@@ -209,6 +209,115 @@ int test_quantize_q8_0_scaled(std::mt19937& rng, cudaStream_t s) {
     return bad;
 }
 
+// STRATA_VERIFY_DEFER_CPU (verify.cpp record_window).  copy_rows_by_weight goes against a CPU reference, bitwise.  A
+// CPU row of weight >= the bound lands in the heavy pass only, a lighter one in the light pass only, a GPU hit row in
+// neither.  Every row a pass leaves out is +0.0.  The destination starts full of NaN, so a stale value fails the case
+// (the fork's 77c2ef52 met non-finite logits from CPU rows read before the pool wrote them).  defer_add_rows goes
+// against a CPU reference of the combine's order and the pending write.  The device's __expf is not expf: a relative
+// bound, not bitwise, and every output finite.
+int test_defer_rows(std::mt19937& rng, cudaStream_t s) {
+    using namespace strata::kernels;
+    int bad = 0;
+    const int64_t width = 2048, k = 10;
+    const int hc = 4;
+    const float heavy = 0.1f;
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    std::uniform_real_distribution<float> ud(0.0f, 0.3f);
+    for (const int n_tok : {1, 3, 7}) {
+        const int64_t rows = n_tok * k;
+        const size_t nf = (size_t) (rows * width);
+        float* h_src = nullptr;
+        float* d_src = nullptr;
+        check(cudaHostAlloc((void**) &h_src, nf * 4, cudaHostAllocMapped), "cudaHostAlloc");
+        check(cudaHostGetDevicePointer((void**) &d_src, h_src, 0), "cudaHostGetDevicePointer");
+        for (size_t i = 0; i < nf; ++i) h_src[i] = nd(rng);
+        std::vector<float> w((size_t) rows);
+        for (float& v : w) v = ud(rng);
+        w[0] = heavy;                               // at the bound: heavy
+        w[2] = std::nextafter(heavy, 0.0f);         // just below it: light
+        std::vector<int32_t> hit;
+        for (int64_t i = 0; i < rows; ++i)
+            if (i != 0 && i != 2 && rng() % 3 == 0) hit.push_back((int32_t) i);
+        std::vector<int32_t> hit_buf = hit;
+        if (hit_buf.empty()) hit_buf.push_back(-1);
+        int32_t* d_hit = dev<int32_t>(hit_buf.size());
+        int32_t* d_count = dev<int32_t>(1);
+        float* d_w = dev<float>(w.size());
+        up(d_hit, hit_buf);
+        up(d_count, std::vector<int32_t>{(int32_t) hit.size()});
+        up(d_w, w);
+        const std::vector<float> nan_fill(nf, std::nanf(""));
+        int took[2] = {0, 0};
+        for (const bool take_heavy : {true, false}) {
+            float* d_dst = dev<float>(nf);
+            up(d_dst, nan_fill);
+            copy_rows_by_weight(d_dst, d_src, rows, width, d_hit, d_count, d_w, heavy, take_heavy, s);
+            check(cudaStreamSynchronize(s), "copy_rows_by_weight");
+            const std::vector<float> g = down(d_dst, nf);
+            for (int64_t r = 0; r < rows; ++r) {
+                const bool is_hit = std::find(hit.begin(), hit.end(), (int32_t) r) != hit.end();
+                const bool take = !is_hit && ((w[(size_t) r] >= heavy) == take_heavy);
+                took[take_heavy ? 0 : 1] += take ? 1 : 0;
+                for (int64_t d = 0; d < width; ++d) {
+                    const float want = take ? h_src[r * width + d] : 0.0f;
+                    if (std::memcmp(&g[(size_t) (r * width + d)], &want, 4) != 0) {
+                        if (bad < 4)
+                            std::fprintf(stderr, "copy_rows_by_weight n_tok %d take_heavy %d row %lld col %lld: %g, want %g\n",
+                                         n_tok, (int) take_heavy, (long long) r, (long long) d,
+                                         (double) g[(size_t) (r * width + d)], (double) want);
+                        ++bad;
+                    }
+                }
+            }
+            (void) cudaFree(d_dst);
+        }
+        if (took[0] + took[1] + (int) hit.size() != (int) rows) ++bad;   // every row in one pass, or a hit
+        // defer_add_rows: parts, weights, the fused read's inject and the residual streams
+        std::vector<float> parts(nf), inj((size_t) n_tok * hc), R0((size_t) n_tok * hc * width);
+        for (float& v : parts) v = nd(rng);
+        for (float& v : inj) v = 2.0f * nd(rng);
+        for (float& v : R0) v = 4.0f * nd(rng);
+        float* d_parts = dev<float>(parts.size());
+        float* d_inj = dev<float>(inj.size());
+        float* d_R = dev<float>(R0.size());
+        up(d_parts, parts);
+        up(d_inj, inj);
+        up(d_R, R0);
+        defer_add_rows(d_parts, d_w, d_inj, d_R, width, (int) k, hc, n_tok, s);
+        check(cudaStreamSynchronize(s), "defer_add_rows");
+        const std::vector<float> g = down(d_R, R0.size());
+        double worst = 0.0;
+        for (int t = 0; t < n_tok; ++t)
+            for (int64_t d = 0; d < width; ++d) {
+                const float* p = parts.data() + (size_t) t * k * width + d;
+                const float* wt = w.data() + (size_t) t * k;
+                float sum = p[0] * wt[0];
+                for (int64_t j = 1; j < k; ++j) sum = std::fmaf(p[j * width], wt[j], sum);
+                for (int c = 0; c < hc; ++c) {
+                    const float gw = 2.0f * (1.0f / (1.0f + std::exp(-(inj[(size_t) (t * hc + c)] / (float) hc))));
+                    const size_t at = ((size_t) t * hc + c) * width + d;
+                    const float want = std::fmaf(sum, gw, R0[at]);
+                    const double err = std::fabs((double) g[at] - (double) want) /
+                                       (std::fabs((double) sum * gw) + std::fabs((double) want) + 1e-30);
+                    worst = std::max(worst, err);
+                    if (!std::isfinite(g[at]) || err > 1e-5) ++bad;
+                }
+            }
+        std::printf("defer rows, %d tokens: heavy %d + light %d + hits %zu rows; defer_add_rows worst relative error %.2e\n",
+                    n_tok, took[0], took[1], hit.size(), worst);
+        (void) cudaFree(d_parts);
+        (void) cudaFree(d_inj);
+        (void) cudaFree(d_R);
+        (void) cudaFree(d_hit);
+        (void) cudaFree(d_count);
+        (void) cudaFree(d_w);
+        (void) cudaFreeHost(h_src);
+    }
+    std::printf("copy_rows_by_weight + defer_add_rows: %s\n",
+                bad ? "MISMATCH" : "each CPU row in one pass, the rest +0.0, the late add within 1e-5 and finite");
+    return bad;
+}
+
 void bench_head_ops(cudaStream_t s) {
     using namespace strata::kernels;
     uint8_t* sa = dev<uint8_t>(argmax_rows_scratch_bytes(8));
@@ -275,6 +384,7 @@ int main(int argc, char** argv) {
     bad += test_argmax(rng, s);
     bad += test_mapped_multi(rng, s);
     bad += test_quantize_q8_0_scaled(rng, s);
+    bad += test_defer_rows(rng, s);
     if (do_bench && bad == 0) bench_head_ops(s);
     (void) cudaStreamDestroy(s);
     std::printf("verify_parity: %s\n", bad ? "FAIL" : "PASS");

@@ -5255,6 +5255,23 @@ namespace {
 // larger k is refused at run time rather than written past them.  128 for the 8-row window (as it was), 256 for 16.
 constexpr int64_t kMaxWindowEntries = strata::kernels::kWindowMaxT <= 8 ? 128 : 256;
 static_assert(strata::kernels::kWindowMaxT * 10 <= kMaxWindowEntries, "a verify window's entries overflow the tables");
+
+// STRATA_VERIFY_DEFER_CPU_STATS=1 (with STRATA_VERIFY_DEFER_CPU=1 or check): the measured share of the BELOW split.
+// It counts the CPU entries of each side of the weight, the jobs of each pass and the pool time of each pass.  A
+// deferred layer can hide the light pass behind the next layer's mixer.  Sums since the start, one line every 2048
+// split layers.
+struct DeferSplitStats {
+    std::atomic<int64_t> layers{0}, unsplit{0}, ent_heavy{0}, ent_light{0}, jobs_heavy{0}, jobs_light{0}, us_heavy{0},
+        us_light{0};
+};
+DeferSplitStats g_defer_stats;
+bool defer_stats_on() {
+    static const bool on = [] {
+        const char* v = std::getenv("STRATA_VERIFY_DEFER_CPU_STATS");
+        return v != nullptr && v[0] == '1';
+    }();
+    return on;
+}
 }  // namespace
 
 namespace {
@@ -5851,9 +5868,39 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         if (native) d.pool->run_split_multi_native(lay.fmt[(size_t) d.layers], jobs, nj, arithmetic);
         else d.pool->run_split_multi(jobs, nj);
     };
+    const bool stats = heavy && defer_stats_on();   // STRATA_VERIFY_DEFER_CPU_STATS
+    const auto r0 = std::chrono::steady_clock::now();
     run_jobs(d.jobs_multi.data(), nfirst);
+    const auto r1 = std::chrono::steady_clock::now();
     if (split) ps->partial(ps->ctx);
     run_jobs(d.jobs_multi.data() + nfirst, njobs - nfirst);
+    if (stats && !split) g_defer_stats.unsplit.fetch_add(1, std::memory_order_relaxed);
+    if (stats && split) {
+        DeferSplitStats& st = g_defer_stats;
+        const auto r2 = std::chrono::steady_clock::now();
+        int64_t eh = 0, el = 0;
+        for (int64_t i = 0; i < n; ++i)
+            if (kind[i] == -1) (ps->weights[i] >= ps->heavy ? eh : el) += 1;
+        st.ent_heavy.fetch_add(eh, std::memory_order_relaxed);
+        st.ent_light.fetch_add(el, std::memory_order_relaxed);
+        st.jobs_heavy.fetch_add(nfirst, std::memory_order_relaxed);
+        st.jobs_light.fetch_add(njobs - nfirst, std::memory_order_relaxed);
+        st.us_heavy.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(r1 - r0).count(),
+                              std::memory_order_relaxed);
+        st.us_light.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(r2 - r1).count(),
+                              std::memory_order_relaxed);
+        if (st.layers.fetch_add(1, std::memory_order_relaxed) % 2048 == 2047) {
+            auto pct = [](int64_t a, int64_t b) { return a + b > 0 ? 100.0 * (double) b / (double) (a + b) : 0.0; };
+            const int64_t Eh = st.ent_heavy.load(), El = st.ent_light.load(), Jh = st.jobs_heavy.load(),
+                          Jl = st.jobs_light.load(), Uh = st.us_heavy.load(), Ul = st.us_light.load();
+            std::fprintf(stderr, "strata verify: STRATA_VERIFY_DEFER_CPU_STATS: %lld split layers, %lld not split; CPU "
+                                 "entries >= %g %lld, below %lld (light %.1f %%); jobs %lld + %lld (light %.1f %%); "
+                                 "pool ms %.1f + %.1f (light %.1f %%)\n",
+                         (long long) st.layers.load(), (long long) st.unsplit.load(), ps->heavy, (long long) Eh,
+                         (long long) El, pct(Eh, El), (long long) Jh, (long long) Jl, pct(Jh, Jl), Uh / 1e3, Ul / 1e3,
+                         pct(Uh, Ul));
+        }
+    }
     if (d.remote_count > 0) {
         static thread_local std::string remote_error;
         for (int r = 0; r < d.remote_count; ++r)
