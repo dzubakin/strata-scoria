@@ -545,11 +545,6 @@ void test_cgroup_memory_budget() {
     CgroupMemoryStat racy{4 * GiB, 1 * GiB, 0, 0, true, 9 * GiB};
     require(cgroup_available_bytes(32 * GiB, racy, bytes) && bytes == 32 * GiB - GiB / 2,
             "a file counter above memory.current escaped the bound");
-    // "file" counts shared memory (the pinned host buffers), which is not reclaimable: 9 GiB of "file", 8 of it
-    // shared memory, leaves 1 GiB of page cache, half of it kept (32 GiB / 64)
-    CgroupMemoryStat pinned_shmem{20 * GiB, 1 * GiB, 0, 0, true, 9 * GiB, 8 * GiB};
-    require(cgroup_available_bytes(32 * GiB, pinned_shmem, bytes) && bytes == 32 * GiB - (20 * GiB - GiB / 2),
-            "shared memory in \"file\" was counted as reclaimable page cache");
 
     const uint64_t max = std::numeric_limits<uint64_t>::max();
     CgroupMemoryStat large_counters{max, max, max - 1, max, true};
@@ -682,18 +677,33 @@ void test_host_memory() {
     put("fs/box/memory.current", std::to_string(16 * GiB) + "\n");
     put("fs/box/memory.stat", "inactive_file " + std::to_string(4 * GiB) + "\nfile_dirty 0\nfile_writeback 0\n");
     require(probe("0::/box\n") && m.available == 36 * GiB - 48 * GiB / 64 && m.cgroup_limit == 48 * GiB, "v2 limit");
-    // 149: with "file" (active + inactive cache) the active part counts too: 12 GiB of cache, 4 GiB anonymous
-    put("fs/box/memory.stat", "file " + std::to_string(12 * GiB) + "\ninactive_file " + std::to_string(4 * GiB) +
-                              "\nfile_dirty 0\nfile_writeback 0\n");
+    // 149: the active page cache counts too: 12 GiB of cache (8 active, 4 inactive), 4 GiB anonymous
+    put("fs/box/memory.stat", "file " + std::to_string(12 * GiB) + "\nactive_file " + std::to_string(8 * GiB) +
+                              "\ninactive_file " + std::to_string(4 * GiB) + "\nfile_dirty 0\nfile_writeback 0\n");
     require(probe("0::/box\n") && m.available == 44 * GiB - 48 * GiB / 64 && m.cgroup_limit == 48 * GiB,
             "v2 limit, the active page cache credited");
-    // 8 GiB of that "file" is shared memory (pinned buffers): only the 4 GiB of page cache is credited, and the room
-    // left in the limit says the same with MemAvailable out of it
+    // 8 GiB of that "file" is shared memory (pinned buffers): only the 4 GiB of page cache is credited (a container's
+    // limit), and the room left in the limit says the same with MemAvailable out of it
     put("fs/box/memory.stat", "file " + std::to_string(12 * GiB) + "\ninactive_file " + std::to_string(4 * GiB) +
                               "\nfile_dirty 0\nfile_writeback 0\nshmem " + std::to_string(8 * GiB) + "\n");
     require(probe("0::/box\n") && m.available == 36 * GiB - 48 * GiB / 64 && m.cgroup_room == m.available &&
                 m.cgroup_limit == 48 * GiB,
             "v2 limit, shared memory not credited, the room reported");
+    // 3 GiB of shmem (a memfd, the KV pool) is in "file" but on the anon lists: it cannot be reclaimed without swap, and an
+    // allocation up to a figure that counted it was OOM-killed in a 24 GiB scope.  Under a container's limit (below
+    // MemTotal) it is not credited; nor are locked pages (the unevictable list)
+    put("fs/box/memory.stat", "file " + std::to_string(15 * GiB) + "\nshmem " + std::to_string(3 * GiB) + "\nactive_file " +
+                              std::to_string(8 * GiB) + "\ninactive_file " + std::to_string(4 * GiB) + "\nunevictable " +
+                              std::to_string(2 * GiB) + "\nfile_dirty 0\nfile_writeback 0\n");
+    put("fs/box/memory.current", std::to_string(19 * GiB) + "\n");
+    require(probe("0::/box\n") && m.available == 41 * GiB - 48 * GiB / 64, "container: shmem and locked pages are not credited");
+    set_env("STRATA_MEM_CREDIT_INACTIVE", "1");
+    require(probe("0::/box\n") && m.available == 44 * GiB - 48 * GiB / 64, "STRATA_MEM_CREDIT_INACTIVE=1: the earlier file credit");
+    set_env("STRATA_MEM_CREDIT_INACTIVE", nullptr);
+    put("meminfo", "MemTotal: 41943040 kB\nMemAvailable: 104857600 kB\n");   // 40 GiB: the 48 GiB limit is not a container's
+    require(probe("0::/box\n") && m.available == 44 * GiB - 48 * GiB / 64, "a limit above MemTotal: the earlier file credit");
+    put("meminfo", "MemTotal: 134217728 kB\nMemAvailable: 104857600 kB\n");
+    put("fs/box/memory.current", std::to_string(16 * GiB) + "\n");
     put("fs/box/memory.stat", "inactive_file " + std::to_string(4 * GiB) + "\nfile_dirty 0\nfile_writeback 0\n");
     put("fs/box/memory.max", "max\n");
     require(probe("0::/box\n") && m.available == 100 * GiB && m.cgroup_limit == ~0ull && m.cgroup_room == ~0ull, "v2 max");
