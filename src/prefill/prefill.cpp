@@ -7896,7 +7896,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
     const int64_t L = g.n_layers;
     // the pack's experts per layer, over the file-scope NE (the full model's 512): a pruned pack (e293kt: 293) has
     // fewer, and its sources and host_res tables are sized and strided by this count - a prefetch to 512 asked the
-    // source for experts it does not hold («could not copy experts 308.. of layer 28», then std::abort)
+    // source for experts it does not hold (the failure: «could not copy experts 308.. of layer 28», then std::abort)
     const int32_t NE = (int32_t) g.n_expert;
     // a layer split's stage (2026-10-24): its layers [LB, LE); a later stage's rows arrive in R_host, written by the
     // stage before it, and a stage before the last writes its final rows into the next stage's R_host, then runs

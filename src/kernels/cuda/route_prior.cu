@@ -159,7 +159,7 @@ __global__ void expert_mask_k(float* logits, int64_t total, int64_t n_expert, Ex
     if (!((row.bits[e >> 5] >> (e & 31)) & 1u)) logits[i] = -1e30f;
 }
 
-// ----  float extras: the live mask.  The host table changes at a window boundary; the device copy is what
+// ---- float extras: the live mask.  The host table changes at a window boundary; the device copy is what
 //      the kernel reads, so a captured graph needs no new capture.
 struct LiveMask {
     bool on = false;

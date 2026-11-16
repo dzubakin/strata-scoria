@@ -1215,7 +1215,7 @@ struct Options {
     /// result) goes through the verify windows, S tokens at a time, instead of the batched prompt path (0 = always
     /// the batched path)
     int64_t short_read = 64;
-    int64_t float_extras = 37;   ///<  --float-extras: slots a layer for the float extras (with STRATA_FLOAT_BASE)
+    int64_t float_extras = 37;   ///< --float-extras: slots a layer for the float extras (with STRATA_FLOAT_BASE)
     bool short_read_set = false;       // --short-read given: the class default (Prefill::short_read_default) does not apply
     bool prefill_head_alias = false;   // lend the native output head's VRAM to prompt buffers between request phases
     /// --pipeline-windows N (--serve, a layer split on exactly two GPUs; opt-in): 1 = a prompt's short reads through
@@ -3679,7 +3679,7 @@ static void exit_if_gpu_fatal(const std::string& err) {
     }
 }
 
-//  float extras: N extras a layer float on top of the base experts of the mask arena (STRATA_FLOAT_BASE,
+// float extras: N extras a layer float on top of the base experts of the mask arena (STRATA_FLOAT_BASE,
 // --float-extras).  The shadow router (route_prior.cu) sums each row's unmasked top-10 weights into a demand table.
 // A round every kRound tokens, at a window boundary, pairs the extras of least demand with the non-routable experts
 // of most demand.  The evicted extra leaves the mask at once.  The arena's I/O thread reads the new one into the
@@ -3687,27 +3687,27 @@ static void exit_if_gpu_fatal(const std::string& err) {
 // STRATA_FLOAT_SWAPS: swaps a 1000 tokens, all layers (default 960, 0 = demand only); STRATA_FLOAT_HALF: the demand's
 // half-life in tokens (256); STRATA_TRACE_FLOAT=1: one line a round.  E7: STRATA_FLOAT_TABLES=<lang>:<file>,... names
 // the language tables; a request's `extras=<lang>` aims the extras at one before its prompt is read (aim()).
-// , the burst fast lane: STRATA_FLOAT_BURST=<delta>,<rounds>,<half>,<capx>[,<pairs>[,<khalf>]] (unset = off,
+// the burst fast lane: STRATA_FLOAT_BURST=<delta>,<rounds>,<half>,<capx>[,<pairs>[,<khalf>]] (unset = off,
 // the rounds as before).  A decode round whose kept share falls below kbar - delta (kbar: an EMA of the decode rounds'
 // kept share, half-life <khalf> tokens, 512) opens a burst: this round and the next <rounds> - 1 decode rounds pair
 // by a short demand Ds (half-life <half> tokens, scaled to D's steady state), the credit grows and caps <capx> times
 // faster, and a layer takes up to <pairs> pairs (16).  A burst swap lifts the new extra's D to the evicted one's, so
 // the slow D does not swap it back once the burst ends.  A prompt read (rows > 4 kRound) ends a burst, opens none and
 // leaves kbar as it is.
-// , the recurring-rare reserve: STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>] (unset = off).  P holds the peak of
+// the recurring-rare reserve: STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>] (unset = off).  P holds the peak of
 // Dd, a decode-only copy of D, and decays with half-life <half> decode tokens (16384).  In each layer, the R
 // evictable extras with the largest kappa P - D score kappa P as eviction candidates.  So an extra that a burst made
 // hot stays through the stretch between bursts.  A newcomer still competes on D.
-//  guard: STRATA_FLOAT_BURST_GUARD=<g> (unset = off).  A burst round scores an eviction candidate by
+// burst guard: STRATA_FLOAT_BURST_GUARD=<g> (unset = off).  A burst round scores an eviction candidate by
 // max(Ds, g D), not by Ds alone.  So a burst evicts only extras that are idle now and cold over the session.  The set
 // that the next request's prompt read needs stays: without it a zh burst evicted the code experts of a later SQL read.
-//  boot prior: STRATA_FLOAT_BOOT_PRIOR=<c> (unset = off).  A boot extra (STRATA_EXPERT_MASK minus the base)
+// boot prior: STRATA_FLOAT_BOOT_PRIOR=<c> (unset = off).  A boot extra (STRATA_EXPERT_MASK minus the base)
 // scores max(score, c) as an eviction candidate; c is in D's units (a steady D is a per-token share x half / ln 2).
 // So the boot set, which holds the rare domains of English text (SQL), leaves only for a newcomer of clear demand.
-//  read aim: STRATA_FLOAT_READ_AIM=<X> (unset = off).  The round of a prompt read (rows > 4 kRound) takes X swaps
+// read aim: STRATA_FLOAT_READ_AIM=<X> (unset = off).  The round of a prompt read (rows > 4 kRound) takes X swaps
 // over the credit and up to 64 pairs a layer.  D is the read's own demand then, so the set moves to the request at
 // once, as an E7 aim does with a table.
-//  session prior: STRATA_FLOAT_PRIOR=<w>[,<half>] (unset = off).  A decode round scores an eviction candidate by
+// session prior: STRATA_FLOAT_PRIOR=<w>[,<half>] (unset = off).  A decode round scores an eviction candidate by
 // max(score, w Dl half / <half>).  Dl is its decode demand with a session half-life (float_prior.hpp).
 struct FloatTier {
     static constexpr int64_t kRound = 16;   // tokens between rounds
@@ -3743,7 +3743,7 @@ struct FloatTier {
     // the boot prior (c, the boot bits L x NE: set by the caller when c > 0) and the read aim's extra swaps
     double bp = 0.0, ra = 0.0;
     std::vector<uint8_t> boot;
-    //  session prior (float_prior.hpp): its weight and half-life, Dl (L x NE, decode rows only)
+    // session prior (float_prior.hpp): its weight and half-life, Dl (L x NE, decode rows only)
     strata::core::FloatPrior prior;
     std::vector<float> Dl;
 
@@ -9026,7 +9026,7 @@ int main(int argc, char** argv) {
             for (int64_t l = 0; l < g.n_layers; ++l)
                 for (int64_t e = 0; e < g.n_expert; ++e)
                     keep[(size_t) (l * g.n_expert + e)] = strata::kernels::expert_mask_allows(l, e) ? 1 : 0;
-            //  float extras: STRATA_FLOAT_BASE names the base experts; every layer gets base + --float-extras
+            // float extras: STRATA_FLOAT_BASE names the base experts; every layer gets base + --float-extras
             // slots.  STRATA_EXPERT_MASK is the boot set: the base and the first extras.
             const char* fb = std::getenv("STRATA_FLOAT_BASE");
             if (fb != nullptr && *fb != '\0' && o.float_extras > 0 && !multi_gpu) {
@@ -9069,7 +9069,7 @@ int main(int argc, char** argv) {
         arena_src.notices_on_stdout = o.serve;   // #5327: the RAM notices also on stdout in --serve mode only
         arena_src.ram_keep_bytes = o.ram_keep;
         // STRATA_ARENA_LIMIT_HEADROOM_GIB: the arena's headroom under a hard limit, apart from the RAM
-        // copy's.  The default 4 GiB caps a 22 GiB group's arena at 18 GiB; the  room check still measures the group.
+        // copy's.  The default 4 GiB caps a 22 GiB group's arena at 18 GiB; the room check still measures the group.
         arena_src.hard_limit_headroom_bytes = [&] {
             const char* v = std::getenv("STRATA_ARENA_LIMIT_HEADROOM_GIB");
             if (v == nullptr || *v == '\0' || !(std::atof(v) >= 0.0)) return ram_fallback_headroom;
@@ -16544,7 +16544,7 @@ int main(int argc, char** argv) {
         const int S_mtp_narrow = o.draft_auto ? std::min(S_mtp_wide, std::max(2, o.draft_mtp_spec)) : S_mtp_wide;
         int S_mtp = S_mtp_wide;   // this request's (set when it starts)
         int S_look = S;   // --draft auto: the widest window a prompt-lookup draft may make for this request (the MTP requests keep the MTP's width, as without DFlash2)
-        //  float extras: a round before a window (FloatTier).  One GPU, and no async adaptive job reads the arena.
+        // float extras: a round before a window (FloatTier).  One GPU, and no async adaptive job reads the arena.
         auto float_round = [&](int64_t pos, std::string& e) -> bool {
             if (!ftier.on() || (ajob && astate != AState::Idle) || multi_gpu || peer.valid() || remote_opt || o.batch != 0)
                 return true;
@@ -18402,7 +18402,7 @@ int main(int argc, char** argv) {
             // a parked conversation holding it stays parked) and a later request that resumes from it does not park the
             // branch it leaves: N queries cost one prefix, not N.  Absent = as before.
             int64_t req_pin = 0;
-            //  extras=<lang>: the request's language (the server's guess from the last human turn).  With
+            // extras=<lang>: the request's language (the server's guess from the last human turn).  With
             // STRATA_FLOAT_TABLES the float extras aim at that table before the prompt is read; an unknown one, or no
             // key, keeps them.
             std::string req_extras;

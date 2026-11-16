@@ -86,7 +86,7 @@ from serve import owner_guard  # noqa: E402
 from serve import launch_identity  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
 from serve import lifeline  # noqa: E402
-from serve import main_first as main_first_hold  # noqa: E402
+from serve import main_first as main_first_hold  # noqa: E402  (local patch)
 from serve.structured import StructuredOutputError, prepare_format, validated_json, extract_json  # noqa: E402
 from serve import responses as responses_api  # noqa: E402
 from serve.responses import ResponsesError, error_body as responses_error_body  # noqa: E402
@@ -5738,8 +5738,7 @@ class Service:
         if why_not:
             print(f"[strata] STRATA_SERVE_EAGER_RESTART=1 is OFF: {why_not}", flush=True)
             return
-        print("[strata] STRATA_SERVE_EAGER_RESTART=1 is ON: a dead engine starts again at once, not with the next request "
-              "", flush=True)
+        print("[strata] STRATA_SERVE_EAGER_RESTART=1 is ON: a dead engine starts again at once, not with the next request", flush=True)
 
         def loop():
             armed = False                               # the engine ran since the last eager decision

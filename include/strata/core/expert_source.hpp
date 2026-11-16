@@ -1407,10 +1407,10 @@ public:
     void set_keep(std::vector<uint8_t> keep) { keep_ = std::move(keep); }
     /// The expert bytes the arena holds: the layout's total, or the kept experts' sum.
     uint64_t arena_bytes() const { return arena_bytes_; }
-    ///  float extras, BEFORE open() and with set_keep: every layer of the mask arena gets `slots` slots.  The
+    /// float extras, BEFORE open() and with set_keep: every layer of the mask arena gets `slots` slots.  The
     /// kept experts fill the first ones; the rest start empty.  open() fails when a layer keeps more than `slots`.
     void set_float_slots(int64_t slots) { float_slots_ = slots; }
-    /// , BEFORE open() and with set_float_slots: let open() size the float arena to a hard memory limit.  When
+    /// BEFORE open() and with set_float_slots: let open() size the float arena to a hard memory limit.  When
     /// the limit, or the room left in it, cannot hold `slots` slots a layer (float_slots_for_limit, ple_residency.hpp),
     /// open() lowers them to the largest count that fits, not below `min_slots`, and drops the boot extras that no
     /// longer fit: in each layer the kept experts with the highest `drop_order` (`layer * n_expert + expert`) go

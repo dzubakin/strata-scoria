@@ -6086,7 +6086,7 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
             return false;
         }
         if (from_gguf && !arena_mmap && shared_arena_file.empty()) {
-            //  (set_float_fit): under a hard limit the float arena takes the slots that the limit and the room left in
+            // set_float_fit: under a hard limit the float arena takes the slots that the limit and the room left in
             // it hold, the base kept; the boot extras that no longer fit leave the table, the coldest first
             float_slots_asked_ = float_slots_;
             if (float_slots_ > 0 && fall_back_when_ram_short && float_order_.size() == keep_.size()) {
@@ -6587,7 +6587,7 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     return true;
 }
 
-//  float extras: one thread reads an expert's three GGUF spans straight into its arena slot.  The slot is
+// float extras: one thread reads an expert's three GGUF spans straight into its arena slot.  The slot is
 // empty while it reads: the masked router never picks the expert, and no reader asks for the slot.
 struct ArenaExpertSource::FloatIo {
     struct Job { FloatRead r; uint8_t* dst; };
