@@ -10,7 +10,7 @@ debugging and are kept in `data/settings-register.json`.
 A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`
 puts it in the model's run configuration.
 
-## Switches you can turn on (272)
+## Switches you can turn on (280)
 
 Off unless you set them. The last column says where each one is described.
 
@@ -41,6 +41,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_CKPT_VRAM_SLOTS` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
 | `STRATA_COLD_OVERLAP` | number | NVIDIA and AMD | [release-notes-0.2.0.md](release-notes-0.2.0.md), [DETAILS.md](DETAILS.md) |
 | `STRATA_COLD_TRACE` | on / off | NVIDIA and AMD | [AMD_HIP.md](AMD_HIP.md) |
+| `STRATA_CONV_DISK_DIR` | on / off | NVIDIA and AMD | [FORK.md](../FORK.md) |
 | `STRATA_COPY_ENGINE` | on / off | Intel Arc | [INTEL.md](INTEL.md) |
 | `STRATA_COPY_HIP_PRIO` | number | NVIDIA and AMD | - |
 | `STRATA_DBG_GDN` | on / off | NVIDIA and AMD | [BATCHING.md](BATCHING.md) |
@@ -53,10 +54,12 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_DUMP_FIRST_LOGITS` | on / off | NVIDIA and AMD, Intel Arc | [DGX_SPARK_LINUX.md](DGX_SPARK_LINUX.md) |
 | `STRATA_DUMP_MOE_INPUT` | text | NVIDIA and AMD | [NVFP4.md](NVFP4.md) |
 | `STRATA_EMBED_VRAM` | on / off | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
+| `STRATA_EOS_MIN` | number | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
 | `STRATA_EXCHANGE_ROTATE` | on / off | NVIDIA and AMD, Intel Arc, CPU | [DETAILS.md](DETAILS.md), [EXCHANGE_ROTATION.md](EXCHANGE_ROTATION.md) |
 | `STRATA_EXPDEC_MINB` | number | NVIDIA and AMD | [EXPERTDEC.md](EXPERTDEC.md) |
 | `STRATA_EXPDEC_MINBLK` | number | NVIDIA and AMD | [EXPERTDEC.md](EXPERTDEC.md) |
 | `STRATA_EXPDEC_RB` | number | NVIDIA and AMD | [EXPERTDEC.md](EXPERTDEC.md) |
+| `STRATA_EXPERT_MASK` | on / off | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
 | `STRATA_EXPERT_NIBBLE` | on / off | NVIDIA and AMD | [release-notes-0.2.7.md](release-notes-0.2.7.md), [OLDER_GPUS.md](OLDER_GPUS.md) |
 | `STRATA_EXPERT_NIBBLE_FMTS` | on / off | NVIDIA and AMD | [OLDER_GPUS.md](OLDER_GPUS.md) |
 | `STRATA_EXPERT_NIBBLE_RECHECK` | on / off | NVIDIA and AMD | [OLDER_GPUS.md](OLDER_GPUS.md) |
@@ -68,6 +71,9 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_FILE_CACHE_OLD_RULE` | on / off | NVIDIA and AMD | [AMD_HIP.md](AMD_HIP.md) |
 | `STRATA_FILE_RELEASE` | on / off | NVIDIA and AMD, Intel Arc | [DETAILS.md](DETAILS.md) |
 | `STRATA_FILL_AHEAD` | number | NVIDIA and AMD, Intel Arc | [DETAILS.md](DETAILS.md) |
+| `STRATA_FLOAT_BASE` | on / off | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
+| `STRATA_FS_RING` | number | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
+| `STRATA_FS_RING_AHEAD` | number | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
 | `STRATA_FS_SLOTS` | text | NVIDIA and AMD | [DETAILS.md](DETAILS.md), [BATCHING.md](BATCHING.md), [OLDER_GPUS.md](OLDER_GPUS.md) |
 | `STRATA_GDN_CHUNK` | number | NVIDIA and AMD | [NVIDIA_V100.md](NVIDIA_V100.md), [GDN_CONTRACT.md](GDN_CONTRACT.md) |
 | `STRATA_GDN_PIPELINE` | number | NVIDIA and AMD, Intel Arc | [GDN_CONTRACT.md](GDN_CONTRACT.md) |
@@ -120,7 +126,9 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_KVA_SUFFIX` | number | NVIDIA and AMD | [KVA.md](KVA.md) |
 | `STRATA_KV_GROW` | on / off | NVIDIA and AMD, Intel Arc | [DETAILS.md](DETAILS.md) |
 | `STRATA_KV_GROW_HOLD` | number | NVIDIA and AMD | - |
+| `STRATA_KV_HOST_LAZY` | on / off | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
 | `STRATA_KV_HOST_REGISTER` | on / off | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
+| `STRATA_KV_HOST_SHRINK` | on / off | NVIDIA and AMD | [BUILD-FORK.md](BUILD-FORK.md), [FORK.md](../FORK.md) |
 | `STRATA_KV_PREFETCH` | number | NVIDIA and AMD, Intel Arc | [KV_PREFETCH.md](KV_PREFETCH.md) |
 | `STRATA_KV_ROT` | on / off | NVIDIA and AMD, Intel Arc | [SPLIT_SERVE.md](SPLIT_SERVE.md), [DETAILS.md](DETAILS.md) |
 | `STRATA_LEND_MIRROR` | number | Intel Arc | [INTEL.md](INTEL.md) |

@@ -36,7 +36,7 @@ SETTINGS_PAGE = "docs/SETTINGS.md"
 
 ENGINE_DIRS = ("src", "include", "metal/src", "sycl/src")
 LAUNCH_PATHS = ("strata_control", "strata_cli", "setup.py", "apps/host/server", "serve")
-DOC_PATHS = ("docs", "README.md", "AGENTS.md")
+DOC_PATHS = ("docs", "README.md", "AGENTS.md", "FORK.md")
 LAUNCH_EXT = (".py", ".mjs", ".js", ".cjs", ".ts")
 SKIP_PARTS = ("node_modules", "/tests/", "/test/", "__pycache__")
 
