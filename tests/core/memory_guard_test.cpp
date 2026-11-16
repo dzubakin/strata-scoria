@@ -473,6 +473,27 @@ int main() {
         check(a.applies && a.room == 0, "usage over the limit: 0");
         a = arena_cgroup_room(48 * GiB, 16 * GiB, "", host, false);
         check(a.applies && a.credit == 0 && a.room == 32 * GiB, "no memory.stat text: no credit");
+        // STRATA_ROOM_CACHE_DIV sets this figure's margin too (limit / div); 0 keeps the default limit / 64
+#ifdef _WIN32
+        _putenv_s("STRATA_ROOM_CACHE_DIV", "256");
+#else
+        setenv("STRATA_ROOM_CACHE_DIV", "256", 1);
+#endif
+        a = arena_cgroup_room(48 * GiB, 16 * GiB, cache, host, false);
+        check(a.applies && a.credit == 12 * GiB - 48 * GiB / 256 && a.room == 44 * GiB - 48 * GiB / 256,
+              "STRATA_ROOM_CACHE_DIV=256: the margin is limit / 256");
+#ifdef _WIN32
+        _putenv_s("STRATA_ROOM_CACHE_DIV", "0");
+#else
+        setenv("STRATA_ROOM_CACHE_DIV", "0", 1);
+#endif
+        a = arena_cgroup_room(48 * GiB, 16 * GiB, cache, host, false);
+        check(a.applies && a.credit == 12 * GiB - 48 * GiB / 64, "STRATA_ROOM_CACHE_DIV=0: the default limit / 64");
+#ifdef _WIN32
+        _putenv_s("STRATA_ROOM_CACHE_DIV", "");
+#else
+        unsetenv("STRATA_ROOM_CACHE_DIV");
+#endif
     }
     // the limit on a parent level, credited from that level's own memory.stat; memory.high below memory.max
     {
