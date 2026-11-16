@@ -14,9 +14,12 @@
 
 namespace strata::core {
 
-/// Note one registered range [begin, begin + bytes).  A range is never dropped: a split at the end of one that is
-/// gone costs one more call and nothing else.
+/// Note one registered range [begin, begin + bytes).
 void note_registered_range(const void* begin, size_t bytes);
+
+/// Forget the range noted at `begin` (unregistered: STRATA_KV_HOST_SHRINK=1, kv_lazy.hpp).  A later registration
+/// there may end inside the old one, and the old end would let one copy span two ranges.
+void forget_registered_range(const void* begin);
 
 /// cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream) in pieces that each stay inside one noted range on
 /// either side.  With no range noted it is the one plain call.  Returns the first error.

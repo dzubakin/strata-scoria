@@ -18063,14 +18063,31 @@ int main(int argc, char** argv) {
             live_ok = false;   // until this request has finished, the session is in between
             // the elastic K/V: the outgoing session is parked and this request rewrites every cell from `resume` on,
             // so cells past this prompt's are no longer anyone's - far more than it needs go back to the cache
+            // STRATA_KV_GROW_HOLD=1 (opt-in): keep the K/V as long as the longest parked conversation; default: trim to this request alone, as 0.1.40
+            static const bool hold_on = [] { const char* v = std::getenv("STRATA_KV_GROW_HOLD"); return v != nullptr && std::atoi(v) != 0; }();
             if (kvg.on) {
                 kv_quiesce();
-                // STRATA_KV_GROW_HOLD=1 (opt-in): keep the K/V as long as the longest parked conversation; default: trim to this request alone, as 0.1.40
-                static const bool hold_on = [] { const char* v = std::getenv("STRATA_KV_GROW_HOLD"); return v != nullptr && std::atoi(v) != 0; }();
                 if (!kvg_trim(n + 256, hold_on ? conversations.longest_tokens() + 256 : 0)) {
                     std::printf("ERR the K/V could not give its VRAM back to the expert cache\n");
                     std::fflush(stdout);
                     return 1;
+                }
+            }
+            // STRATA_KV_HOST_SHRINK=1, the lazy host copy alike: its pinned steps past this prompt's (the hold's) go back
+            // to the RAM.  The copies' list holds every session's, so not with batch slots (other conversations).
+            if (strata::core::qsa_kv_host_shrink_on() && bslot_ss.empty()) {
+                const int64_t keep = std::max<int64_t>(n + 256, hold_on ? conversations.longest_tokens() + 256 : 0);
+                if (strata::core::qsa_kv_host_shrinkable(keep) > 0) {
+                    cudaDeviceSynchronize();   // nothing reads the copies meanwhile: the stages' devices too
+                    for (auto& st : stages) {
+                        const strata::core::OnDevice on(st->dev);
+                        cudaDeviceSynchronize();
+                    }
+                    if (strata::core::qsa_kv_host_shrink(keep) < 0) {
+                        std::printf("ERR the K/V host copy could not be pinned again after a shrink\n");
+                        std::fflush(stdout);
+                        return 1;
+                    }
                 }
             }
             int64_t reread_to = -1;   // STRATA_CKPT_REREAD only: read [0, reread_to) again instead of restoring

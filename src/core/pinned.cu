@@ -1338,6 +1338,11 @@ void note_registered_range(const void* begin, size_t bytes) {
     g_range_any.store(true, std::memory_order_release);
 }
 
+void forget_registered_range(const void* begin) {
+    std::lock_guard<std::mutex> lk(g_range_mu);
+    g_ranges.erase((uintptr_t) begin);
+}
+
 cudaError_t copy_split_async(void* dst, const void* src, size_t bytes, cudaStream_t stream) {
     if (!g_range_any.load(std::memory_order_acquire)) return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
     auto* d = static_cast<uint8_t*>(dst);

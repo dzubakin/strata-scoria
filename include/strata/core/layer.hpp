@@ -310,6 +310,14 @@ uint64_t qsa_kv_host_bytes();
 bool qsa_kv_host_ensure(int64_t cells);
 /// True when a streamed state's host copy is pinned lazily.
 bool qsa_kv_host_lazy();
+/// STRATA_KV_HOST_SHRINK=1 (opt-in) with the lazy copy: a conversation shorter than the pinned copy by two steps or
+/// more gives the steps past its own back (strata/core/kv_lazy.hpp).
+bool qsa_kv_host_shrink_on();
+/// Pinned host bytes a shrink to `cells` would give back (0: none).
+uint64_t qsa_kv_host_shrinkable(int64_t cells);
+/// Gives them back: unregisters, and drops the pages past the kept end (MADV_DONTNEED).  Every device that reads the
+/// copies must be quiet.  Returns the bytes given back; -1: a kept part could not be pinned again (the copy is broken).
+int64_t qsa_kv_host_shrink(int64_t cells);
 /// Plan v0.3 P7: store K/V as INT8 with FP16 scales per 64 values (half the VRAM of FP16). Set before sizing and
 /// initializing the session; default off until gate G-C accepts it.
 void qsa_set_kv_int8(bool enabled);
