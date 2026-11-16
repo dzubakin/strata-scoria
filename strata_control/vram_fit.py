@@ -38,6 +38,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from strata_control import user_args
+
 CHUNK_STEPS = (1024, 512, 256)                   # a smaller prompt chunk, tried after the default one (1024 is the value measured end to end)
 RESERVE_FLOOR_MIB = 100                 # the lowest reserve the engine accepts without complaint (docs/INTEL.md); never raised
 AUTO_CHUNK = 2048                       # what --prefill auto came to on the 8 GB card
@@ -280,8 +282,9 @@ def drafter_of(args: list) -> str:
 def fit_start(cfg: dict, args: list, vram_mib: float | None, backend: str | None) -> tuple[list, int | None, str]:
     """The engine arguments of one start, moved off the GPU where the card is short: (args, parallel, note).  Never the context (--max-context) and never the number of
     requests at once: `parallel` comes back None.  The knobs are the backend's (KNOBS): on CUDA the KV window (--kv-resident); on Arc the prompt chunk and the
-    reserve first.  A value the person set (``user_args``) is kept.  Nothing changes without a single card's memory (several cards, a shared-memory chip: None), on a
-    layer split, or for DeepSeek, which size themselves."""
+    reserve first.  A value the person set is kept: one in ``user_args``, or an option of ``args`` changed by hand since setup wrote ``args_written``
+    (user_args.capture, the rule setup keeps them by).  A config with no ``args_written`` has nothing to compare with, so its ``args`` count as generated.
+    Nothing changes without a single card's memory (several cards, a shared-memory chip: None), on a layer split, or for DeepSeek, which size themselves."""
     n = cfg.get("parallel")
     n = n if isinstance(n, int) and not isinstance(n, bool) and n >= 2 else 0
     if not vram_mib or backend in (None, "", "metal"):
@@ -298,7 +301,7 @@ def fit_start(cfg: dict, args: list, vram_mib: float | None, backend: str | None
     ctx = int(ctx_s) if ctx_s and str(ctx_s).isdigit() else 131072
     reserve_s = flag("--vram-reserve-mib")
     reserve = int(reserve_s) if reserve_s and str(reserve_s).isdigit() else 700      # the engine's default reserve
-    user = [str(a) for a in (cfg.get("user_args") or [])]
+    user = [str(a) for a in user_args.capture(cfg)]
     model = str(cfg.get("model_name") or flag("--native") or "")
     vendor = {"sycl": "intel", "cuda": "cuda", "hip": "hip"}.get(str(backend), "other")
     if not n and ("--batch" in args or "--slots" in args):
