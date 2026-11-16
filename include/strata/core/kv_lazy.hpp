@@ -4,11 +4,13 @@
 // instead of the context.  Each array of the copy is a run of `pages` blocks on a page of its own.  A step is at least
 // 8,192 cells and a whole number of 4 KiB pages in every array, so no page is registered twice and every registration
 // starts on a page.  kv_lazy_pin grows the copy by one registration per array; kv_lazy_shrink (STRATA_KV_HOST_SHRINK=1)
-// gives the registrations past a shorter conversation back and drops their pages, which read zero when pinned again.
+// gives the registrations past a shorter conversation back and maps their pages afresh, so they read zero when pinned
+// again.
 // The register and unregister calls come from the caller (layer.cpp: cudaHostRegister mapped at the host address and
 // noted for the split copies, strata/core/host_ranges.hpp), so the bookkeeping runs without a GPU (kv_lazy_test).
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <functional>
 #include <numeric>
@@ -29,6 +31,7 @@ struct KvLazy {
     std::vector<std::pair<uint8_t*, uint64_t>> arrays;   // each array's start and its bytes per block
     std::vector<int64_t> ends;                           // each registration's end block, in order (the first starts at 0)
     int64_t done = 0, pages = 0, page_cells = 0;         // blocks pinned, blocks in all, cells per block
+    int drop_errno = 0;                                  // the last shrink's drop: 0, or the errno of a range kept
 };
 
 /// Registers [p, p + n) for the GPU (and notes it for the split copies); false: nothing of it stays registered.
@@ -74,28 +77,36 @@ inline int64_t kv_lazy_keep(const KvLazy& l, int64_t cells) {
     return keep + 2 * kv_lazy_step(l) <= l.done ? keep : l.done;
 }
 
-/// The pages of blocks [b, e) of every array go back to the system: an anonymous private mapping reads them as zero
-/// next time.  Only pages no registration holds.
-inline void kv_lazy_drop(const KvLazy& l, int64_t b, int64_t e) {
+/// The pages of blocks [b, e) of every array go back to the system: each range is mapped afresh (anonymous, private),
+/// so it reads zero next time.  Only pages no registration holds.  Not MADV_DONTNEED: HIP (ROCm 7.1) registers a range
+/// as a KFD SVM range and keeps that range after hipHostUnregister, so the driver faults the dropped pages back in
+/// within milliseconds.  A new mapping ends the SVM range.  Returns 0, or the errno of the first range that stays.
+inline int kv_lazy_drop(const KvLazy& l, int64_t b, int64_t e) {
+    int err = 0;
 #ifndef _WIN32
     const uintptr_t pg = (uintptr_t) sysconf(_SC_PAGESIZE);
     for (const auto& a : l.arrays) {
         const uintptr_t lo = ((uintptr_t) (a.first + (uint64_t) b * a.second) + pg - 1) / pg * pg;
         const uintptr_t hi = (uintptr_t) (a.first + (uint64_t) e * a.second) / pg * pg;
-        if (lo < hi) (void) madvise((void*) lo, hi - lo, MADV_DONTNEED);
+        if (lo >= hi) continue;
+        void* m = mmap((void*) lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                       -1, 0);
+        if (m == MAP_FAILED && err == 0) err = errno;
     }
 #else
     (void) l, (void) b, (void) e;
 #endif
+    return err;
 }
 
 /// Gives back the pinned blocks past kv_lazy_keep(cells): the registrations wholly past it are unregistered; the one
 /// that holds the new end is unregistered whole and its head registered again (its bytes stay); then the pages past
-/// the new end are dropped.  Nothing may read or write the copy meanwhile (a quiet device).  Returns the blocks given
-/// back (0: none).  -1: a head could not be registered again; the copy is then pinned to that registration's start
-/// only, and the cells past it are lost to the GPU.
+/// the new end are dropped (kv_lazy_drop; its result in l.drop_errno).  Nothing may read or write the copy meanwhile
+/// (a quiet device).  Returns the blocks given back (0: none).  -1: a head could not be registered again; the copy is
+/// then pinned to that registration's start only, and the cells past it are lost to the GPU.
 inline int64_t kv_lazy_shrink(KvLazy& l, int64_t cells, const KvLazyPin& pin, const KvLazyUnpin& unpin) {
     const int64_t keep = kv_lazy_keep(l, cells), was = l.done;
+    l.drop_errno = 0;
     if (keep >= was) return 0;
     auto start = [&] { return l.ends.size() > 1 ? l.ends[l.ends.size() - 2] : (int64_t) 0; };
     auto unpin_all = [&](int64_t b, int64_t e) {
@@ -115,13 +126,13 @@ inline int64_t kv_lazy_shrink(KvLazy& l, int64_t cells, const KvLazyPin& pin, co
                 unpin(l.arrays[j].first + (uint64_t) b * l.arrays[j].second, (uint64_t) (keep - b) * l.arrays[j].second);
             l.ends.pop_back();
             l.done = b;
-            kv_lazy_drop(l, keep, was);
+            l.drop_errno = kv_lazy_drop(l, keep, was);
             return -1;
         }
         l.ends.back() = keep;
     }
     l.done = keep;
-    kv_lazy_drop(l, keep, was);
+    l.drop_errno = kv_lazy_drop(l, keep, was);
     return was - keep;
 }
 

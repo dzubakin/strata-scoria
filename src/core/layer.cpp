@@ -864,7 +864,11 @@ int64_t qsa_kv_host_shrink(int64_t cells) {
     uint64_t back = 0, pinned = 0;
     for (KvLazy& l : g_kv_lazy) {
         const int64_t was = l.done, keep = strata::core::kv_lazy_keep(l, cells);
-        if (strata::core::kv_lazy_shrink(l, cells, kv_lazy_register, kv_lazy_unregister) < 0) {
+        const int64_t r = strata::core::kv_lazy_shrink(l, cells, kv_lazy_register, kv_lazy_unregister);
+        if (l.drop_errno != 0)   // unpinned, yet its pages stay resident
+            std::fprintf(stderr, "strata: KV streaming: the lazy host copy keeps its RAM past %lld cells: %s\n",
+                         (long long) (keep * l.page_cells), std::strerror(l.drop_errno));
+        if (r < 0) {
             std::fprintf(stderr, "strata: KV streaming: the lazy host copy could not pin its first %lld cells again\n",
                          (long long) (keep * l.page_cells));
             return -1;

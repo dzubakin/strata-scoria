@@ -1,9 +1,10 @@
 // The lazy KV host copy's pins (strata/core/kv_lazy.hpp) on a real reservation, the GPU registration replaced by a
 // ledger.  The ledger refuses a page registered twice, an unregister that is not exactly one earlier registration, and
 // a registration that does not start on a page.  A round trip: pin to 150K cells, fill, shrink to 20K, pin to 100K.
-// The kept bytes stay; the ones past the shrink read zero; the ledger always holds [0, done) of every array exactly.
-// Also: no shrink by less than two steps; never below the first pin; whole registrations go without a pin again; a
-// failed pin undoes its own registrations.  No GPU.   kv_lazy_test
+// The kept bytes stay; the ones past the shrink read zero and leave the RAM; the ledger always holds [0, done) of every
+// array exactly.  Also: no shrink by less than two steps; never below the first pin; whole registrations go without a
+// pin again; a failed pin undoes its own registrations; pages the system holds (mlock) go back all the same; a range
+// that cannot be mapped afresh reports its errno.  No GPU.   kv_lazy_test
 #include "strata/core/kv_lazy.hpp"
 
 #include <sys/mman.h>
@@ -82,6 +83,24 @@ bool bytes_are(const sc::KvLazy& l, int64_t b, int64_t e, bool want) {
     }
     return true;
 }
+// the resident pages of blocks [b, e) of every array (mincore)
+size_t resident(const sc::KvLazy& l, int64_t b, int64_t e) {
+#ifdef __APPLE__
+    using Vec = char;
+#else
+    using Vec = unsigned char;
+#endif
+    size_t n = 0;
+    for (const auto& a : l.arrays) {
+        const uintptr_t lo = ((uintptr_t) (a.first + (uint64_t) b * a.second) + 4095) & ~(uintptr_t) 4095;
+        const uintptr_t hi = (uintptr_t) (a.first + (uint64_t) e * a.second) & ~(uintptr_t) 4095;
+        if (lo >= hi) continue;
+        std::vector<Vec> v((hi - lo) / 4096);
+        if (mincore((void*) lo, hi - lo, v.data()) != 0) return SIZE_MAX;
+        for (const Vec c : v) n += c & 1;
+    }
+    return n;
+}
 void fill(const sc::KvLazy& l, int64_t b, int64_t e) {
     for (size_t i = 0; i < l.arrays.size(); ++i)
         for (uint64_t at = (uint64_t) b * l.arrays[i].second; at < (uint64_t) e * l.arrays[i].second; ++at)
@@ -131,6 +150,7 @@ int main() {
     const int pins0 = g.pins;
     CHECK(sc::kv_lazy_shrink(l, 20000, pin, unpin) == long_end - keep);
     CHECK(l.done == keep && g.pins - pins0 == 3 && ledger_matches(l, g));
+    CHECK(l.drop_errno == 0 && resident(l, keep, long_end) == 0);   // the ones given back left the RAM (a read maps them)
     CHECK(bytes_are(l, 0, keep, true));          // the kept cells keep their bytes
     CHECK(bytes_are(l, keep, long_end, false));  // the ones given back read zero
 
@@ -163,6 +183,40 @@ int main() {
     g.fail_at = g.pins + 2;
     CHECK(sc::kv_lazy_shrink(l, 7 * step * l.page_cells, pin, unpin) == -1);
     CHECK(l.done == 5 * step && ledger_matches(l, g));
+
+    // pages the system holds past the new end: MADV_DONTNEED leaves them (HIP keeps a KFD SVM range after the
+    // unregister and faults them back in; here an mlock refuses it); a new mapping gives them back all the same
+    {
+        sc::KvLazy m = make_copy();
+        CHECK(sc::kv_lazy_pin(m, 150000, pin, unpin));
+        fill(m, 0, m.done);
+        const int64_t end = m.done, cut = sc::kv_lazy_blocks(m, 20000);
+        if (mlock(m.arrays[0].first + (uint64_t) cut * m.arrays[0].second, 1 << 20) != 0) {
+            std::printf("kv_lazy_test: mlock refused (raise ulimit -l): the held pages case is skipped\n");
+        } else {
+            CHECK(sc::kv_lazy_shrink(m, 20000, pin, unpin) == end - cut && m.drop_errno == 0);
+            CHECK(resident(m, cut, end) == 0 && bytes_are(m, 0, cut, true) && bytes_are(m, cut, end, false));
+        }
+    }
+
+    // a range that cannot be mapped afresh (an array past the user address space; nothing reads it): its errno in
+    // drop_errno, the other arrays give their pages back; the next shrink starts with no errno
+    {
+        sc::KvLazy m = make_copy();
+        m.arrays.push_back({(uint8_t*) (uintptr_t) 0xfff0000000000000ull, 4096});
+        CHECK(sc::kv_lazy_pin(m, 150000, pin, unpin));
+        sc::KvLazy real = m;
+        real.arrays.pop_back();
+        fill(real, 0, m.done);
+        const int64_t end = m.done, cut = sc::kv_lazy_blocks(m, 20000);
+        CHECK(sc::kv_lazy_shrink(m, 20000, pin, unpin) == end - cut && m.drop_errno != 0);
+        CHECK(resident(real, cut, end) == 0 && bytes_are(real, cut, end, false));
+        CHECK(sc::kv_lazy_shrink(m, 20000, pin, unpin) == 0 && m.drop_errno == 0);
+        // a head that cannot be pinned again: -1, and the drop's errno all the same
+        CHECK(sc::kv_lazy_pin(m, 150000, pin, unpin));
+        g.fail_at = g.pins;
+        CHECK(sc::kv_lazy_shrink(m, 80000, pin, unpin) == -1 && m.done == cut && m.drop_errno != 0);
+    }
 
     std::printf("kv_lazy_test: %s (%d failures)\n", g_fail == 0 ? "PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
