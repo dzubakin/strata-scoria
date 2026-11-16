@@ -114,8 +114,12 @@ bool NativeHead::load(const std::vector<std::string>& shards, int64_t n_in, int6
         if (status == cudaSuccess && !mapped)
             status = cudaMalloc(&scratch, scratch_bytes);
         strata::platform::advise_willneed(gguf.tensor_data(*tensor), bytes);
-        if (status == cudaSuccess && host == nullptr)
+        if (status == cudaSuccess && host == nullptr && upload_stream_ != nullptr) {
+            status = cudaMemcpyAsync(weights, gguf.tensor_data(*tensor), bytes, cudaMemcpyHostToDevice, (cudaStream_t) upload_stream_);
+            if (status == cudaSuccess) status = cudaStreamSynchronize((cudaStream_t) upload_stream_);
+        } else if (status == cudaSuccess && host == nullptr) {
             status = cudaMemcpy(weights, gguf.tensor_data(*tensor), bytes, cudaMemcpyHostToDevice);
+        }
         if (status != cudaSuccess && mapped) {
             for (int64_t i = 0; i < va_.chunks(); ++i) vmm_chunk_free(va_.unmap(i));
         } else if (status != cudaSuccess) {

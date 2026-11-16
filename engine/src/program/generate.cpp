@@ -786,6 +786,23 @@ bool refill_blocking() {
     return v;
 }
 
+// STRATA_HEAD_BESIDE_REFILL=1 (--prefill-head-alias): the output head comes back while the lent slots' copies run.
+bool head_beside_refill() {
+    static const bool v = [] { const char* e = std::getenv("STRATA_HEAD_BESIDE_REFILL"); return e != nullptr && e[0] == '1'; }();
+    return v;
+}
+
+// The head's upload stream for head_beside_refill: non-blocking, so its copy does not queue behind the refill's copies
+// on the legacy default stream.  nullptr when it cannot be made: the head then copies on the default stream.
+void* head_upload_stream() {
+    static void* const s = [] {
+        cudaStream_t x = nullptr;
+        if (cudaStreamCreateWithFlags(&x, cudaStreamNonBlocking) != cudaSuccess) { (void) cudaGetLastError(); x = nullptr; }
+        return (void*) x;
+    }();
+    return s;
+}
+
 using Clock = std::chrono::steady_clock;
 
 // --pipeline-windows: every STRATA_PIPELINE_* test and tuning variable (THETA, FORCE_MISS, SWITCH, LOG, TRACE, DOOM_SKIP,
@@ -22176,12 +22193,52 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "strata serve: message boundary checkpoint: %lld tokens, %lld tail\n",
                                  (long long) message_at, (long long) (turn_at - message_at));
             }
-            if (!refill(err)) {
-                std::printf("ERR refilling a lent slot failed: %s\n", err.c_str());
-                return 1;
+            // The prompt tail: the lent slots come back, then the output head.  head_beside_refill: the layout goes
+            // first (its cudaFree waits for the whole device, so it would wait for queued copies), then the refill's
+            // copies are queued and the head loads on its own stream beside them.
+            const bool tail_alias = o.prefill_head_alias && !native_head.loaded();
+            const bool beside = tail_alias && head_beside_refill() && !mtp_room_open && alias_draft_room == 0;
+            const auto tail_t0 = Clock::now();
+            auto tail_ms = [&]() { return std::chrono::duration<double, std::milli>(Clock::now() - tail_t0).count(); };
+            double tail_refill_ms = 0.0, tail_head_ms = 0.0;
+            if (beside) {
+                sp.reset();
+                bool queued = true;
+                for (PfPart& p : pf_parts)
+                    if (!p.lent.empty() && !(queued = refill_issue(p, err))) break;
+                if (!queued) {
+                    std::printf("ERR refilling a lent slot failed: %s\n", err.c_str());
+                    return 1;
+                }
+                native_head.set_upload_stream(head_upload_stream());
+                const int restored = head_restore();
+                native_head.set_upload_stream(nullptr);
+                if (restored != 0) return 1;
+                tail_head_ms = tail_ms();
+                bool any_lent = false;
+                for (PfPart& p : pf_parts) {
+                    if (p.lent.empty()) continue;
+                    any_lent = true;
+                    if (!refill_wait(p, err)) {
+                        std::printf("ERR refilling a lent slot failed: %s\n", err.c_str());
+                        return 1;
+                    }
+                }
+                if (any_lent) res_upload();
+                tail_refill_ms = tail_ms();
+            } else {
+                if (!refill(err)) {
+                    std::printf("ERR refilling a lent slot failed: %s\n", err.c_str());
+                    return 1;
+                }
+                tail_refill_ms = tail_ms();
+                if (mtp_room_open && room_close("prompt done") != 0) return 1;
+                if (head_restore() != 0) return 1;
+                tail_head_ms = tail_ms() - tail_refill_ms;
             }
-            if (mtp_room_open && room_close("prompt done") != 0) return 1;
-            if (head_restore() != 0) return 1;
+            if (tail_alias)
+                std::fprintf(stderr, "strata serve: prompt tail: refill %.1f ms, head back %.1f ms, %.1f ms in all (%s)\n",
+                             tail_refill_ms, tail_head_ms, tail_ms(), beside ? "beside" : "serial");
             tr("prompt done (slots refilled)");
             if (il_parts > 0)
                 std::fprintf(stderr, "strata batch: the prompt was read in %lld parts, the slots decoding %.0f ms between "

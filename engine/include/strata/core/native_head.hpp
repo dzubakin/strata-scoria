@@ -33,6 +33,9 @@ public:
     bool keep_address();
     /// The loaded weights are mapped into the reserved range of keep_address.
     bool at_kept_address() const { return mapped_; }
+    /// The stream `load` copies the weights on; nullptr (the default) copies on the legacy default stream.  A
+    /// non-blocking stream lets the copy run beside copies queued on the default stream.
+    void set_upload_stream(void* stream) { upload_stream_ = stream; }
     bool run(const float* mixed, float* logits, void* stream, std::string& err) const;
     uint64_t weight_bytes() const { return bytes_; }
     bool loaded() const { return weights_ != nullptr; }
@@ -56,6 +59,7 @@ private:
     VmmRange va_;           // keep_address: the weights, then the scratch; reserved by the first load, mapped while loaded
     bool keep_ = false;
     bool mapped_ = false;   // weights_ and scratch_ are va_'s chunks
+    void* upload_stream_ = nullptr;
 };
 
 /// Plan v0.3 P6: `token_embd.weight` in its GGUF form (the IQ model files), in mapped pinned host memory: a row
