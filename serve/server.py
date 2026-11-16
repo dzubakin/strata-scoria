@@ -767,6 +767,14 @@ def request_language(messages):
     return "ru" if cyr > 0.3 * len(letters) else "en"
 
 
+def float_extras_on(args) -> bool:
+    """local patch: the engine arguments turn the float extras tier on (`--float-extras N`, N > 0; the engine reads the
+    last one).  Only such an engine gets the `extras=<lang>` key, so a stock engine gets upstream's GEN line."""
+    args = [str(a) for a in args]
+    n = [args[i + 1] for i in range(len(args) - 1) if args[i] == "--float-extras"]
+    return bool(n) and n[-1].isdigit() and int(n[-1]) > 0
+
+
 # local patch: U+3000-U+D7FF, the range of cjk_ban_bias
 CJK_LETTER = re.compile("[%s-%s]" % (chr(0x3000), chr(0xD7FF)))
 
@@ -1166,6 +1174,7 @@ class StrataEngine:
         self.spawn = (exe, list(args), cwd, log, env, False, cpus)   # to start it again after it died (issue #27)
         # the all-cards split engine (sFNX, strata-split-N[-arch]): its GEN parser accepts fewer keys than Strata's engine (tests/split/test_split_gen_keys.py pins them)
         self.split_engine = os.path.basename(str(exe)).startswith("strata-split")
+        self.float_extras = not self.split_engine and float_extras_on(args)   # local patch: Service.prepare reads it
         self.session_save_reclaim = '--session-save-reclaim' in args
         paths = {k: v for k, v in zip(args, args[1:]) if k in ("--native", "--pack")}
         self.model_path = paths.get("--native") or paths.get("--pack", "pack/full")
@@ -6226,7 +6235,7 @@ class Service:
             # (an encoder restart, the cache's eviction) with other bits still matches its checkpoints
             self.embeddings.keys = [Path(p).stem[:16] for p, _ in encoded]
             write_temporary(combined, [p for p, _ in encoded])
-        if req is not None:                     # local patch: the float extras' language
+        if req is not None and getattr(self.engine, "float_extras", False):   # local patch: the float extras' language
             extras_lang = request_language(messages)
             if extras_lang is not None:
                 req["strata_extras"] = extras_lang

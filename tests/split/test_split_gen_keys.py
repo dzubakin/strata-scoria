@@ -22,7 +22,8 @@ REFUSED = {"logprobs", "allowed", "logit_bias"}
 # and hold (the thinking budget's GEN hold=N:ID): the server sends it only to an engine whose READY line says "hold" (a --batch engine: "holdb" too), which is the
 # single-card engine (src/program/generate.cpp prints "READY <ctx> stop hold holdb"); the split engine says "READY <ctx> stop" (sfnx.cpp), so it is never sent it, and
 # the server also refuses it for a split engine by name (Service._run).  Sent to a split engine anyway, parse_gen would end the request with "GEN: unknown key hold".
-OTHER_ENGINES = {"prefill", "hold"}
+# extras (local patch): the request's language, set only for an engine started with --float-extras that is not a split engine (StrataEngine.float_extras).
+OTHER_ENGINES = {"prefill", "hold", "extras"}
 
 
 def server_keys() -> set[str]:

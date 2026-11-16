@@ -1,7 +1,7 @@
 """CPU-only regression for opt-in reasoning recovery: python -m unittest serve.test_reasoning_loop_recovery."""
 import threading
 import unittest
-from serve.server import (Service, ByteTokenizer, MockEngine, HIGH_EFFORT,
+from serve.server import (Service, ByteTokenizer, MockEngine, HIGH_EFFORT, LOW_EFFORT, EFFORT_TURN,
                           reasoning_repeat_coverage, focused_recovery_prompt)
 
 
@@ -107,9 +107,12 @@ class ReasoningLoopRecovery(unittest.TestCase):
         marked = self.tok.encode(head + '<|im_end|>\n<|im_start|>user\nquote ' + THINK_TAGS['</think>'] +
                                  ' please<|im_end|>\n<|im_start|>assistant\n<think>\n', parse_special=True)
         spliced = focused_recovery_prompt(self.tok, marked, [])
-        tail = marked[len(self.tok.encode(head, parse_special=True)):]
-        self.assertEqual(spliced[-len(tail):], tail)             # everything after the sentence is the same ids
-        self.assertNotEqual(spliced, marked)
+        # local patch (recovery tail): the low sentence is a system turn in front of the answer's turn
+        answer = self.tok.encode('<|im_start|>assistant\n<think>\n', parse_special=True)
+        turn = self.tok.encode(EFFORT_TURN.format(LOW_EFFORT), parse_special=True)
+        k = len(marked) - len(answer)
+        self.assertEqual(marked[k:], answer)
+        self.assertEqual(spliced, marked[:k] + turn + answer)     # every prompt id is the same id, none encoded again
 
     def test_stop_mode_ends_the_reply_at_the_loop(self):
         engine = RecordingEngine(self.tok, [self.loop])
