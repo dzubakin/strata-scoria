@@ -61,21 +61,25 @@ same for `rows-rg.log`.
   `strata_control/vram_fit.py` `fit_start`). On CUDA it shrinks only `--kv-resident`, and the reserve counts
   against the room. With the ring's reserve of 1095 MiB the engine starts with `--kv-resident 4096`; without it,
   with 8192 (the configuration asks 32768). So the ring form streams 56 % more KV from RAM: 4.23 against 2.71 MiB a
-  token. A third row splits this out: `rows-kw.log` (18.11, 01:07-01:31) runs the box without the ring recipe; the
-  reference rows `kwa`..`kwd` start at the fitted 8192, the arm rows `kwk41`..`kwk43` with `--kv-resident 4096`
-  pinned. The arms stream the same extra KV: 4.20 against 2.69 MiB a token. They lose no speed: score +1.60 %,
-  [−2.04, +5.23], over 3 pairs (+0.38 +3.22 +1.20); decode +1.68 %, prefill −0.27 %. Accepted drafts a token run a
-  little higher in the arms (0.562-0.571 against 0.540-0.569); the bench's own read that evens them out gives
-  −0.19 %, [−3.89, +3.50]. Three pairs leave a wide interval, but neither read points to the 1.7 % gap.
-- So the cost belongs to the ring itself. No row runs the ring at the 8192 window: this is the difference of the two
-  rows, not a measurement. The likely part: about 184 ring copies a token cross the same PCIe link as the KV
-  stream and the cache misses.
+  token. A third row splits this out: `rows-kw.log` (18.11, 01:07-01:31 and 02:10-02:35, two chains) runs the box
+  without the ring recipe. The reference rows `kwa`..`kwd` and `kxa`..`kxd` start at the fitted 8192. The arm rows
+  `kwk41`..`kwk43` and `kxk44`..`kxk46` start with `--kv-resident 4096` pinned. The arms stream the same extra KV:
+  4.18 against 2.69 MiB a token. They lose little if any speed: score −0.47 %, [−3.04, +2.11], over 6 pairs;
+  decode −0.49 %, prefill +0.01 %. The bench's own read that evens out the accepted drafts gives −0.69 %,
+  [−1.80, +0.41]. Neither read reaches the 1.7 % gap.
+- So the cost belongs to the ring itself. A fourth row measures it: `rows-zr.log` (18.11, 01:52-02:09) runs the ring
+  recipe at 32 and 128 slots against the box without it. The arms hold the 8192 window by `user_args`; their
+  reserves (774 and 1229 MiB) make room for the ring. The KV read from RAM stays level: 2.69
+  against 2.68 MiB a token. The ring cuts the misses to 119 from 175 a token, yet both arms lose at the first pair:
+  32 slots −2.16 %, 128 slots −5.21 % (prefill −8.12 %). The likely part: the ring copies cross the same PCIe link
+  as the cache misses.
 
-Reproduce: `python3 why.py rows-ng.log` (and `rows-rg.log`, `rows-kw.log`); `python3 score.py rows-kw.log`.
+Reproduce: `python3 why.py rows-ng.log` (and `rows-rg.log`, `rows-kw.log`, `rows-zr.log`); `python3 score.py
+rows-kw.log` (and `rows-zr.log`).
 
 ## Files
 
-- `rows-rg.log`, `rows-ng.log`, `rows-kw.log`: each chain's lines from its start specs to the last row (host paths
-  replaced; long lines cut by the logger).
+- `rows-rg.log`, `rows-ng.log`, `rows-kw.log`, `rows-zr.log`: each chain's lines from its start specs to the last row
+  (host paths replaced; long lines cut by the logger).
 - `score.py`: the pair Δ and the interval from one rows file, one metric a call.
 - `why.py`: per row, the expert misses a token, the ring counters and the KV read from RAM.
