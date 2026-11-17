@@ -97,9 +97,9 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 | --- | --- | --- |
 | `STRATA_ROUTE_TAIL_SKIP` 5 against 6 (upstream setting) | +3.14 %, [+0.50, +5.78], 6 pairs; the quality check holds; served | [2026-11-16-route-tail-skip-5-rtx5060](bench/results/2026-11-16-route-tail-skip-5-rtx5060/README.md) |
 | `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | RssAnon −2.12 GiB, as on the desktop; served | [2026-11-16-kv-host-shrink](bench/results/2026-11-16-kv-host-shrink/README.md) |
-| The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | +5.4 / +5.5 % (two samples, an earlier score form), prefill −7.1 / −8.0 %; served | proof pending |
-| No RoPE table | prefill +9..10 %, decode neutral; served. On the desktop (HIP): no gain | proof pending |
-| `--short-read 32` (upstream) | a follow-up read −74 %; served | proof pending |
+| The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | not proven: on the form of 17.11 the box runs +1.73 %, [+0.39, +3.06], 6 pairs, without it (decode, the prompt read flat); an earlier form measured +5.4 / +5.5 %; served | [2026-11-17-fs-ring-rtx5060](bench/results/2026-11-17-fs-ring-rtx5060/README.md) |
+| No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](bench/results/2026-11-17-rope-table-skip-rtx5060/README.md) |
+| `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](bench/results/2026-11-17-short-read-32-rtx5060/README.md) |
 | Float tier, base 256 + 44 extras | kept mass on IQ2_XS | proof pending |
 
 ## Not in this fork
