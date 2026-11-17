@@ -3685,7 +3685,7 @@ static void exit_if_gpu_fatal(const std::string& err) {
 // of most demand.  The evicted extra leaves the mask at once.  The arena's I/O thread reads the new one into the
 // empty slot, and a later round makes it routable: decode never waits on a read.
 // STRATA_FLOAT_SWAPS: swaps a 1000 tokens, all layers (default 960, 0 = demand only); STRATA_FLOAT_HALF: the demand's
-// half-life in tokens (256); STRATA_TRACE_FLOAT=1: one line a round.  E7: STRATA_FLOAT_TABLES=<lang>:<file>,... names
+// half-life in tokens (256); STRATA_TRACE_FLOAT=1: one line a round.  STRATA_FLOAT_TABLES=<lang>:<file>,... names
 // the language tables; a request's `extras=<lang>` aims the extras at one before its prompt is read (aim()).
 // the burst fast lane: STRATA_FLOAT_BURST=<delta>,<rounds>,<half>,<capx>[,<pairs>[,<khalf>]] (unset = off,
 // the rounds as before).  A decode round whose kept share falls below kbar - delta (kbar: an EMA of the decode rounds'
@@ -3706,7 +3706,7 @@ static void exit_if_gpu_fatal(const std::string& err) {
 // So the boot set, which holds the rare domains of English text (SQL), leaves only for a newcomer of clear demand.
 // read aim: STRATA_FLOAT_READ_AIM=<X> (unset = off).  The round of a prompt read (rows > 4 kRound) takes X swaps
 // over the credit and up to 64 pairs a layer.  D is the read's own demand then, so the set moves to the request at
-// once, as an E7 aim does with a table.
+// once, as a language aim does with a table.
 // session prior: STRATA_FLOAT_PRIOR=<w>[,<half>] (unset = off).  A decode round scores an eviction candidate by
 // max(score, w Dl half / <half>).  Dl is its decode demand with a session half-life (float_prior.hpp).
 struct FloatTier {
@@ -3720,12 +3720,12 @@ struct FloatTier {
     bool trace = false;
     int64_t last_pos = -1, rounds = 0, landed = 0, failed = 0, evicted = 0, queued = 0, in_flight = 0, vram_out = 0;
     std::vector<strata::core::ArenaExpertSource::FloatRead> done;
-    // E7: a table a language, a row a layer: the layer's non-base experts in rank order and the train mass of each
+    // A table a language, a row a layer: the layer's non-base experts in rank order and the train mass of each
     struct Table { std::vector<std::vector<int32_t>> ids; std::vector<std::vector<float>> mass; };
     std::map<std::string, Table> tables;
     std::string lang, aim_to;   // the table the extras follow ("" = none yet), the one the next round aims at
     int64_t extras = 0, aims = 0;   // the prefix an aim takes (--float-extras), the aims so far
-    // E7 trace: the reads of the last aim (a flag a layer x expert; a newer aim drops the older one's flags), how many
+    // The aim trace: the reads of the last aim (a flag a layer x expert; a newer aim drops the older one's flags), how many
     // it queued and are still out, the round and the steady clock it queued them at, the latest end of one (I/O thread)
     std::vector<uint8_t> aim_rd;
     int64_t aim_q = 0, aim_left = 0, aim_landed = 0, aim_round = 0;
@@ -3754,7 +3754,7 @@ struct FloatTier {
 
     bool on() const { return src != nullptr; }
 
-    // E7: the request's language.  A table other than the current one: true, and the next round aims the extras at
+    // The request's language.  A table other than the current one: true, and the next round aims the extras at
     // it.  An unknown language (or no STRATA_FLOAT_TABLES) keeps the current extras.
     bool aim(const std::string& l) {
         if (!on() || l == lang || tables.find(l) == tables.end()) return false;
@@ -3763,7 +3763,7 @@ struct FloatTier {
         return true;
     }
 
-    // E7: STRATA_FLOAT_TABLES=<lang>:<file>,... (data/extras-<lang>.txt, the mask file format): `#` lines are
+    // STRATA_FLOAT_TABLES=<lang>:<file>,... (data/extras-<lang>.txt, the mask file format): `#` lines are
     // comments, a line a layer `<layer>: <id> <id> ... # mass <m> <m> ...` - the layer's non-base experts in rank
     // order and the train mass of each (the mean renormalised top-10 router weight a token).  `n`: the prefix an aim
     // takes.  After init(): an id of the base, a layer missing or fewer than `n` ids is an error.
@@ -3944,7 +3944,7 @@ struct FloatTier {
                 ++r_failed;
             }
             uint8_t& ar = aim_rd[(size_t) (r.layer * NE + r.expert)];
-            if (ar) {   // E7 trace: a read of the last aim; its last one prints the aim's read time
+            if (ar) {   // The aim trace: a read of the last aim; its last one prints the aim's read time
                 ar = 0;
                 --aim_left;
                 aim_landed += r.ok ? 1 : 0;
@@ -3989,7 +3989,7 @@ struct FloatTier {
             const float decl = strata::core::float_prior_decay(prior, rows);
             for (size_t i = 0; i < Dl.size(); ++i) Dl[i] = Dl[i] * decl + dem[i];
         }
-        // E7: aim at the table of the request's language.  D takes the table's mass at the EMA's steady state, so the
+        // Aim at the table of the request's language.  D takes the table's mass at the EMA's steady state, so the
         // later rounds keep the new set until the request's own demand moves it.  The table's prefix missing from the
         // arena is read into the empty slots, then into the slots of the extras of least D (never the base, an expert
         // the VRAM tier holds or copies, or a read in flight).  No credit: one batch a switch, this round's pairs only.
@@ -9187,7 +9187,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: float extras: %lld slots a layer, %lld extras over the base, "
                                      "%g swaps a 1000 tokens, demand half-life %g tokens\n",
                              (long long) ftier.S, (long long) o.float_extras, ftier.budget, ftier.half);
-                const char* float_tables = std::getenv("STRATA_FLOAT_TABLES");   // E7: the language tables
+                const char* float_tables = std::getenv("STRATA_FLOAT_TABLES");   // the language tables
                 if (float_tables != nullptr && *float_tables != '\0') {
                     if (!ftier.load_tables(float_tables, o.float_extras, err)) {
                         std::fprintf(stderr, "strata generate: %s\n", err.c_str());

@@ -1433,7 +1433,7 @@ public:
     void float_evict(int64_t layer, int64_t expert);
     /// Queues the read of `expert` into the empty `slot` on the I/O thread.  False: no read is queued.
     bool float_read(int64_t layer, int64_t expert, int64_t slot);
-    /// `done_ns`: the steady clock (ns) when the I/O thread ended the read (the E7 aim trace).
+    /// `done_ns`: the steady clock (ns) when the I/O thread ended the read (the language aim's trace).
     struct FloatRead { int32_t layer, expert, slot; bool ok; uint64_t done_ns = 0; };
     /// The finished reads since the last call.  A read that succeeded puts its expert in the arena now.
     void float_done(std::vector<FloatRead>& out);
