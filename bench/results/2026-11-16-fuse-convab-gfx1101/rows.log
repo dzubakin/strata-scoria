@@ -1,0 +1,154 @@
+11:32:40 CHAIN fuse-convab START engine pid 1621276 exe strata knobs none pcie-frac 0.75 drop-in no float-extras 55 mask boot-sc256-n55.mask server serve/server.py
+11:32:41 rf90-01 START form prefill load 1.00 1.00 1.00 tokens  | disk 
+11:33:27 rf90-01 ARM UP rf90-01 11:33:27: engine pid 1822604 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:34:44 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.6 s [90K 1]
+11:34:50 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+11:34:56 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 3]
+11:34:58 rf90-01 ROW form prefill 90K prefill 1293.7 tok/s decode 63.2 tok/s / 65.0 tok/s / 67.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2659 MiB | wall 137 s | requests 4
+11:34:58 rf90-01 IO120 answer 1 (prefill + decode) read 4416 MiB, majflt 43, landed 641, swap pages 1 | answers 2-3 (decode) read 2368 MiB, majflt 0, landed 1052, swap pages 0 | available min 2638 MiB, after answer 1 2654 MiB
+11:34:58 fh90-1 START form prefill load 8.16 3.64 1.97 tokens STRATA_FUSE_HITS=1 | disk 
+11:35:45 fh90-1 ARM UP fh90-1 11:35:45: engine pid 1824441 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_HITS=1
+11:37:02 fh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+11:37:08 fh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+11:37:15 fh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+11:37:17 fh90-1 ROW form prefill 90K prefill 1288.7 tok/s decode 61.9 tok/s / 61.5 tok/s / 63.7 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2645 MiB | wall 139 s | requests 4
+11:37:17 fh90-1 IO120 answer 1 (prefill + decode) read 4228 MiB, majflt 44, landed 554, swap pages 0 | answers 2-3 (decode) read 2349 MiB, majflt 0, landed 1053, swap pages 0 | available min 2640 MiB, after answer 1 2662 MiB
+11:37:18 fh90-1 ENV STRATA_FUSE_HITS=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+11:37:18 rf90-02 START form prefill load 7.93 5.31 2.83 tokens  | disk 
+11:37:59 rf90-02 ARM UP rf90-02 11:37:59: engine pid 1826360 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:39:16 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.8 s [90K 1]
+11:39:22 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 2]
+11:39:29 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 3]
+11:39:31 rf90-02 ROW form prefill 90K prefill 1291.0 tok/s decode 62.3 tok/s / 67.0 tok/s / 62.6 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2625 MiB | wall 133 s | requests 4
+11:39:31 rf90-02 IO120 answer 1 (prefill + decode) read 4403 MiB, majflt 44, landed 630, swap pages 0 | answers 2-3 (decode) read 2495 MiB, majflt 0, landed 1100, swap pages 0 | available min 2620 MiB, after answer 1 2623 MiB
+11:39:31 qh90-1 START form prefill load 7.14 6.13 3.48 tokens STRATA_QFUSE_HC=1 | disk 
+11:40:12 qh90-1 ARM UP qh90-1 11:40:12: engine pid 1828049 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_QFUSE_HC=1
+11:41:29 qh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+11:41:35 qh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 2]
+11:41:42 qh90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 3]
+11:41:44 qh90-1 ROW form prefill 90K prefill 1286.1 tok/s decode 63.2 tok/s / 66.6 tok/s / 62.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2645 MiB | wall 133 s | requests 4
+11:41:44 qh90-1 IO120 answer 1 (prefill + decode) read 4234 MiB, majflt 44, landed 552, swap pages 4 | answers 2-3 (decode) read 2281 MiB, majflt 0, landed 1029, swap pages 0 | available min 2631 MiB, after answer 1 2660 MiB
+11:41:45 qh90-1 ENV STRATA_QFUSE_HC=1 |  | ARM PROBE 0.7 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\nadd = lambda a, b: a + b\n```'
+11:41:45 rf90-03 START form prefill load 6.76 6.33 3.92 tokens  | disk 
+11:42:26 rf90-03 ARM UP rf90-03 11:42:26: engine pid 1830115 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:43:44 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+11:43:50 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.7 s [90K 2]
+11:43:57 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 3]
+11:43:59 rf90-03 ROW form prefill 90K prefill 1287.9 tok/s decode 59.7 tok/s / 60.8 tok/s / 61.2 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2638 MiB | wall 134 s | requests 4
+11:43:59 rf90-03 IO120 answer 1 (prefill + decode) read 4262 MiB, majflt 81, landed 562, swap pages 4 | answers 2-3 (decode) read 2548 MiB, majflt 0, landed 1140, swap pages 0 | available min 2624 MiB, after answer 1 2646 MiB
+11:43:59 cv90-1 START form prefill load 7.49 6.64 4.34 tokens STRATA_FUSE_CONVAB=1 | disk 
+11:44:41 cv90-1 ARM UP cv90-1 11:44:41: engine pid 1831850 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_CONVAB=1
+11:45:58 cv90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+11:46:04 cv90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.0 s [90K 2]
+11:46:10 cv90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 3]
+11:46:12 cv90-1 ROW form prefill 90K prefill 1289.6 tok/s decode 61.8 tok/s / 67.9 tok/s / 64.4 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2633 MiB | wall 133 s | requests 4
+11:46:12 cv90-1 IO120 answer 1 (prefill + decode) read 4251 MiB, majflt 44, landed 563, swap pages 0 | answers 2-3 (decode) read 2276 MiB, majflt 0, landed 1020, swap pages 0 | available min 2615 MiB, after answer 1 2636 MiB
+11:46:13 cv90-1 ENV STRATA_FUSE_CONVAB=1 |  | ARM PROBE 0.8 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+11:46:13 rf90-04 START form prefill load 7.88 6.90 4.73 tokens  | disk 
+11:46:55 rf90-04 ARM UP rf90-04 11:46:55: engine pid 1833680 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:48:12 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+11:48:18 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 2]
+11:48:25 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+11:48:27 rf90-04 ROW form prefill 90K prefill 1289.3 tok/s decode 58.7 tok/s / 63.5 tok/s / 63.5 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2643 MiB | wall 134 s | requests 4
+11:48:27 rf90-04 IO120 answer 1 (prefill + decode) read 4290 MiB, majflt 53, landed 577, swap pages 0 | answers 2-3 (decode) read 2478 MiB, majflt 0, landed 1108, swap pages 0 | available min 2629 MiB, after answer 1 2636 MiB
+11:48:27 all90-1 START form prefill load 7.39 7.00 5.06 tokens STRATA_FUSE_HITS=1 STRATA_QFUSE_HC=1 STRATA_FUSE_CONVAB=1 | disk 
+11:49:09 all90-1 ARM UP all90-1 11:49:08: engine pid 1835349 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_HITS=1 STRATA_QFUSE_HC=1 STRATA_FUSE_CONVAB=1
+11:50:26 all90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+11:50:32 all90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+11:50:39 all90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.7 s [90K 3]
+11:50:41 all90-1 ROW form prefill 90K prefill 1286.9 tok/s decode 60.2 tok/s / 61.6 tok/s / 60.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2632 MiB | wall 134 s | requests 4
+11:50:41 all90-1 IO120 answer 1 (prefill + decode) read 4437 MiB, majflt 44, landed 643, swap pages 0 | answers 2-3 (decode) read 2618 MiB, majflt 0, landed 1187, swap pages 0 | available min 2630 MiB, after answer 1 2636 MiB
+11:50:42 all90-1 ENV STRATA_FUSE_HITS=1 STRATA_QFUSE_HC=1 STRATA_FUSE_CONVAB=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+11:50:42 rf90-05 START form prefill load 6.92 6.86 5.26 tokens  | disk 
+11:51:24 rf90-05 ARM UP rf90-05 11:51:23: engine pid 1837105 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:52:41 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.6 s [90K 1]
+11:52:47 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 2]
+11:52:54 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 3]
+11:52:56 rf90-05 ROW form prefill 90K prefill 1286.6 tok/s decode 57.7 tok/s / 65.7 tok/s / 65.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2647 MiB | wall 134 s | requests 4
+11:52:56 rf90-05 IO120 answer 1 (prefill + decode) read 4272 MiB, majflt 52, landed 560, swap pages 3 | answers 2-3 (decode) read 2504 MiB, majflt 0, landed 1113, swap pages 0 | available min 2628 MiB, after answer 1 2642 MiB
+11:52:56 round 1 survivors: qh cv
+11:52:56 cv90-2 START form prefill load 6.55 6.67 5.40 tokens STRATA_FUSE_CONVAB=1 | disk 
+11:53:37 cv90-2 ARM UP cv90-2 11:53:37: engine pid 1838935 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_CONVAB=1
+11:54:54 cv90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.9 s [90K 1]
+11:55:01 cv90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+11:55:07 cv90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 5.9 s [90K 3]
+11:55:09 cv90-2 ROW form prefill 90K prefill 1285.6 tok/s decode 64.4 tok/s / 65.0 tok/s / 69.1 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2628 MiB | wall 133 s | requests 4
+11:55:09 cv90-2 IO120 answer 1 (prefill + decode) read 4243 MiB, majflt 44, landed 556, swap pages 2 | answers 2-3 (decode) read 2445 MiB, majflt 0, landed 1104, swap pages 0 | available min 2624 MiB, after answer 1 2646 MiB
+11:55:10 cv90-2 ENV STRATA_FUSE_CONVAB=1 |  | ARM PROBE 0.7 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\nadd = lambda a, b: a + b\n```'
+11:55:10 rf90-06 START form prefill load 7.63 6.90 5.65 tokens  | disk 
+11:55:51 rf90-06 ARM UP rf90-06 11:55:51: engine pid 1840585 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+11:57:08 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+11:57:15 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 2]
+11:57:21 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+11:57:23 rf90-06 ROW form prefill 90K prefill 1288.6 tok/s decode 61.7 tok/s / 62.3 tok/s / 65.4 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2631 MiB | wall 133 s | requests 4
+11:57:23 rf90-06 IO120 answer 1 (prefill + decode) read 4211 MiB, majflt 44, landed 533, swap pages 0 | answers 2-3 (decode) read 2344 MiB, majflt 0, landed 1047, swap pages 0 | available min 2616 MiB, after answer 1 2635 MiB
+11:57:23 qh90-2 START form prefill load 7.66 7.05 5.86 tokens STRATA_QFUSE_HC=1 | disk 
+11:58:05 qh90-2 ARM UP qh90-2 11:58:05: engine pid 1842236 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_QFUSE_HC=1
+11:59:22 qh90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.6 s [90K 1]
+11:59:28 qh90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 2]
+11:59:35 qh90-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+11:59:37 qh90-2 ROW form prefill 90K prefill 1287.2 tok/s decode 57.0 tok/s / 65.8 tok/s / 65.3 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2631 MiB | wall 134 s | requests 4
+11:59:37 qh90-2 IO120 answer 1 (prefill + decode) read 4489 MiB, majflt 42, landed 671, swap pages 0 | answers 2-3 (decode) read 2449 MiB, majflt 0, landed 1100, swap pages 0 | available min 2625 MiB, after answer 1 2648 MiB
+11:59:38 qh90-2 ENV STRATA_QFUSE_HC=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+11:59:38 rf90-07 START form prefill load 7.35 7.11 6.04 tokens  | disk 
+12:00:19 rf90-07 ARM UP rf90-07 12:00:19: engine pid 1843889 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+12:01:36 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.8 s [90K 1]
+12:01:42 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 2]
+12:01:48 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 3]
+12:01:51 rf90-07 ROW form prefill 90K prefill 1288.5 tok/s decode 63.8 tok/s / 63.1 tok/s / 67.3 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2623 MiB | wall 133 s | requests 4
+12:01:51 rf90-07 IO120 answer 1 (prefill + decode) read 4225 MiB, majflt 52, landed 551, swap pages 0 | answers 2-3 (decode) read 2301 MiB, majflt 0, landed 1024, swap pages 0 | available min 2613 MiB, after answer 1 2638 MiB
+12:01:51 round 2 survivors: cv qh
+12:01:51 qh90-3 START form prefill load 7.02 7.13 6.19 tokens STRATA_QFUSE_HC=1 | disk 
+12:02:32 qh90-3 ARM UP qh90-3 12:02:32: engine pid 1845559 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_QFUSE_HC=1
+12:03:49 qh90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.1 s [90K 1]
+12:03:56 qh90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 2]
+12:04:02 qh90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+12:04:04 qh90-3 ROW form prefill 90K prefill 1287.8 tok/s decode 61.4 tok/s / 62.3 tok/s / 64.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2631 MiB | wall 133 s | requests 4
+12:04:04 qh90-3 IO120 answer 1 (prefill + decode) read 4204 MiB, majflt 42, landed 542, swap pages 3 | answers 2-3 (decode) read 2549 MiB, majflt 0, landed 1136, swap pages 0 | available min 2625 MiB, after answer 1 2647 MiB
+12:04:05 qh90-3 ENV STRATA_QFUSE_HC=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+12:04:05 rf90-08 START form prefill load 7.69 7.21 6.34 tokens  | disk 
+12:04:46 rf90-08 ARM UP rf90-08 12:04:46: engine pid 1847383 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+12:06:03 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.8 s [90K 1]
+12:06:09 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.0 s [90K 2]
+12:06:16 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+12:06:18 rf90-08 ROW form prefill 90K prefill 1289.1 tok/s decode 63.1 tok/s / 67.6 tok/s / 65.6 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2648 MiB | wall 133 s | requests 4
+12:06:18 rf90-08 IO120 answer 1 (prefill + decode) read 4451 MiB, majflt 0, landed 657, swap pages 0 | answers 2-3 (decode) read 2492 MiB, majflt 0, landed 1112, swap pages 0 | available min 2621 MiB, after answer 1 2636 MiB
+12:06:18 cv90-3 START form prefill load 8.47 7.52 6.55 tokens STRATA_FUSE_CONVAB=1 | disk 
+12:06:59 cv90-3 ARM UP cv90-3 12:06:59: engine pid 1848994 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_CONVAB=1
+12:08:16 cv90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.8 s [90K 1]
+12:08:22 cv90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 5.9 s [90K 2]
+12:08:28 cv90-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 3]
+12:08:30 cv90-3 ROW form prefill 90K prefill 1288.2 tok/s decode 63.8 tok/s / 68.7 tok/s / 66.6 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2628 MiB | wall 132 s | requests 4
+12:08:30 cv90-3 IO120 answer 1 (prefill + decode) read 4411 MiB, majflt 49, landed 639, swap pages 1 | answers 2-3 (decode) read 2221 MiB, majflt 0, landed 989, swap pages 1 | available min 2620 MiB, after answer 1 2643 MiB
+12:08:31 cv90-3 ENV STRATA_FUSE_CONVAB=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+12:08:31 rf90-09 START form prefill load 6.85 7.34 6.63 tokens  | disk 
+12:09:13 rf90-09 ARM UP rf90-09 12:09:13: engine pid 1850681 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+12:10:30 rf90-09 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.5 s [90K 1]
+12:10:37 rf90-09 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 2]
+12:10:43 rf90-09 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 3]
+12:10:45 rf90-09 ROW form prefill 90K prefill 1286.8 tok/s decode 58.4 tok/s / 62.5 tok/s / 62.4 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2646 MiB | wall 134 s | requests 4
+12:10:45 rf90-09 IO120 answer 1 (prefill + decode) read 4286 MiB, majflt 42, landed 573, swap pages 14 | answers 2-3 (decode) read 2401 MiB, majflt 0, landed 1076, swap pages 0 | available min 2634 MiB, after answer 1 2657 MiB
+12:10:45 round 3 survivors: cv
+12:10:45 cv90-4 START form prefill load 7.01 7.22 6.67 tokens STRATA_FUSE_CONVAB=1 | disk 
+12:11:27 cv90-4 ARM UP cv90-4 12:11:27: engine pid 1852769 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_FUSE_CONVAB=1
+12:12:44 cv90-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.4 s [90K 1]
+12:12:51 cv90-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+12:12:57 cv90-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 3]
+12:12:59 cv90-4 ROW form prefill 90K prefill 1287.6 tok/s decode 58.5 tok/s / 64.6 tok/s / 64.4 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2642 MiB | wall 134 s | requests 4
+12:12:59 cv90-4 IO120 answer 1 (prefill + decode) read 4259 MiB, majflt 42, landed 561, swap pages 1 | answers 2-3 (decode) read 2347 MiB, majflt 0, landed 1056, swap pages 0 | available min 2636 MiB, after answer 1 2663 MiB
+12:13:00 cv90-4 ENV STRATA_FUSE_CONVAB=1 |  | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+12:13:00 rf90-10 START form prefill load 8.53 7.45 6.81 tokens  | disk 
+12:13:41 rf90-10 ARM UP rf90-10 12:13:41: engine pid 1854678 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+12:14:58 rf90-10 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+12:15:05 rf90-10 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 7.0 s [90K 2]
+12:15:12 rf90-10 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 3]
+12:15:14 rf90-10 ROW form prefill 90K prefill 1289.2 tok/s decode 61.1 tok/s / 58.3 tok/s / 61.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2624 MiB | wall 134 s | requests 4
+12:15:14 rf90-10 IO120 answer 1 (prefill + decode) read 4251 MiB, majflt 55, landed 562, swap pages 4 | answers 2-3 (decode) read 2593 MiB, majflt 0, landed 1157, swap pages 1 | available min 2620 MiB, after answer 1 2636 MiB
+12:15:14 round 4 survivors: none
+12:15:14 null sd 2.40 (run, 8 ref triplets: +1.8 -3.6 +0.3 +0.4 -1.0 +0.7 +3.8 -2.8)
+12:15:14 fh: n 1 samples -3.2 mean -3.21 95% [n/a] DROP
+12:15:14 qh: n 3 samples +3.0 -1.9 -3.7 mean -0.85 95% [-9.49, +7.79] DROP
+12:15:14 cv: n 4 samples +5.4 +4.9 +4.7 +2.7 mean +4.44 95% [+0.61, +8.26] KEEP
+12:15:14 all: n 1 samples -2.2 mean -2.24 95% [n/a] DROP
+12:15:14 rows done
+12:15:56 CHAIN fuse-convab END ARM RESTORED 12:15:55: engine pid 1856593 exe strata knobs none pcie-frac 0.75 drop-in no float-extras 55 mask boot-sc256-n55.mask server serve/server.py; model qwen3.8-flash-next-strata-float

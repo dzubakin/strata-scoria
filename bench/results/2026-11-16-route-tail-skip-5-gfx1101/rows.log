@@ -1,0 +1,137 @@
+15:49:02 CHAIN tail-skip START engine pid 2085563 exe strata knobs none pcie-frac 0.75 drop-in no float-extras 55 mask boot-sc256-n55.mask server serve/server.py
+15:49:02 wu90-1 START form prefill load 2.54 5.60 7.38 tokens  | disk 
+15:49:49 wu90-1 ARM UP wu90-1 15:49:49: engine pid 2086877 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+15:51:08 wu90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 77.6 s [90K 1]
+15:51:14 wu90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 2]
+15:51:22 wu90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 7.5 s [90K 3]
+15:51:24 wu90-1 ROW form prefill 90K prefill 1274.0 tok/s decode 54.9 tok/s / 64.1 tok/s / 54.5 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,0 GiB, available 2588 MiB | wall 142 s | requests 4
+15:51:24 wu90-1 IO120 answer 1 (prefill + decode) read 4274 MiB, majflt 50, landed 563, swap pages 8630 | answers 2-3 (decode) read 2606 MiB, majflt 4, landed 1159, swap pages 147 | available min 2400 MiB, after answer 1 2575 MiB
+15:51:25 wu90-1 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=7 exe strata |  | strata serve: decode expert cache hit rate: 95.8% (245313 hits / 256029 lookups); 3789 more read by the GPU over PCIe or from another GPU (1.5% of all 259818 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+15:51:25 rf90-01 START form prefill load 6.56 6.10 7.30 tokens  | disk 
+15:52:13 rf90-01 ARM UP rf90-01 15:52:13: engine pid 2089006 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+15:53:31 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.9 s [90K 1]
+15:53:37 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.7 s [90K 2]
+15:53:44 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+15:53:46 rf90-01 ROW form prefill 90K prefill 1279.7 tok/s decode 58.0 tok/s / 61.1 tok/s / 63.5 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,1 GiB, available 2576 MiB | wall 141 s | requests 4
+15:53:46 rf90-01 IO120 answer 1 (prefill + decode) read 4239 MiB, majflt 65, landed 547, swap pages 134 | answers 2-3 (decode) read 2566 MiB, majflt 27, landed 1142, swap pages 0 | available min 2572 MiB, after answer 1 2602 MiB
+15:53:46 rt090-1 START form prefill load 7.14 6.47 7.27 tokens exe=strata | disk 
+15:54:29 rt090-1 ARM UP rt090-1 15:54:29: engine pid 2090802 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens exe=strata
+15:55:46 rt090-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+15:55:53 rt090-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+15:55:59 rt090-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+15:56:01 rt090-1 ROW form prefill 90K prefill 1286.6 tok/s decode 60.2 tok/s / 61.9 tok/s / 65.6 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2550 MiB | wall 135 s | requests 4
+15:56:01 rt090-1 IO120 answer 1 (prefill + decode) read 4294 MiB, majflt 57, landed 574, swap pages 4 | answers 2-3 (decode) read 2323 MiB, majflt 0, landed 1026, swap pages 3 | available min 2549 MiB, after answer 1 2576 MiB
+15:56:02 rt090-1 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=7 exe strata | strata: RoPE table not built (native rope and indexer, no STRATA_ROPE_TABLE): 64.0 MiB of VRAM left to the expert cache | strata serve: decode expert cache hit rate: 95.9% (227588 hits / 237252 lookups); 3403 more read by the GPU over PCIe or from another GPU (1.4% of all 240655 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+15:56:02 rf90-02 START form prefill load 8.40 7.01 7.34 tokens  | disk 
+15:56:45 rf90-02 ARM UP rf90-02 15:56:45: engine pid 2092567 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+15:58:02 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.4 s [90K 1]
+15:58:09 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.7 s [90K 2]
+15:58:15 rf90-02 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+15:58:17 rf90-02 ROW form prefill 90K prefill 1284.2 tok/s decode 60.8 tok/s / 61.0 tok/s / 64.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2572 MiB | wall 135 s | requests 4
+15:58:17 rf90-02 IO120 answer 1 (prefill + decode) read 4428 MiB, majflt 47, landed 640, swap pages 26 | answers 2-3 (decode) read 2483 MiB, majflt 0, landed 1109, swap pages 0 | available min 2543 MiB, after answer 1 2594 MiB
+15:58:17 ts590-1 START form prefill load 7.29 7.00 7.28 tokens STRATA_ROUTE_TAIL_SKIP=5 | disk 
+15:59:00 ts590-1 ARM UP ts590-1 15:59:00: engine pid 2094426 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_ROUTE_TAIL_SKIP=5
+16:00:17 ts590-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.6 s [90K 1]
+16:00:23 ts590-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 2]
+16:00:29 ts590-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 3]
+16:00:31 ts590-1 ROW form prefill 90K prefill 1285.5 tok/s decode 67.4 tok/s / 65.2 tok/s / 64.6 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2560 MiB | wall 134 s | requests 4
+16:00:31 ts590-1 IO120 answer 1 (prefill + decode) read 4230 MiB, majflt 102, landed 542, swap pages 1 | answers 2-3 (decode) read 2378 MiB, majflt 0, landed 1058, swap pages 0 | available min 2539 MiB, after answer 1 2551 MiB
+16:00:32 ts590-1 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=5 exe strata |  | strata serve: decode expert cache hit rate: 96.8% (231637 hits / 239275 lookups); 2794 more read by the GPU over PCIe or from another GPU (1.2% of all 242069 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\nadd = lambda a, b: a + b\n```'
+16:00:32 rf90-03 START form prefill load 8.39 7.45 7.40 tokens  | disk 
+16:01:15 rf90-03 ARM UP rf90-03 16:01:15: engine pid 2096224 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:02:32 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.1 s [90K 1]
+16:02:38 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+16:02:45 rf90-03 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 3]
+16:02:47 rf90-03 ROW form prefill 90K prefill 1287.5 tok/s decode 61.5 tok/s / 64.2 tok/s / 63.1 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2582 MiB | wall 135 s | requests 4
+16:02:47 rf90-03 IO120 answer 1 (prefill + decode) read 4429 MiB, majflt 52, landed 640, swap pages 0 | answers 2-3 (decode) read 2245 MiB, majflt 0, landed 995, swap pages 0 | available min 2555 MiB, after answer 1 2587 MiB
+16:02:47 round 1 survivors: ts5
+16:02:47 rt090-2 START form prefill load 8.16 7.60 7.45 tokens exe=strata | disk 
+16:03:30 rt090-2 ARM UP rt090-2 16:03:30: engine pid 2097980 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens exe=strata
+16:04:47 rt090-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.7 s [90K 1]
+16:04:54 rt090-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+16:05:00 rt090-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 3]
+16:05:02 rt090-2 ROW form prefill 90K prefill 1285.6 tok/s decode 57.5 tok/s / 61.4 tok/s / 67.3 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2569 MiB | wall 135 s | requests 4
+16:05:03 rt090-2 IO120 answer 1 (prefill + decode) read 4285 MiB, majflt 48, landed 567, swap pages 2 | answers 2-3 (decode) read 2567 MiB, majflt 0, landed 1147, swap pages 0 | available min 2546 MiB, after answer 1 2556 MiB
+16:05:03 rt090-2 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=7 exe strata | strata: RoPE table not built (native rope and indexer, no STRATA_ROPE_TABLE): 64.0 MiB of VRAM left to the expert cache | strata serve: decode expert cache hit rate: 95.0% (215165 hits / 226420 lookups); 4254 more read by the GPU over PCIe or from another GPU (1.8% of all 230674 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 14, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\nlambda a, b: a + b\n```'
+16:05:03 rf90-04 START form prefill load 7.22 7.36 7.38 tokens  | disk 
+16:05:46 rf90-04 ARM UP rf90-04 16:05:46: engine pid 2099976 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:07:03 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+16:07:10 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+16:07:16 rf90-04 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+16:07:18 rf90-04 ROW form prefill 90K prefill 1286.4 tok/s decode 60.6 tok/s / 61.2 tok/s / 65.3 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2579 MiB | wall 135 s | requests 4
+16:07:18 rf90-04 IO120 answer 1 (prefill + decode) read 4227 MiB, majflt 59, landed 550, swap pages 5 | answers 2-3 (decode) read 2492 MiB, majflt 0, landed 1110, swap pages 0 | available min 2522 MiB, after answer 1 2586 MiB
+16:07:18 ts590-2 START form prefill load 7.38 7.46 7.41 tokens STRATA_ROUTE_TAIL_SKIP=5 | disk 
+16:08:01 ts590-2 ARM UP ts590-2 16:08:01: engine pid 2101735 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_ROUTE_TAIL_SKIP=5
+16:09:19 ts590-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.4 s [90K 1]
+16:09:25 ts590-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 2]
+16:09:31 ts590-2 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.1 s [90K 3]
+16:09:33 ts590-2 ROW form prefill 90K prefill 1282.6 tok/s decode 61.5 tok/s / 66.4 tok/s / 67.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2590 MiB | wall 135 s | requests 4
+16:09:33 ts590-2 IO120 answer 1 (prefill + decode) read 4302 MiB, majflt 52, landed 570, swap pages 17 | answers 2-3 (decode) read 2562 MiB, majflt 0, landed 1153, swap pages 0 | available min 2544 MiB, after answer 1 2564 MiB
+16:09:34 ts590-2 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=5 exe strata |  | strata serve: decode expert cache hit rate: 96.5% (224851 hits / 233116 lookups); 3067 more read by the GPU over PCIe or from another GPU (1.3% of all 236183 routed) | ARM PROBE 0.5 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 11, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer 'def add(a, b): return a + b'
+16:09:34 rf90-05 START form prefill load 6.86 7.18 7.31 tokens  | disk 
+16:10:17 rf90-05 ARM UP rf90-05 16:10:17: engine pid 2103640 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:11:34 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.3 s [90K 1]
+16:11:40 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+16:11:47 rf90-05 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+16:11:49 rf90-05 ROW form prefill 90K prefill 1285.3 tok/s decode 61.2 tok/s / 64.3 tok/s / 65.5 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2576 MiB | wall 135 s | requests 4
+16:11:49 rf90-05 IO120 answer 1 (prefill + decode) read 4276 MiB, majflt 52, landed 568, swap pages 5 | answers 2-3 (decode) read 2340 MiB, majflt 0, landed 1045, swap pages 0 | available min 2548 MiB, after answer 1 2569 MiB
+16:11:49 round 2 survivors: ts5
+16:11:49 rt090-3 START form prefill load 6.84 6.96 7.20 tokens exe=strata | disk 
+16:12:32 rt090-3 ARM UP rt090-3 16:12:31: engine pid 2105435 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens exe=strata
+16:13:49 rt090-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.4 s [90K 1]
+16:13:56 rt090-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+16:14:02 rt090-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+16:14:04 rt090-3 ROW form prefill 90K prefill 1286.4 tok/s decode 59.0 tok/s / 61.7 tok/s / 63.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2585 MiB | wall 135 s | requests 4
+16:14:04 rt090-3 IO120 answer 1 (prefill + decode) read 4481 MiB, majflt 58, landed 665, swap pages 674 | answers 2-3 (decode) read 2397 MiB, majflt 0, landed 1058, swap pages 0 | available min 2545 MiB, after answer 1 2578 MiB
+16:14:05 rt090-3 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=7 exe strata | strata: RoPE table not built (native rope and indexer, no STRATA_ROPE_TABLE): 64.0 MiB of VRAM left to the expert cache | strata serve: decode expert cache hit rate: 95.8% (234423 hits / 244737 lookups); 3756 more read by the GPU over PCIe or from another GPU (1.5% of all 248493 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+16:14:05 rf90-06 START form prefill load 6.70 6.80 7.10 tokens  | disk 
+16:14:48 rf90-06 ARM UP rf90-06 16:14:48: engine pid 2107294 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:16:05 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.4 s [90K 1]
+16:16:11 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 2]
+16:16:18 rf90-06 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 3]
+16:16:20 rf90-06 ROW form prefill 90K prefill 1284.9 tok/s decode 59.9 tok/s / 64.4 tok/s / 61.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2573 MiB | wall 135 s | requests 4
+16:16:20 rf90-06 IO120 answer 1 (prefill + decode) read 4303 MiB, majflt 59, landed 589, swap pages 7 | answers 2-3 (decode) read 2538 MiB, majflt 0, landed 1129, swap pages 0 | available min 2546 MiB, after answer 1 2603 MiB
+16:16:20 ts590-3 START form prefill load 9.31 7.50 7.29 tokens STRATA_ROUTE_TAIL_SKIP=5 | disk 
+16:17:03 ts590-3 ARM UP ts590-3 16:17:03: engine pid 2109096 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_ROUTE_TAIL_SKIP=5
+16:18:20 ts590-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.1 s [90K 1]
+16:18:26 ts590-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.0 s [90K 2]
+16:18:33 ts590-3 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 3]
+16:18:35 ts590-3 ROW form prefill 90K prefill 1285.6 tok/s decode 62.8 tok/s / 67.4 tok/s / 63.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2552 MiB | wall 135 s | requests 4
+16:18:35 ts590-3 IO120 answer 1 (prefill + decode) read 4286 MiB, majflt 52, landed 579, swap pages 2 | answers 2-3 (decode) read 2396 MiB, majflt 0, landed 1062, swap pages 0 | available min 2526 MiB, after answer 1 2560 MiB
+16:18:36 ts590-3 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=5 exe strata |  | strata serve: decode expert cache hit rate: 96.8% (237149 hits / 244888 lookups); 2607 more read by the GPU over PCIe or from another GPU (1.1% of all 247495 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+16:18:36 rf90-07 START form prefill load 8.96 7.96 7.49 tokens  | disk 
+16:19:18 rf90-07 ARM UP rf90-07 16:19:18: engine pid 2110817 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:20:35 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.2 s [90K 1]
+16:20:42 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.7 s [90K 2]
+16:20:49 rf90-07 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.2 s [90K 3]
+16:20:51 rf90-07 ROW form prefill 90K prefill 1286.0 tok/s decode 61.0 tok/s / 61.0 tok/s / 66.0 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2574 MiB | wall 135 s | requests 4
+16:20:51 rf90-07 IO120 answer 1 (prefill + decode) read 4430 MiB, majflt 99, landed 644, swap pages 1 | answers 2-3 (decode) read 2585 MiB, majflt 0, landed 1155, swap pages 0 | available min 2557 MiB, after answer 1 2562 MiB
+16:20:51 round 3 survivors: ts5
+16:20:51 ts590-4 START form prefill load 7.41 7.67 7.44 tokens STRATA_ROUTE_TAIL_SKIP=5 | disk 
+16:21:33 ts590-4 ARM UP ts590-4 16:21:33: engine pid 2112500 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens STRATA_ROUTE_TAIL_SKIP=5
+16:22:50 ts590-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 75.8 s [90K 1]
+16:22:56 ts590-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 5.6 s [90K 2]
+16:23:02 ts590-4 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.3 s [90K 3]
+16:23:04 ts590-4 ROW form prefill 90K prefill 1284.0 tok/s decode 66.6 tok/s / 72.4 tok/s / 64.3 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2547 MiB | wall 133 s | requests 4
+16:23:04 ts590-4 IO120 answer 1 (prefill + decode) read 4231 MiB, majflt 46, landed 555, swap pages 1 | answers 2-3 (decode) read 2266 MiB, majflt 0, landed 999, swap pages 1 | available min 2536 MiB, after answer 1 2588 MiB
+16:23:05 ts590-4 ENV STRATA_FUSE_CONVAB=1 STRATA_ROUTE_TAIL_SKIP=5 exe strata |  | strata serve: decode expert cache hit rate: 96.7% (227840 hits / 235602 lookups); 2796 more read by the GPU over PCIe or from another GPU (1.2% of all 238398 routed) | ARM PROBE 0.6 s stop end_turn usage {'input_tokens': 1, 'output_tokens': 16, 'cache_creation_input_tokens': 25, 'cache_read_input_tokens': 0} answer '```python\ndef add(a, b): return a + b\n```'
+16:23:05 rf90-08 START form prefill load 6.70 7.40 7.37 tokens  | disk 
+16:23:48 rf90-08 ARM UP rf90-08 16:23:48: engine pid 2114230 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens 
+16:25:05 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 76.0 s [90K 1]
+16:25:12 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.6 s [90K 2]
+16:25:19 rf90-08 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.8 s [90K 3]
+16:25:21 rf90-08 ROW form prefill 90K prefill 1286.7 tok/s decode 62.8 tok/s / 61.4 tok/s / 59.9 tok/s | VmHWM: 27,2 GiB, VmRSS: 27,2 GiB, available 2561 MiB | wall 136 s | requests 4
+16:25:21 rf90-08 IO120 answer 1 (prefill + decode) read 4229 MiB, majflt 44, landed 549, swap pages 0 | answers 2-3 (decode) read 2365 MiB, majflt 0, landed 1057, swap pages 0 | available min 2542 MiB, after answer 1 2550 MiB
+16:25:21 round 4 survivors: none
+16:25:21 null sd 1.60 (run, 6 ref triplets: +0.1 +1.2 -1.4 +2.2 -1.7 +1.5)
+16:25:21 wu: n 1 samples -4.8 mean -4.80 95% [n/a] DROP
+16:25:21 rt0: n 3 samples +1.8 -0.9 -2.0 mean -0.36 95% [-5.31, +4.58] DROP
+16:25:21 ts5: n 4 samples +5.1 +3.0 +3.6 +8.9 mean +5.13 95% [+0.90, +9.36] KEEP
+16:25:21 wu decode: n 1 samples -5.0 mean -4.98 95% [n/a] (null sd 1.67)
+16:25:21 rt0 decode: n 3 samples +1.9 -0.9 -2.1 mean -0.38 95% [-5.52, +4.75] (null sd 1.67)
+16:25:21 ts5 decode: n 4 samples +5.3 +3.1 +3.7 +9.3 mean +5.35 95% [+0.94, +9.76] (null sd 1.67)
+16:25:21 wu prefill: n 1 samples -0.4 mean -0.45 95% [n/a] (null sd 0.08)
+16:25:21 rt0 prefill: n 3 samples +0.4 -0.1 +0.1 mean +0.12 95% [-0.46, +0.70] (null sd 0.08)
+16:25:21 ts5 prefill: n 4 samples -0.0 -0.3 +0.0 -0.2 mean -0.11 95% [-0.31, +0.09] (null sd 0.08)
+16:25:21 rows done
+16:26:03 CHAIN tail-skip END ARM RESTORED 16:26:03: engine pid 2115931 exe strata knobs none pcie-frac 0.75 drop-in no float-extras 55 mask boot-sc256-n55.mask server serve/server.py; model qwen3.8-flash-next-strata-float

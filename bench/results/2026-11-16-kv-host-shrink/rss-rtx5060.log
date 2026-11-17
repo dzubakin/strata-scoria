@@ -1,0 +1,17 @@
+2026-11-16 22:13:35 22:13:35 RUN rn1 before: pid 2806628 VmRSS 26,10 GiB, RssAnon 25,28 GiB, available 17532 MiB; exe strata; env STRATA_KV_HOST_LAZY=1
+2026-11-16 22:16:55 22:16:54 RUN rn1 200K: PROBE 198600 prompt tokens: VRAM before 7648 MiB, peak 7692 MiB (+44), card 8151 MiB; answer in 195 s | pid 2806628 VmRSS 29,25 GiB, RssAnon 28,49 GiB, available 14283 MiB
+2026-11-16 22:16:57 22:16:57 RUN rn1 200K +2 s: pid 2806628 VmRSS 29,25 GiB, RssAnon 28,49 GiB, available 14308 MiB
+2026-11-16 22:17:19 22:17:19 RUN rn1 20K: PROBE 19813 prompt tokens: VRAM before 7680 MiB, peak 7710 MiB (+30), card 8151 MiB; answer in 18 s | pid 2806628 VmRSS 28,83 GiB, RssAnon 28,07 GiB, available 14709 MiB
+2026-11-16 22:17:21 22:17:21 RUN rn1 20K +2 s: pid 2806628 VmRSS 28,83 GiB, RssAnon 28,07 GiB, available 14749 MiB
+2026-11-16 22:17:21 22:17:21 RUN rn1 LOG strata: KV streaming: the lazy host copy is pinned to 204800 cells, 2.42 GiB of 3.09
+2026-11-16 22:17:21 22:17:21 RUN rn1 keeps-its-RAM lines: 0
+2026-11-16 22:17:21 22:17:21 RUN rn1 END
+2026-11-16 22:18:02 22:18:02 RUN rk1 before: pid 2814411 VmRSS 26,11 GiB, RssAnon 25,29 GiB, available 17486 MiB; exe strata; env STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
+2026-11-16 22:21:20 22:21:20 RUN rk1 200K: PROBE 198600 prompt tokens: VRAM before 7648 MiB, peak 7692 MiB (+44), card 8151 MiB; answer in 194 s | pid 2814411 VmRSS 29,25 GiB, RssAnon 28,49 GiB, available 14259 MiB
+2026-11-16 22:21:22 22:21:22 RUN rk1 200K +2 s: pid 2814411 VmRSS 29,25 GiB, RssAnon 28,49 GiB, available 14276 MiB
+2026-11-16 22:21:45 22:21:45 RUN rk1 20K: PROBE 19813 prompt tokens: VRAM before 7680 MiB, peak 7708 MiB (+28), card 8151 MiB; answer in 19 s | pid 2814411 VmRSS 26,71 GiB, RssAnon 25,95 GiB, available 16782 MiB
+2026-11-16 22:21:47 22:21:47 RUN rk1 20K +2 s: pid 2814411 VmRSS 26,71 GiB, RssAnon 25,95 GiB, available 16793 MiB
+2026-11-16 22:21:47 22:21:47 RUN rk1 LOG strata: KV streaming: the lazy host copy is pinned to 204800 cells, 2.42 GiB of 3.09
+2026-11-16 22:21:47 22:21:47 RUN rk1 LOG strata: KV streaming: the lazy host copy is unpinned to 24576 cells, 0.29 GiB of 3.09 (2.13 GiB back)
+2026-11-16 22:21:47 22:21:47 RUN rk1 keeps-its-RAM lines: 0
+2026-11-16 22:21:47 22:21:47 RUN rk1 END

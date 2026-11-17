@@ -1,0 +1,8 @@
+19:58:56 ns200 ARM UP ns200 19:58:56: engine pid 2347866 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens exe=strata STRATA_CONV_DISK_DIR=<path>
+20:01:37 ns200 RSS PROBE 198628 prompt tokens, 64 output tokens; answer in 160.7 s [200K] | VmHWM: 28,6 GiB, VmRSS: 28,5 GiB, available 1274 MiB | RssAnon 27,59 GiB
+20:01:56 ns200 RSS PROBE 19841 prompt tokens, 64 output tokens; answer in 18.3 s [20K] | VmHWM: 28,6 GiB, VmRSS: 28,1 GiB, available 1707 MiB | RssAnon 27,15 GiB
+20:01:58 ns200 RSS shrink line:  |  | VmHWM: 28,6 GiB, VmRSS: 28,1 GiB, available 1706 MiB | RssAnon 27,15 GiB
+20:02:46 ks200 ARM UP ks200 20:02:46: engine pid 2349260 exe strata knobs none pcie-frac 0.75 drop-in yes float-extras 55 mask boot-sc256-n55.mask server serve/server.py; tokens exe=strata STRATA_KV_HOST_SHRINK=1 STRATA_CONV_DISK_DIR=<path>
+20:05:28 ks200 RSS PROBE 198628 prompt tokens, 64 output tokens; answer in 161.6 s [200K] | VmHWM: 28,5 GiB, VmRSS: 28,4 GiB, available 1268 MiB | RssAnon 27,59 GiB
+20:05:47 ks200 RSS PROBE 19841 prompt tokens, 64 output tokens; answer in 18.4 s [20K] | VmHWM: 28,5 GiB, VmRSS: 25,9 GiB, available 3934 MiB | RssAnon 25,03 GiB
+20:05:49 ks200 RSS shrink line: strata: KV streaming: the lazy host copy is unpinned to 24576 cells, 0.29 GiB of 3.09 (2.13 GiB back) |  | VmHWM: 28,5 GiB, VmRSS: 25,9 GiB, available 3928 MiB | RssAnon 25,03 GiB
