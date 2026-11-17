@@ -101,8 +101,10 @@ class TuneResult:
     outcome: str = "default_confirmed"   # improved | default_confirmed | inconclusive | base_failed | cancelled
     #: what a screen shows, one of: faster | already_fastest | busy_pc | failed | stopped  (see `finalize`)
     code: str = "already_fastest"
-    #: why, for busy_pc: noisy | drift | not_tried (no memory or time to compare anything); for failed: start_failed | no_engine
+    #: why, for busy_pc: noisy | drift | not_tried (no memory to compare anything) | budget (the time chosen fit no arm); for failed: start_failed | no_engine
     reason_code: str = ""
+    #: quick mode: the `--time` minutes that fit one round of all planned arms; set when the chosen time fit none
+    suggested_time_min: int | None = None
     #: the numbers a screen puts in its sentence, all plain numbers: gain_pct, base_tok_s, tuned_tok_s, noise_pct, drift_pct,
     #: minutes, pairs, faster_pairs, preset_name
     values: dict[str, Any] = field(default_factory=dict)
@@ -373,7 +375,7 @@ class Tuner:
                     "noise_pct": round(100 * (r.noise or {}).get("spread", 0.0), 1) if r.noise else None,
                     "drift_pct": round(100 * (r.noise or {}).get("drift", 0.0), 1) if r.noise else None,
                     "minutes": round(r.seconds / 60.0 - r.waited_s / 60.0, 1), "pairs": r.pairs, "faster_pairs": r.faster_pairs,
-                    "not_tried": r.not_tried}
+                    "not_tried": r.not_tried, "suggested_time_min": r.suggested_time_min}
 
     def _spec(self) -> RequestSet:
         long_tokens = 0
@@ -427,12 +429,16 @@ class Tuner:
         planned, skipped = tune_knobs.plan_arms(self.ctx, mode=o.mode, history_bad=self.history_bad)
         r.skipped = skipped
         per_arm = o.rounds or 2
+        planned_all = len(planned)
         if o.mode == "thorough":
             n_arms = len(planned)
         else:
             left = int((o.budget_s - self._elapsed()) / max(1.0, self._avg_run()))
             fixed = (per_arm - 1) + 1                      # extra base rounds, the final base
             n_arms = min(len(planned), max(0, (left - fixed) // per_arm))
+            if planned_all and not n_arms:
+                # the base run alone filled the time: no arm will be measured, so the screen must not say "already the fastest"
+                r.suggested_time_min = math.ceil((self._elapsed() + (planned_all * per_arm + fixed) * self._avg_run()) / 60.0)
         for p in planned[n_arms:]:
             skipped.append({"id": p.arm.id, "label": p.arm.label, "reason": "left out to stay inside the time you chose"})
         planned = planned[:n_arms]
@@ -440,7 +446,7 @@ class Tuner:
         by_id = {a.id: a for a in arms}
         by_use = {p.arm.id: ("prompt" if p.arm.metric == "prompt" else o.use) for p in planned}
         self.planned_runs = self.done_runs + per_arm * (len(planned) + 1) - 1 + 1 + (o.confirm_pairs or 0) * 2
-        if not planned:
+        if not planned and not planned_all:
             self._say("plan", "No other setting is worth trying on this PC")
 
         # ---- stage 3: interleaved rounds. Every round runs the base and each live candidate once, in a rotating order.
@@ -643,6 +649,11 @@ class Tuner:
                 r.outcome = "inconclusive"
                 r.reason_code = "noisy"
                 r.message = "The PC was too noisy to tell settings apart, so nothing was changed. Try again when it is idle."
+            elif r.suggested_time_min is not None:
+                r.outcome = "inconclusive"
+                r.reason_code = "budget"
+                r.message = ("No arm measured: the time you chose ran out after the base run, so nothing was compared and nothing was "
+                             f"changed. --time {r.suggested_time_min} fits one round of all {planned_all} settings.")
             elif arms and not any(a.status in ("tested", "dropped", "failed") for a in arms) and not r.per_request:
                 # candidates were planned but none could be measured (no free memory, no time): that is not "already the fastest"
                 r.outcome = "inconclusive"

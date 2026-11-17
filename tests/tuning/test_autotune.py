@@ -383,6 +383,14 @@ class TunerTest(unittest.TestCase):
         t, s, r = run_tuner(model, session_kw={"run_s": 60.0}, opts=autotune.Options(budget_s=1200))
         self.assertGreater(len(s.runs), 4)
 
+    def test_a_budget_that_fits_no_arm_is_not_reported_as_already_the_fastest(self):
+        # the quick budget is 1200 s. A base run of 248 s fills it, so no arm can be measured
+        t, s, r = run_tuner(speed_with({}), session_kw={"run_s": 248.0}, opts=autotune.Options(budget_s=1200))
+        self.assertNotEqual(r.code, "already_fastest", r.message)
+        self.assertEqual(r.reason_code, "budget")
+        self.assertGreater(r.suggested_time_min, 20)
+        self.assertIn(f"--time {r.suggested_time_min}", r.message)
+
     def test_progress_reports_stage_and_time_left(self):
         seen = []
         t, s, r = run_tuner(speed_with({}), progress=seen.append)
