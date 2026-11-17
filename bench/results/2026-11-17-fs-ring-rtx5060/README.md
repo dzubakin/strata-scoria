@@ -53,8 +53,21 @@ ring on in the one `rg` pair. The package power holds: +0.09 W a pair [−0.34, 
 Reproduce: `python3 score.py rows-ng.log` (and `--metric=decode`, `--metric=prefill`, `--metric=followup`), and the
 same for `rows-rg.log`.
 
+## Why the box is faster without the ring
+
+- Not the expert cache. Without the ring the expert misses rise: 177.3 against 116.3 a token, a hit rate of 52 %
+  against 69 %. The ring does its job: about 184 copies a token, 27 % of them used.
+- The KV window. The server fits the start to the card (`serve/server.py` `engine_args` →
+  `strata_control/vram_fit.py` `fit_start`). On CUDA it shrinks only `--kv-resident`, and the reserve counts
+  against the room. With the ring's reserve of 1095 MiB the engine starts with `--kv-resident 4096`; without it,
+  with 8192 (the configuration asks 32768). So the ring form streams 56 % more KV from RAM: 4.23 against 2.71 MiB a token.
+- Both the KV stream and the ring copies cross the same PCIe link. These rows do not split the two costs.
+
+Reproduce: `python3 why.py rows-ng.log` (and `rows-rg.log`).
+
 ## Files
 
 - `rows-rg.log`, `rows-ng.log`: each chain's lines from its start specs to the last row (host paths replaced; long
   lines cut by the logger).
 - `score.py`: the pair Δ and the interval from one rows file, one metric a call.
+- `why.py`: per row, the expert misses a token, the ring counters and the KV read from RAM.
