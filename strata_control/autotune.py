@@ -39,6 +39,7 @@ STAGE_GAP_NOISY = 0.04             # an A/A gap above this: the machine is noisy
 
 STAGNANT_WAIT_S = 60.0          # free memory that has not grown by STAGNANT_MIB after this long is not going to
 STAGNANT_MIB = 512
+FOLLOWUP_RUNS = 3               # follow-up reads per run, sent only when a planned arm is judged on them
 RAM_SLACK_MIB = 512             # a candidate that adds nothing may start with this less free than the base had. Between runs the kernel hands page cache back, so the base's own headroom is not exactly repeatable
 
 
@@ -142,8 +143,12 @@ class TuneResult:
 
 def metric(run: dict[str, Any] | RunResult, use: str) -> float | None:
     """The number a configuration is judged on (6.1): decode speed for chat; for coding the geometric mean of decode
-    speed and long-prompt speed (the 4K prompt when no long one was measured)."""
+    speed and long-prompt speed (the 4K prompt when no long one was measured). `followup`: follow-up reads per second,
+    so a faster read is a higher number."""
     get = (lambda k: run.get(k)) if isinstance(run, dict) else (lambda k: getattr(run, k, None))
+    if use == "followup":
+        m = get("followup_ttft_ms")
+        return 1000.0 / float(m) if m else None
     if use == "prompt":                       # a prompt-only knob (the chunk size): long-prompt speed, the 4K prompt otherwise
         p = get("pp_long_tok_s") or get("pp_tok_s")
         return float(p) if p else None
@@ -345,6 +350,7 @@ class Tuner:
         res.wall_s = round(dt, 1)
         self.result.trials.append({"label": label, "args": args, "env": env, "status": res.status, "reason": res.reason,
                                    "decode_tok_s": res.decode_tok_s, "pp_tok_s": res.pp_tok_s,
+                                   "followup_ttft_ms": res.followup_ttft_ms,
                                    "rss_peak_mib": res.rss_peak_mib, "load_s": res.load_s, "at": time.time()})
         return res
 
@@ -386,7 +392,15 @@ class Tuner:
         elif self.o.use == "coding" and self.o.mode == "thorough":
             long_tokens = min(28000, int(0.8 * self.ctx.context_tokens))
         return RequestSet(warmups=2 if self.o.mode == "thorough" else 1, decodes=5, decode_tokens=200,
-                          pp_tokens=4096 if self.ctx.context_tokens >= 6000 else 1024, long_tokens=long_tokens)
+                          pp_tokens=4096 if self.ctx.context_tokens >= 6000 else 1024, long_tokens=long_tokens,
+                          followups=FOLLOWUP_RUNS if self._plans_followup_metric() else 0)
+
+    def _plans_followup_metric(self) -> bool:
+        """Follow-up reads cost extra requests, so they are sent only when a planned arm is judged on them. The plan
+        here is taken from the machine facts known before the base run — the base run itself must carry the follow-up
+        numbers the ratios divide by; the real plan below adds the base run's engine facts."""
+        planned, _ = tune_knobs.plan_arms(self.ctx, mode=self.o.mode, history_bad=self.history_bad)
+        return any(p.arm.metric == "followup" for p in planned)
 
     def _run_stages(self) -> None:
         r, o = self.result, self.o
@@ -410,7 +424,10 @@ class Tuner:
         base1 = self._run(self.base_args, {}, spec, "base", points=per_request_points)
         self.base_runs.append(base1)
         if base1.status == "PASS" and metric(base1, o.use):
-            self.speeds.append({"label": "base", "tok_s": round(float(metric(base1, o.use)), 1)})
+            row = {"label": "base", "tok_s": round(float(metric(base1, o.use)), 1)}
+            if base1.followup_ttft_ms:
+                row["followup_ttft_ms"] = round(base1.followup_ttft_ms, 1)
+            self.speeds.append(row)
             self._say("base", "Measured your current settings")
         if base1.status != "PASS" or not metric(base1, o.use):
             r.outcome = "base_failed"
@@ -445,7 +462,8 @@ class Tuner:
         planned = planned[:n_arms]
         arms = [ArmReport(p.arm.id, p.arm.label, dict(p.args), dict(p.env), p.arm.answer) for p in planned]
         by_id = {a.id: a for a in arms}
-        by_use = {p.arm.id: ("prompt" if p.arm.metric == "prompt" else o.use) for p in planned}
+        by_use = {p.arm.id: ("prompt" if p.arm.metric == "prompt"
+                             else "followup" if p.arm.metric == "followup" else o.use) for p in planned}
         self.planned_runs = self.done_runs + per_arm * (len(planned) + 1) - 1 + 1 + (o.confirm_pairs or 0) * 2
         if not planned and not planned_all:
             self._say("plan", "No other setting is worth trying on this PC")
@@ -507,7 +525,10 @@ class Tuner:
                         break
                     continue
                 if metric(res, o.use):
-                    self.speeds.append({"label": p.arm.label, "tok_s": round(float(metric(res, o.use)), 1)})
+                    row = {"label": p.arm.label, "tok_s": round(float(metric(res, o.use)), 1)}
+                    if res.followup_ttft_ms:
+                        row["followup_ttft_ms"] = round(res.followup_ttft_ms, 1)
+                    self.speeds.append(row)
                 over = self._memory_overrun(res, base1)
                 if over:
                     rep.status, rep.reason = "failed", over
@@ -697,11 +718,13 @@ class Tuner:
             dec = [c.decode_tok_s / b.decode_tok_s for b, c in final_pairs if c.decode_tok_s and b.decode_tok_s]
             r.gain_decode_pct = round(100 * (statistics.median(dec) - 1.0), 1) if dec else 0.0
             c_runs = [c for _, c in final_pairs]
+            fup_ms = [c.followup_ttft_ms for c in c_runs if c.followup_ttft_ms]
             r.chosen = {"decode_tok_s": round(statistics.median([c.decode_tok_s for c in c_runs if c.decode_tok_s]), 2)
                         if any(c.decode_tok_s for c in c_runs) else None,
                         "pp_tok_s": round(statistics.median([c.pp_long_tok_s or c.pp_tok_s for c in c_runs if c.pp_long_tok_s or c.pp_tok_s]), 1)
                         if any(c.pp_tok_s for c in c_runs) else None,
                         "rss_peak_mib": max([c.rss_peak_mib for c in c_runs if c.rss_peak_mib] or [None]) if any(c.rss_peak_mib for c in c_runs) else None,
+                        "followup_ttft_ms": round(statistics.median(fup_ms), 1) if fup_ms else None,
                         "vram_used_mib": max([c.vram_used_mib for c in c_runs if c.vram_used_mib] or [None]) if any(c.vram_used_mib for c in c_runs) else None}
         elif r.outcome == "improved" and per_request_chosen:
             r.gain_pct = r.gain_decode_pct = round(100 * ((r.per_request_confirm or {}).get("ratio", 1.0) - 1.0), 1)
@@ -709,7 +732,8 @@ class Tuner:
             r.faster_pairs = sum(1 for x in (r.per_request_confirm or {}).get("ratios", []) if x > 1.0)
             r.chosen = dict(r.base)
         else:
-            r.chosen = {k: r.base.get(k) for k in ("decode_tok_s", "pp_tok_s", "rss_peak_mib", "vram_used_mib")}
+            r.chosen = {k: r.base.get(k) for k in ("decode_tok_s", "pp_tok_s", "rss_peak_mib", "vram_used_mib",
+                                                   "followup_ttft_ms")}
         if r.outcome == "improved":
             r.message = "+%.0f%% faster answers" % r.gain_pct if r.gain_pct >= 0.5 else "slightly faster"
         self._say("done", r.message or "Done")

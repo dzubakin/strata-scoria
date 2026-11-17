@@ -55,6 +55,7 @@ class RequestSet:
     decode_tokens: int = 200
     pp_tokens: int = 4096
     long_tokens: int = 0              # 0 = no long prompt
+    followups: int = 0                # 0 = no follow-up reads; only a run judged on them sends them
 
 
 @dataclass
@@ -68,6 +69,8 @@ class RunResult:
     pp_cold_tok_s: float | None = None
     ttft_s: float | None = None
     pp_long_tok_s: float | None = None
+    followup_ttft_ms: float | None = None         # median engine-reported TTFT of the follow-up reads (ms)
+    followup_client_ttft_ms: float | None = None  # ... the same reads as the client's clock saw them (ms)
     rss_peak_mib: float | None = None
     vram_used_mib: float | None = None         # this run's total graphics memory in use (all cards, absolute)
     vram_added_mib: float | None = None        # ... minus what was in use before the engine started
@@ -197,6 +200,10 @@ def make_prompt(tokens: int, salt: str, chars_per_token: float = 4.4) -> str:
         size += len(s) + 1
     parts.append("Now answer in one short sentence: what is the main subject of the text above?")
     return " ".join(parts)
+
+
+FOLLOWUP_TOKENS = (7, 30)        # the short user turn a follow-up read is; every _SENTENCES line fits inside it
+FOLLOWUP_WARM_TOKENS = 512       # the conversation turn a follow-up read follows
 
 
 DECODE_PROMPTS = (
@@ -352,21 +359,89 @@ class WorkerEngine:
             with loopback.urlopen(req, timeout=timeout) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
+            raise self._start_failed(e) from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise self._start_failed(e) from None
+        self._sample_mem()
+        return data
+
+    def _start_failed(self, e: Exception) -> StartFailed:
+        """A failed request as the run's status: a 503 carries the engine's own last error line, and an allocation
+        failure is an OOM (#5078)."""
+        if isinstance(e, urllib.error.HTTPError):
             reason = f"the worker refused the request ({e.code}): {e.read()[:200]!r}"
             status = "NO_TOKENS"
-            if e.code >= 500:                    # the engine stopped under this request: its own last error line is the cause, and an allocation failure is an OOM (#5078)
+            if e.code >= 500:                    # the engine stopped under this request: its log line is the cause
                 native = native_failure(self.log_text()[-8000:])
                 if native:
                     reason += f" | engine: {native}"
                     if _NATIVE_OOM.search(native):
                         status = "OOM"
-            raise StartFailed(status, reason) from None
+            return StartFailed(status, reason)
+        code = self.proc.poll()
+        status, why = failure_kind(self.log_text()[-4000:], code) if code is not None else ("TIMEOUT", str(e))
+        return StartFailed(status, f"the engine did not answer: {why}")
+
+    def stream_chat(self, messages: list[dict[str, Any]], max_tokens: int,
+                    timeout: float = 1800.0) -> tuple[float | None, dict | None, str]:
+        """A streamed chat completion: (ms to the first content frame as the client saw it, timings block, answer)."""
+        body: dict[str, Any] = {"model": self.model, "stream": True, "max_tokens": max_tokens, "temperature": 0.0,
+                                "messages": messages, "strata_checkpoint": False}
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions",
+                                     data=json.dumps(body).encode(), headers=self._h(), method="POST")
+        started = time.monotonic()
+        first_ms: float | None = None
+        timings: dict | None = None
+        parts: list[str] = []
+        try:
+            with loopback.urlopen(req, timeout=timeout) as r:
+                for raw in r:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        frame = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    if frame.get("timings"):
+                        timings = frame["timings"]
+                    delta = ((frame.get("choices") or [{}])[0]).get("delta") or {}
+                    piece = delta.get("content") or delta.get("reasoning_content")
+                    if piece:
+                        if first_ms is None:
+                            first_ms = (time.monotonic() - started) * 1000.0
+                        if delta.get("content"):
+                            parts.append(delta["content"])
+        except urllib.error.HTTPError as e:
+            raise self._start_failed(e) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
-            code = self.proc.poll()
-            status, why = failure_kind(self.log_text()[-4000:], code) if code is not None else ("TIMEOUT", str(e))
-            raise StartFailed(status, f"the engine did not answer: {why}") from None
+            raise self._start_failed(e) from None
         self._sample_mem()
-        return data
+        return first_ms, timings, "".join(parts)
+
+    def measure_followups(self, count: int) -> tuple[float | None, float | None]:
+        """Follow-up reads: short user turns sent after a warm conversation turn, each continuing it, streamed.
+        Returns the medians of the engine-reported and client-observed TTFT in ms. The engine clock's TTFT is its
+        prompt_ms plus the first decode step, as the serve protocol reports it (tune_engine)."""
+        rng = random.Random(secrets.token_hex(6))
+        warm = make_prompt(FOLLOWUP_WARM_TOKENS, secrets.token_hex(6), self.s.chars_per_token)
+        data = self.chat(warm, 16)
+        answer = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "Noted."
+        conv: list[dict[str, Any]] = [{"role": "user", "content": warm}]
+        engine_ms: list[float] = []
+        client_ms: list[float] = []
+        for turn in rng.sample(_SENTENCES, count):
+            conv = conv + [{"role": "assistant", "content": answer}, {"role": "user", "content": turn}]
+            first_ms, timings, answer = self.stream_chat(conv, 16)
+            if timings and timings.get("prompt_ms") is not None:
+                engine_ms.append(float(timings["prompt_ms"]) + float(timings.get("predicted_per_token_ms") or 0.0))
+            if first_ms is not None:
+                client_ms.append(first_ms)
+        return (round(statistics.median(engine_ms), 1) if engine_ms else None,
+                round(statistics.median(client_ms), 1) if client_ms else None)
 
     # ---- measurements
     def decode_once(self, tune: dict[str, Any] | None = None, tokens: int = 200) -> float | None:
@@ -412,6 +487,8 @@ class WorkerEngine:
             res.status, res.reason = "NO_TOKENS", "the engine produced no measurable decode"
         else:
             res.decode_tok_s = round(statistics.median(runs), 3)
+        if spec.followups:
+            res.followup_ttft_ms, res.followup_client_ttft_ms = self.measure_followups(spec.followups)
         if spec.pp_tokens:
             cold = self.prompt_once(spec.pp_tokens)
             warm = self.prompt_once(spec.pp_tokens)

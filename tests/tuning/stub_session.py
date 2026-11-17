@@ -33,6 +33,12 @@ class StubEngine:
                       ttft_s=4096 / pp, rss_peak_mib=self.s.rss(self.args, self.env), vram_used_mib=self.s.vram(self.args),
                       vram_added_mib=self.s.vram(self.args) - 400, min_avail_mib=self.s.avail - self.s.rss(self.args, self.env),
                       facts=dict(self.facts), wall_s=self.s.run_s)
+        if spec.followups:
+            self.s.followups += spec.followups
+            ms = [self.s.followup(self.args, self.env) * (1.0 + self.s.rng.gauss(0.0, self.s.noise / 3))
+                  for _ in range(spec.followups)]
+            r.followup_ttft_ms = round(statistics.median(ms), 1)
+            r.followup_client_ttft_ms = round(r.followup_ttft_ms * 1.03, 1)
         return r
 
 
@@ -40,7 +46,7 @@ class StubSession:
     def __init__(self, *, model: Callable[..., float], pp: Callable[..., float] | None = None, noise: float = 0.005,
                  seed: int = 1, facts: dict[str, Any] | None = None, fail: Callable[[list[str], dict], StartFailed | None] | None = None,
                  rss: Callable[..., float] | None = None, vram: Callable[..., float] | None = None, avail: float = 40000,
-                 run_s: float = 90.0, clock: Any = None) -> None:
+                 run_s: float = 90.0, clock: Any = None, followup: Callable[..., float] | None = None) -> None:
         self.clock = clock
         self.model = model
         self.pp = pp or (lambda a, e: 1500.0)
@@ -52,8 +58,10 @@ class StubSession:
         self.vram = vram or (lambda a: 10000.0)
         self.avail = avail
         self.run_s = run_s
+        self.followup = followup or (lambda a, e: 900.0)   # follow-up read TTFT ms as a function of the flags
         self.runs: list[tuple[list[str], dict]] = []
         self.decodes = 0
+        self.followups = 0
         self.mem = {"total_mib": 64000, "available_mib": avail}
 
     def system(self) -> dict[str, Any]:
