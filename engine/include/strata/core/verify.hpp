@@ -154,12 +154,14 @@ public:
     }
     // One request's fixed vocabulary bias. Empty clears it; copied only when changed, on the final stage's device.
     bool set_logit_bias(const std::vector<float>& bias, std::string& err);
-    /// STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): the vocabulary's class bytes, n_vocab of them; empty turns the
-    /// lock off.  Every head pick then bans a candidate that would continue the word of the token its row follows in
-    /// the other script: row t of a window follows the window's token t (the fed-back token, then the drafts), so a
-    /// draft that continues a word in the other script is never kept.  Kept on the last stage's device.
-    bool set_script_classes(const std::vector<uint8_t>& classes, std::string& err);
-    bool script_lock_on() const { return next_ ? next_->script_lock_on() : script_class_d_ != nullptr; }
+    /// STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): the vocabulary's start and end script ids, n_vocab of each;
+    /// empty turns the lock off.  Every head pick then bans a candidate that would go on with the word so far in another
+    /// script.  Row t of a window follows the window's tokens 0..t (the fed-back token, then the drafts) and the two
+    /// tokens before the window (the session's `ple_prev`), so a draft that goes on in another script is never kept.
+    /// The start ids live on the last stage's device, the end ids on the host (the row masks are folded there).
+    /// A layer split's last stage, whose session `ple_prev` does not advance, folds over the window alone.
+    bool set_script_classes(const std::vector<uint8_t>& start, const std::vector<uint8_t>& end, std::string& err);
+    bool script_lock_on() const { return next_ ? next_->script_lock_on() : script_start_d_ != nullptr; }
 
     /// The penalty histories for `sampling_.penalty_last_n`: ONE ROW PER WINDOW ROW, T rows of `history_len`
     /// int32 slots at that stride (`strata::kernels::penalty_rows` builds them), most recent token LAST, unused
@@ -591,15 +593,24 @@ private:
 #endif
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
-    uint8_t* script_class_d_ = nullptr;   ///< set_script_classes: device [n_vocab]; null: the script lock is off
-    int32_t* script_prev_d_ = nullptr;    ///< device [kVerifyLongT]: the tokens the rows of a pick follow (script_stage)
-    /// The script lock's inputs for a pick: prev[t] (T of them) is the token row t follows.  No-op with the lock off.
-    bool script_stage(const int32_t* prev, int T, std::string& err);
+    uint8_t* script_start_d_ = nullptr;   ///< set_script_classes: device [n_vocab] start ids; null: the script lock is off
+    std::vector<uint8_t> script_end_;     ///< set_script_classes: host [n_vocab] end ids
+    uint64_t* script_ban_d_ = nullptr;    ///< device [kVerifyLongT]: the ban masks of a pick's rows (script_stage)
+    std::vector<uint64_t> script_ban_h_;  ///< the host side of script_ban_d_
+    int32_t script_before_[2] = {-1, -1}; ///< pl_launch: the session's ple_prev the flying window follows
+    /// The two tokens before a window for the lock's fold: the session's ple_prev where it advances, else none.
+    const int32_t* script_before(const int32_t* ple_prev) const { return ple_stage() ? ple_prev : nullptr; }
+    /// The script lock's inputs for a window's pick: row t goes on with the word of before[0], before[1] (oldest
+    /// first, -1 none; nullptr: none known) and tokens[0..t] (strata::core::script_window_bans).  No-op with the lock off.
+    bool script_stage(const int32_t* before, const int32_t* tokens, int T, std::string& err);
+    /// The same for the S rows of a batch window (last_rows_, last_tokens_): a slot's rows are contiguous and follow
+    /// that slot's session `ple_prev`.
+    bool script_stage_slots(int S, std::string& err);
     /// The lock's fields of a pick whose first row is staged row t0 (script_stage); untouched with the lock off.
     void script_row(strata::kernels::SamplerParams& sp, int t0) const {
-        if (script_class_d_ == nullptr) return;
-        sp.script_class = script_class_d_;
-        sp.script_prev = script_prev_d_ + t0;
+        if (script_start_d_ == nullptr) return;
+        sp.script_start = script_start_d_;
+        sp.script_ban = script_ban_d_ + t0;
     }
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none

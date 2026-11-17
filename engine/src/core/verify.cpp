@@ -12,6 +12,7 @@
 #include "strata/kernels/gfx_arch.hpp"
 #include "strata/core/verify.hpp"
 #include "strata/core/pending_cuda_error.hpp"
+#include "strata/core/script_lock.hpp"
 #include "strata/core/window_evict.hpp"
 #include "strata/core/expert_nibble.hpp"
 #include "strata/core/pin_budget.hpp"
@@ -783,8 +784,8 @@ Verifier::~Verifier() {
     if (tap_scratch_) cudaFree(tap_scratch_);
     if (h_tap_) cudaFreeHost(h_tap_);
     if (logit_bias_device_) cudaFree(logit_bias_device_);
-    if (script_class_d_) cudaFree(script_class_d_);
-    if (script_prev_d_) cudaFree(script_prev_d_);
+    if (script_start_d_) cudaFree(script_start_d_);
+    if (script_ban_d_) cudaFree(script_ban_d_);
     for (float* b : slot_bias_dev_) if (b) cudaFree(b);
     if (slot_hist_d_) cudaFree(slot_hist_d_);
     if (cs_ && cs_ != ext_stream_) cudaStreamDestroy(cs_);   // set_stream: the stage's stream, shared, not ours
@@ -930,43 +931,66 @@ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) 
     return true;
 }
 
-bool Verifier::set_script_classes(const std::vector<uint8_t>& classes, std::string& err) {
-    if (next_ && !next_->set_script_classes(classes, err)) return false;
+bool Verifier::set_script_classes(const std::vector<uint8_t>& start, const std::vector<uint8_t>& end, std::string& err) {
+    if (next_ && !next_->set_script_classes(start, end, err)) return false;
 #if defined(STRATA_GPU_METAL)
-    if (!classes.empty()) { err = "the script lock (STRATA_SCRIPT_LOCK) is the CUDA / HIP path"; return false; }
+    if (!start.empty()) { err = "the script lock (STRATA_SCRIPT_LOCK) is the CUDA / HIP path"; return false; }
     return true;
 #else
     if (le_ >= 0 && le_ < g_->n_layers) return true;   // an earlier stage picks nothing
     const OnDevice on_device(device_);
-    if (classes.empty()) {
-        if (script_class_d_) cudaFree(script_class_d_);
-        if (script_prev_d_) cudaFree(script_prev_d_);
-        script_class_d_ = nullptr;
-        script_prev_d_ = nullptr;
+    if (start.empty()) {
+        if (script_start_d_) cudaFree(script_start_d_);
+        if (script_ban_d_) cudaFree(script_ban_d_);
+        script_start_d_ = nullptr;
+        script_ban_d_ = nullptr;
+        script_end_.clear();
         return true;
     }
-    if (classes.size() != (size_t) n_vocab_) {
-        err = "script lock: the class table has " + std::to_string(classes.size()) + " tokens, the head " + std::to_string(n_vocab_);
+    if (start.size() != (size_t) n_vocab_ || end.size() != (size_t) n_vocab_) {
+        err = "script lock: the id tables have " + std::to_string(start.size()) + " and " + std::to_string(end.size()) +
+              " tokens, the head " + std::to_string(n_vocab_);
         return false;
     }
-    if ((script_class_d_ == nullptr && cudaMalloc((void**) &script_class_d_, classes.size()) != cudaSuccess) ||
-        (script_prev_d_ == nullptr && cudaMalloc((void**) &script_prev_d_, sizeof(last_tokens_)) != cudaSuccess) ||
-        cudaMemcpy(script_class_d_, classes.data(), classes.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
+    const size_t rows = sizeof(last_tokens_) / sizeof(last_tokens_[0]);
+    if ((script_start_d_ == nullptr && cudaMalloc((void**) &script_start_d_, start.size()) != cudaSuccess) ||
+        (script_ban_d_ == nullptr && cudaMalloc((void**) &script_ban_d_, rows * sizeof(uint64_t)) != cudaSuccess) ||
+        cudaMemcpy(script_start_d_, start.data(), start.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
         (void) cudaGetLastError();
-        err = "script lock: cannot upload the class table";
+        err = "script lock: cannot upload the start id table";
         return false;
     }
+    script_end_ = end;
+    script_ban_h_.assign(rows, 0);
     return true;
 #endif
 }
 
-bool Verifier::script_stage(const int32_t* prev, int T, std::string& err) {
-    if (script_class_d_ == nullptr) return true;
-    if (T < 0 || T > (int) (sizeof(last_tokens_) / sizeof(last_tokens_[0]))) { err = "script lock: too many rows"; return false; }
+bool Verifier::script_stage(const int32_t* before, const int32_t* tokens, int T, std::string& err) {
+    if (script_start_d_ == nullptr) return true;
+    if (T < 0 || T > (int) script_ban_h_.size()) { err = "script lock: too many rows"; return false; }
+    strata::core::script_window_bans(script_end_, before, tokens, T, script_ban_h_.data());
     // (pageable source: the copy has read it when the call returns)
-    if (T > 0 && cudaMemcpyAsync(script_prev_d_, prev, (size_t) T * sizeof(int32_t), cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
+    if (T > 0 && cudaMemcpyAsync(script_ban_d_, script_ban_h_.data(), (size_t) T * sizeof(uint64_t), cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
         (void) cudaGetLastError();
-        err = "script lock: cannot stage the rows' previous tokens";
+        err = "script lock: cannot stage the rows' ban masks";
+        return false;
+    }
+    return true;
+}
+
+bool Verifier::script_stage_slots(int S, std::string& err) {
+    if (script_start_d_ == nullptr) return true;
+    if (S < 0 || S > (int) script_ban_h_.size()) { err = "script lock: too many rows"; return false; }
+    for (int t = 0; t < S;) {
+        const int first = t;
+        while (t < S && last_rows_[t] == last_rows_[first]) ++t;
+        const int32_t* before = script_before(slots_[(size_t) last_rows_[first]]->ple_prev);
+        strata::core::script_window_bans(script_end_, before, last_tokens_ + first, t - first, script_ban_h_.data() + first);
+    }
+    if (S > 0 && cudaMemcpyAsync(script_ban_d_, script_ban_h_.data(), (size_t) S * sizeof(uint64_t), cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "script lock: cannot stage the rows' ban masks";
         return false;
     }
     return true;
@@ -3898,11 +3922,12 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         return true;
     }
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_class_d_ != nullptr)) {
+    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_start_d_ != nullptr)) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
-        // STRATA_SCRIPT_LOCK: row t follows the window's token t (also a greedy window: its in-graph argmax knows no lock)
-        if (!script_stage(tokens, T, err)) {
+        // STRATA_SCRIPT_LOCK: row t goes on with the word of the window's tokens 0..t and the two before the window
+        // (also a greedy window: its in-graph argmax knows no lock)
+        if (!script_stage(script_before(ss_->ple_prev), tokens, T, err)) {
             spec_q_ = nullptr;
             spec_nq_ = 0;
             return false;
@@ -5257,7 +5282,7 @@ int Verifier::slot_row_draw(int S, int t, strata::kernels::SamplerParams& sp, co
     const bool bias = sp.logit_bias != nullptr;
     hist = nullptr;
     hlen = 0;
-    if ((sp.greedy || sp.temperature <= 0.0f) && !pen && !bias && script_class_d_ == nullptr) return 0;   // a plain greedy slot keeps the window's argmax token untouched
+    if ((sp.greedy || sp.temperature <= 0.0f) && !pen && !bias && script_start_d_ == nullptr) return 0;   // a plain greedy slot keeps the window's argmax token untouched
     sp.counter = (uint64_t) last_pos_b_[t];   // Philox(seed, position): the solo window's draw for this position
     if (!pen) { sp.penalty_last_n = 0; return 1; }
     std::vector<const int32_t*> tails(slots_.size(), nullptr);
@@ -5293,7 +5318,7 @@ bool Verifier::sample_rows(int S, std::string& err) {
 #else
     bool any = false;
     std::vector<int32_t> hrows;
-    if (!script_stage(last_tokens_, S, err)) return false;   // STRATA_SCRIPT_LOCK: row t follows last_tokens_[t] in its slot
+    if (!script_stage_slots(S, err)) return false;   // STRATA_SCRIPT_LOCK: row t goes on with its slot's word
     for (int t = 0; t < S; ++t) {
         strata::kernels::SamplerParams sp;
         const int32_t* hist = nullptr;
@@ -5631,6 +5656,8 @@ bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string
         staged = pl_prev_[0] == ss.ple_prev[0] && pl_prev_[1] == ss.ple_prev[1];
     pl_prestaged_ = false;
     if (!staged) pl_stage(T, tokens, pos0, ss.ple_prev);
+    script_before_[0] = ss.ple_prev[0];   // STRATA_SCRIPT_LOCK's fold at pl_finish
+    script_before_[1] = ss.ple_prev[1];
     const int G = groups_[T] > 0 ? groups_[T] : 1;
     fl_T_ = T;
     fl_k_ = 0;
@@ -5776,10 +5803,11 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     if (le_ < g.n_layers) return true;   // an earlier stage: the hand-off is written
     const int T = fl_T_;
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_class_d_ != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
+    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_start_d_ != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) last_pos0_;
-        if (!script_stage(last_tokens_, T, err)) return false;   // the window pl_launch staged (no prestage while it flies)
+        // the window pl_launch staged (no prestage while it flies), after the session's ple_prev at its launch
+        if (!script_stage(script_before(script_before_), last_tokens_, T, err)) return false;
         script_row(sp, 0);
         sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
         if (cudaStreamSynchronize(cs_) != cudaSuccess) {

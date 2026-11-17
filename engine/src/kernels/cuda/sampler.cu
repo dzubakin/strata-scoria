@@ -98,19 +98,17 @@ __device__ __forceinline__ float apply_penalties(float logit, int count, const S
     return logit;
 }
 
-// STRATA_SCRIPT_LOCK (include/strata/core/script_lock.hpp): the start classes row t may not pick - 0 with no table, or
-// when the token the row follows ends with no letter.
-__device__ __forceinline__ unsigned script_row_ban(const SamplerParams& p, int t, int n_vocab) {
-    if (p.script_class == nullptr || p.script_prev == nullptr) return 0u;
-    const int prev = p.script_prev[t];
-    return prev >= 0 && prev < n_vocab ? script_ban(p.script_class[prev]) : 0u;
+// STRATA_SCRIPT_LOCK (include/strata/core/script_lock.hpp): the start script ids row t may not pick - 0 with no table,
+// or while the word the row goes on is in no locked script.
+__device__ __forceinline__ uint64_t script_row_ban(const SamplerParams& p, int t) {
+    return p.script_start == nullptr || p.script_ban == nullptr ? 0ull : p.script_ban[t];
 }
 
 // The value a candidate enters the chain with: its logit plus the bias, or -inf when the script lock bans it.  With no
 // ban it is `p.logit_bias ? l[v] + p.logit_bias[v] : l[v]`, bit for bit.
-__device__ __forceinline__ float entry_logit(const float* __restrict__ l, int v, const SamplerParams& p, unsigned ban) {
+__device__ __forceinline__ float entry_logit(const float* __restrict__ l, int v, const SamplerParams& p, uint64_t ban) {
     const float x = p.logit_bias ? l[v] + p.logit_bias[v] : l[v];
-    return ban != 0u && (p.script_class[v] & ban) != 0u ? __int_as_float(0xff800000) : x;
+    return ban != 0ull && script_banned(ban, p.script_start[v]) ? __int_as_float(0xff800000) : x;
 }
 
 /// **THE GREEDY ARGMAX, ONE BLOCK PER TOKEN, COVERING THE VOCABULARY.**
@@ -138,7 +136,7 @@ __global__ void sampler_greedy_kernel(const float* __restrict__ logits, int n_vo
     const int t = blockIdx.x;
     const float* l = logits + (size_t) t * n_vocab;
     (void) pmin;
-    const unsigned ban = script_row_ban(p, t, n_vocab);
+    const uint64_t ban = script_row_ban(p, t);
     const int* hrow = history ? history + (size_t) t * history_len : nullptr;
     int hlen = 0;
     if (hrow) {
@@ -316,7 +314,7 @@ __global__ void sampler_kernel(const float* __restrict__ logits, int n_vocab, in
     const int t = blockIdx.x;
     if (t >= n_tokens) return;
     const float* l = logits + (size_t) t * n_vocab;
-    const unsigned ban = script_row_ban(p, t, n_vocab);
+    const uint64_t ban = script_row_ban(p, t);
 
     // Temperature is needed by BOTH stages below, so it is computed here; the chain still APPLIES it after
     // the truncation filters - the survivors are chosen on the raw logits and only then scaled.
@@ -581,7 +579,7 @@ sampler_one_block_kernel(const float* __restrict__ logits, int n_vocab, const in
                          int history_len, const SamplerParams p, int* __restrict__ out) {
     const int t = blockIdx.x;
     const float* l = logits + (size_t) t * n_vocab;
-    const unsigned ban = script_row_ban(p, t, n_vocab);
+    const uint64_t ban = script_row_ban(p, t);
 
     // the penalty window and its membership bitmap, exactly as in `sampler_kernel`
     const int* hrow = history ? history + (size_t) t * history_len : nullptr;
@@ -719,7 +717,7 @@ sampler_split_part_kernel(const float* __restrict__ logits, int n_vocab, const i
     const float* l = logits + (size_t) t * n_vocab;
     const int warp = (int) (threadIdx.x >> 5), lane = (int) (threadIdx.x & 31);
     const int blo = (int) blockIdx.x * kSplitBlockSpan;
-    const unsigned ban = script_row_ban(p, t, n_vocab);
+    const uint64_t ban = script_row_ban(p, t);
 
     const int* hrow = history ? history + (size_t) t * history_len : nullptr;
     int hlen = 0;
@@ -1298,7 +1296,7 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
         }();
         // One block per token, 1,024 threads over the vocabulary.  See `sampler_greedy_kernel`.
         const int gthreads = 1024;
-        if (!(multi && shmem == 0 && !p.logit_bias && !p.script_class &&
+        if (!(multi && shmem == 0 && !p.logit_bias && !p.script_start &&
               sample_greedy_cluster(logits, n_tokens, n_vocab, out, stream)))
             sampler_greedy_kernel<<<(unsigned) n_tokens, gthreads, shmem, (cudaStream_t) stream>>>(
                 logits, n_vocab, history, history_len, p, p.penalty_last_n, p.penalty_last_n, out);

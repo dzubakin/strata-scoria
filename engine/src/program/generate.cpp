@@ -13826,23 +13826,27 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (prefill_head_alias_bound && !o.mtp.empty()) mtp.set_window_R(ver.final_R_all());
-        // STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): a head pick does not continue a word in the other script.  A
+        // STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): a head pick does not go on with a word in another script.  A
         // key that cannot act ends the start: a run that asked for the lock must not run without it.
         if (strata::core::script_lock_requested(std::getenv("STRATA_SCRIPT_LOCK"))) {
-            std::vector<uint8_t> cls;
+            std::vector<uint8_t> start, end;
             std::string why;
-            if (!strata::core::script_classes_load(o.pack, ver.vocab(), cls, why) || !ver.set_script_classes(cls, why) ||
-                (pipe && !ver_b.set_script_classes(cls, why))) {
+            if (!strata::core::script_ids_load(o.pack, ver.vocab(), start, end, why) || !ver.set_script_classes(start, end, why) ||
+                (pipe && !ver_b.set_script_classes(start, end, why))) {
                 std::fprintf(stderr, "strata serve: STRATA_SCRIPT_LOCK=1: %s\n", why.c_str());
                 return 1;
             }
-            long long n_lat = 0, n_cyr = 0;
-            for (uint8_t c : cls) {
-                n_lat += (c & strata::kernels::kScriptStartsLatin) != 0;
-                n_cyr += (c & strata::kernels::kScriptStartsCyrillic) != 0;
+            long long n_by[strata::core::kScriptCount + 1] = {};
+            for (uint8_t s : start) n_by[s <= strata::core::kScriptCount ? s : 0] += 1;
+            std::string by;
+            long long n_letter = 0;
+            for (int s = 1; s <= strata::core::kScriptCount; ++s) {
+                if (n_by[s] == 0) continue;
+                n_letter += n_by[s];
+                by += (by.empty() ? "" : ", ") + std::string(strata::core::kScriptNames[s]) + " " + std::to_string(n_by[s]);
             }
-            std::fprintf(stderr, "strata serve: STRATA_SCRIPT_LOCK=1 is on: of %lld tokens, %lld start with a Latin letter and "
-                                 "%lld with a Cyrillic one\n", (long long) cls.size(), n_lat, n_cyr);
+            std::fprintf(stderr, "strata serve: STRATA_SCRIPT_LOCK=1 is on: of %lld tokens, %lld start with a letter of a locked "
+                                 "script (%s)\n", (long long) start.size(), n_letter, by.c_str());
         }
 #if defined(STRATA_HAVE_DFLASH2)
 #if defined(STRATA_HAVE_DFLASH2)

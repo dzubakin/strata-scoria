@@ -9,6 +9,7 @@
 // DIFFER - then requires the kernel to agree with the specified one.  Without the first half, the test would
 // pass against either order.
 #include "strata/kernels/sampler.hpp"
+#include "strata/core/script_lock.hpp"
 
 #include <cuda_runtime.h>
 
@@ -532,37 +533,38 @@ int main(int argc, char** argv) {
         cudaFree(db);
     }
 
-    // STRATA_SCRIPT_LOCK (p.script_class, p.script_prev; strata/core/script_lock.hpp).  Row t bans every candidate
-    // that would continue the word of the token it follows in the other script.  The locked pick must equal the pick
+    // STRATA_SCRIPT_LOCK (p.script_start, p.script_ban; strata/core/script_lock.hpp).  Row t bans every candidate
+    // whose first letter is in another script than the word the row goes on.  The locked pick must equal the pick
     // over an input whose banned entries are already -inf, on each path: greedy, the sampled path ctest selects,
     // Gumbel, penalties, the spec judge, and the engine's vocabulary size.  The fixture first shows the lock changes
-    // the picks it bans (the favourite of a banned row wins without it) and keeps the rest; no table, or rows that
-    // follow no letter, leave every pick as it was.
+    // the picks it bans (the favourite of a banned row wins without it) and keeps the rest; no table, or rows whose
+    // word is in no script, leave every pick as it was.
     {
         namespace sk = strata::kernels;
+        namespace sl = strata::core;
         const int T = 8, H = 4;
-        // token v's class by v % 4: a Latin word piece, a Cyrillic word piece, a Latin word after a space, no letter
-        const uint8_t kinds[4] = {(uint8_t) (sk::kScriptStartsLatin | sk::kScriptEndsLatin),
-                                  (uint8_t) (sk::kScriptStartsCyrillic | sk::kScriptEndsCyrillic),
-                                  (uint8_t) sk::kScriptEndsLatin, 0};
+        // token v's start id by v % 4: a Latin word piece, a Cyrillic one, a Greek one, a word after a space
+        const uint8_t kinds[4] = {sl::kScriptLatin, sl::kScriptCyrillic, sl::kScriptGreek, sl::kScriptNone};
         auto table = [&](int nv) {
             std::vector<uint8_t> c((size_t) nv);
             for (int v = 0; v < nv; ++v) c[(size_t) v] = kinds[v % 4];
             return c;
         };
-        // row t follows prev[t]; fav[t] is its favourite by a wide margin.  Rows 0-2: a Latin piece after a Cyrillic
-        // one (banned); rows 3-4: a Cyrillic piece after a Latin piece or a spaced Latin word (banned); row 5: a spaced
-        // Latin word after a Cyrillic piece; row 6: a Latin piece after no letter; row 7: after an id outside the
-        // vocabulary (all three free).
-        const std::vector<int> prev = {1, 5, 9, 0, 2, 13, 3, NV + 7}, fav = {40, 44, 48, 41, 45, 42, 52, 56};
+        // row t goes on with a word in script word[t]; fav[t] is its favourite by a wide margin.  Rows 0-1: a Latin
+        // piece in a Cyrillic word; row 2: a Latin piece in a Greek word; row 3: a Cyrillic piece in a Latin word;
+        // row 4: a Greek piece in a Latin word (all banned).  Row 5: a spaced word after a Cyrillic one; row 6: a Latin
+        // piece in no word; row 7: a Latin piece in a Latin word (all free).
+        const uint8_t word[T] = {sl::kScriptCyrillic, sl::kScriptCyrillic, sl::kScriptGreek, sl::kScriptLatin,
+                                 sl::kScriptLatin, sl::kScriptCyrillic, sl::kScriptNone, sl::kScriptLatin};
+        std::vector<uint64_t> masks((size_t) T);
+        for (int t = 0; t < T; ++t) masks[(size_t) t] = sl::script_ban_mask(word[t]);
+        const std::vector<int> fav = {40, 44, 48, 41, 42, 43, 52, 56};
         const int n_ban_rows = 5;
         const float ninf = -std::numeric_limits<float>::infinity();
-        auto prebanned = [&](std::vector<float> l, const std::vector<uint8_t>& c, const std::vector<int>& pv, int nv) {
-            for (size_t t = 0; t < pv.size(); ++t) {
-                const unsigned ban = pv[t] >= 0 && pv[t] < nv ? sk::script_ban(c[(size_t) pv[t]]) : 0u;
+        auto prebanned = [&](std::vector<float> l, const std::vector<uint8_t>& c, const std::vector<uint64_t>& m, int nv) {
+            for (size_t t = 0; t < m.size(); ++t)
                 for (int v = 0; v < nv; ++v)
-                    if (c[(size_t) v] & ban) l[t * (size_t) nv + (size_t) v] = ninf;
-            }
+                    if (sk::script_banned(m[t], c[(size_t) v])) l[t * (size_t) nv + (size_t) v] = ninf;
             return l;
         };
         const std::vector<uint8_t> cls = table(NV);
@@ -573,17 +575,17 @@ int main(int argc, char** argv) {
         for (int t = 0; t < T; ++t) l[(size_t) t * NV + (size_t) fav[(size_t) t]] = 8.0f;
         std::vector<int> hist((size_t) T * H);
         for (auto& h : hist) h = (int) (rng() % NV);
-        const std::vector<float> pre = prebanned(l, cls, prev, NV);
+        const std::vector<float> pre = prebanned(l, cls, masks, NV);
         uint8_t* d_cls = nullptr;
-        int* d_prev = nullptr;
-        int* d_free = nullptr;   // every row follows a token with no letter
-        const std::vector<int> free_prev((size_t) T, 3);
-        check(cudaMalloc(&d_cls, cls.size()), "script class malloc");
-        check(cudaMalloc(&d_prev, prev.size() * sizeof(int)), "script prev malloc");
-        check(cudaMalloc(&d_free, free_prev.size() * sizeof(int)), "script free malloc");
-        check(cudaMemcpy(d_cls, cls.data(), cls.size(), cudaMemcpyHostToDevice), "script class upload");
-        check(cudaMemcpy(d_prev, prev.data(), prev.size() * sizeof(int), cudaMemcpyHostToDevice), "script prev upload");
-        check(cudaMemcpy(d_free, free_prev.data(), free_prev.size() * sizeof(int), cudaMemcpyHostToDevice), "script free upload");
+        uint64_t* d_prev = nullptr;   // the rows' ban masks
+        uint64_t* d_free = nullptr;   // every row's word is in no script
+        const std::vector<uint64_t> free_masks((size_t) T, sl::script_ban_mask(sl::kScriptNone));
+        check(cudaMalloc(&d_cls, cls.size()), "script start malloc");
+        check(cudaMalloc(&d_prev, masks.size() * sizeof(uint64_t)), "script mask malloc");
+        check(cudaMalloc(&d_free, free_masks.size() * sizeof(uint64_t)), "script free malloc");
+        check(cudaMemcpy(d_cls, cls.data(), cls.size(), cudaMemcpyHostToDevice), "script start upload");
+        check(cudaMemcpy(d_prev, masks.data(), masks.size() * sizeof(uint64_t), cudaMemcpyHostToDevice), "script mask upload");
+        check(cudaMemcpy(d_free, free_masks.data(), free_masks.size() * sizeof(uint64_t), cudaMemcpyHostToDevice), "script free upload");
         int wrong = 0, cases = 0, changed = 0;
         for (bool greedy : {true, false}) for (bool penalty : {false, true}) for (bool gumbel : {false, true}) {
             if (greedy && gumbel) continue;
@@ -594,7 +596,7 @@ int main(int argc, char** argv) {
             DeviceRows raw(l, T, hist, penalty ? H : 0), ref(pre, T, hist, penalty ? H : 0);
             const std::vector<int> plain = raw.sample(p, nullptr), want = ref.sample(p, nullptr);
             sk::SamplerParams pl = p;
-            pl.script_class = d_cls; pl.script_prev = d_prev;
+            pl.script_start = d_cls; pl.script_ban = d_prev;
             const std::vector<int> got = raw.sample(pl, nullptr);
             ++cases;
             bool ok = got == want;
@@ -605,9 +607,9 @@ int main(int argc, char** argv) {
                 if (!banned_row && got[(size_t) t] != plain[(size_t) t]) ok = false;   // a free row draws as before
                 changed += got[(size_t) t] != plain[(size_t) t];
             }
-            pl.script_class = nullptr;                                             // no table: the old picks
+            pl.script_start = nullptr;                                             // no table: the old picks
             if (raw.sample(pl, nullptr) != plain) ok = false;
-            pl.script_class = d_cls; pl.script_prev = d_free;                      // no row follows a letter
+            pl.script_start = d_cls; pl.script_ban = d_free;                       // no row's word is in a script
             if (raw.sample(pl, nullptr) != plain) ok = false;
             if (!greedy) {   // the spec judge: row t's draft is its banned favourite; it is never kept
                 int32_t* d_dtok = nullptr;
@@ -622,7 +624,7 @@ int main(int argc, char** argv) {
                     if (ran) check(cudaMemcpy(o.data(), d_o, o.size() * sizeof(int), cudaMemcpyDeviceToHost), "script spec back");
                     return o;
                 };
-                pl.script_prev = d_prev;
+                pl.script_ban = d_prev;
                 bool ran_l = false, ran_r = false;
                 const std::vector<int> sgot = spec(raw, pl, ran_l), swant = spec(ref, p, ran_r);
                 if (ran_l != ran_r || sgot != swant) ok = false;
@@ -646,20 +648,22 @@ int main(int argc, char** argv) {
             const std::vector<uint8_t> big = table(vocab);
             std::vector<float> lb((size_t) vocab * 2);
             for (auto& v : lb) v = g(rng);
-            const std::vector<int> bprev = {1, 3}, bfav = {200000, 200000};   // 200000 % 4 == 0: a Latin piece
+            // row 0 goes on with a Cyrillic word (banned), row 1 with none (free)
+            const std::vector<uint64_t> bmask = {sl::script_ban_mask(sl::kScriptCyrillic), sl::script_ban_mask(sl::kScriptNone)};
+            const std::vector<int> bfav = {200000, 200000};   // 200000 % 4 == 0: a Latin piece
             for (int t = 0; t < 2; ++t) lb[(size_t) t * vocab + (size_t) bfav[(size_t) t]] = 9.0f;
-            const std::vector<float> bpre = prebanned(lb, big, bprev, vocab);
+            const std::vector<float> bpre = prebanned(lb, big, bmask, vocab);
             uint8_t* d_big = nullptr;
-            check(cudaMalloc(&d_big, big.size()), "script big class malloc");
-            check(cudaMemcpy(d_big, big.data(), big.size(), cudaMemcpyHostToDevice), "script big class upload");
-            check(cudaMemcpy(d_prev, bprev.data(), bprev.size() * sizeof(int), cudaMemcpyHostToDevice), "script big prev upload");
+            check(cudaMalloc(&d_big, big.size()), "script big start malloc");
+            check(cudaMemcpy(d_big, big.data(), big.size(), cudaMemcpyHostToDevice), "script big start upload");
+            check(cudaMemcpy(d_prev, bmask.data(), bmask.size() * sizeof(uint64_t), cudaMemcpyHostToDevice), "script big mask upload");
             DeviceRows raw(lb, 2, {}, 0), ref(bpre, 2, {}, 0);
             for (bool greedy : {true, false}) {
                 sk::SamplerParams p;
                 p.greedy = greedy; p.temperature = greedy ? 0.0f : 0.8f; p.seed = 7;
                 const std::vector<int> want = ref.sample(p, nullptr);
                 sk::SamplerParams pl = p;
-                pl.script_class = d_big; pl.script_prev = d_prev;
+                pl.script_start = d_big; pl.script_ban = d_prev;
                 const std::vector<int> got = raw.sample(pl, nullptr);
                 ++cases;
                 const bool ok = got == want && got[0] != bfav[0] && (!greedy || got[1] == bfav[1]);
