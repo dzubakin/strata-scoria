@@ -14,6 +14,15 @@
 #if defined(_MSC_VER)
 #include <intrin.h>   // __cpuidex, __rdtsc (STRATA_POOL_UMWAIT)
 #endif
+// STRATA_POOL_UMWAIT has two forms: UMONITOR/UMWAIT (WAITPKG) in an MSVC x64 build, MONITORX/MWAITX (AMD) in a GCC or
+// Clang x86-64 build.  clang-cl (the Windows HIP build) has neither: its workers spin.
+#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
+#define STRATA_POOL_WAIT_WAITPKG 1
+#elif !defined(_MSC_VER) && (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+#define STRATA_POOL_WAIT_MWAITX 1
+#include <cpuid.h>       // __get_cpuid
+#include <x86intrin.h>   // __rdtsc, _mm_monitorx, _mm_mwaitx
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,16 +45,18 @@
 namespace strata::kernels::cpu {
 
 namespace {
-// STRATA_POOL_UMWAIT=<TSC cycles> (experimental, x86 WAITPKG only): a parked worker waits with UMONITOR/UMWAIT on the
-// epoch's cache line instead of spinning on _mm_pause.  It wakes when the host publishes (a write to that line) or
-// after the cycles, in the light C0.1 state; on a laptop the CPU then gives back the power the spin took, which the
-// GPU's share of the budget gets.  0 or unset (or no WAITPKG): the spin, unchanged.  STRATA_POOL_UMWAIT_C02=1: the
-// deeper C0.2 state (slower wake).  MSVC x64 only for now (the intrinsics need no target flag there); other builds spin.
+// STRATA_POOL_UMWAIT=<TSC cycles> (experimental, x86): a parked worker waits on the epoch's cache line instead of
+// spinning on _mm_pause.  It wakes when the host publishes (a write to that line) or after the cycles; on a laptop the
+// CPU then gives back the power the spin took, which the GPU's share of the budget gets.  0 or unset (or a CPU without
+// the instructions): the spin, unchanged.  An MSVC x64 build waits with UMONITOR/UMWAIT (Intel WAITPKG) in the light
+// C0.1 state, STRATA_POOL_UMWAIT_C02=1 the deeper C0.2 (slower wake).  A GCC or Clang x86-64 build waits with
+// MONITORX/MWAITX (AMD, CPUID 8000_0001 ECX bit 29): the light state is C0 (MWAITX hint 0xF0), STRATA_POOL_UMWAIT_C02=1
+// asks for C1 (hint 0x00).  Other builds spin.
 uint64_t umwait_cycles() {
     static const uint64_t c = [] {
         const char* e = std::getenv("STRATA_POOL_UMWAIT");
         if (e == nullptr || std::atoll(e) <= 0) return (uint64_t) 0;
-#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)   // MSVC proper: clang-cl (the Windows HIP build) has no WAITPKG intrinsics by default
+#if defined(STRATA_POOL_WAIT_WAITPKG)
         int r[4] = {0, 0, 0, 0};
         __cpuidex(r, 7, 0);
         if (((r[2] >> 5) & 1) == 0) {
@@ -54,12 +65,30 @@ uint64_t umwait_cycles() {
         }
         std::fprintf(stderr, "strata: STRATA_POOL_UMWAIT: parked workers wait with UMWAIT (%lld cycles)\n", std::atoll(e));
         return (uint64_t) std::atoll(e);
+#elif defined(STRATA_POOL_WAIT_MWAITX)
+        unsigned a = 0, b = 0, cx = 0, d = 0;
+        if (__get_cpuid(0x80000001u, &a, &b, &cx, &d) == 0 || ((cx >> 29) & 1u) == 0) {
+            std::fprintf(stderr, "strata: STRATA_POOL_UMWAIT: this CPU has no MWAITX, the workers spin\n");
+            return (uint64_t) 0;
+        }
+        // MWAITX takes a 32-bit timer: a longer wait is clamped to it.
+        const uint64_t t = (std::min)((uint64_t) std::atoll(e), (uint64_t) 0xFFFFFFFFu);
+        std::fprintf(stderr, "strata: STRATA_POOL_UMWAIT: parked workers wait with MWAITX (%llu cycles)\n",
+                     (unsigned long long) t);
+        return t;
 #else
         return (uint64_t) 0;
 #endif
     }();
     return c;
 }
+#if defined(STRATA_POOL_WAIT_MWAITX)
+// The MWAITX pair in functions of their own: the target attribute lets the intrinsics compile without -mmwaitx on the
+// whole file.  Arm the monitor on the line of `p`; then wait for a write to that line or for `ticks` TSC ticks (ECX
+// bit 1 turns the EBX timer on).  `hint` 0xF0 = C0, the fastest wake; 0x00 = C1.
+__attribute__((target("mwaitx"))) void mwaitx_arm(const volatile void* p) { _mm_monitorx((void*) p, 0, 0); }
+__attribute__((target("mwaitx"))) void mwaitx_wait(unsigned hint, unsigned ticks) { _mm_mwaitx(2, hint, ticks); }
+#endif
 unsigned umwait_state() {
     static const unsigned s = [] { const char* e = std::getenv("STRATA_POOL_UMWAIT_C02"); return e && *e == '1' ? 0u : 1u; }();
     return s;   // 1 = C0.1 (light), 0 = C0.2
@@ -1012,13 +1041,13 @@ void ExpertPool::worker(int id) {
         const auto parked_at = std::chrono::steady_clock::now();
         uint32_t spins = 0;
         const uint64_t um = umwait_cycles();
-#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)   // MSVC proper: clang-cl (the Windows HIP build) has no WAITPKG intrinsics by default
+#if defined(STRATA_POOL_WAIT_WAITPKG) || defined(STRATA_POOL_WAIT_MWAITX)
         const uint64_t um_esc = umwait_escalate();
         const uint64_t um_t0 = um != 0 && um_esc != 0 ? __rdtsc() : 0;
 #endif
         while (epoch_.load(std::memory_order_acquire) == seen) {
             if (stop_.load(std::memory_order_relaxed)) return;
-#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)   // MSVC proper: clang-cl (the Windows HIP build) has no WAITPKG intrinsics by default
+#if defined(STRATA_POOL_WAIT_WAITPKG)
             if (um != 0) {   // STRATA_POOL_UMWAIT: wake on the publish's write to epoch_, or after `um` cycles
                 _umonitor((void*) &epoch_);
                 if (epoch_.load(std::memory_order_acquire) != seen) break;
@@ -1026,6 +1055,14 @@ void ExpertPool::worker(int id) {
                 const unsigned st = um_esc != 0 ? (now - um_t0 < um_esc ? 1u : 0u) : umwait_state();
                 _umwait(st, now + um);
                 if ((++spins & 15u) != 0) continue;   // each wait is ~um cycles: look at the clock more often
+            } else
+#elif defined(STRATA_POOL_WAIT_MWAITX)
+            if (um != 0) {   // STRATA_POOL_UMWAIT: the same wait by MWAITX, whose timer counts from the wait, not to a deadline
+                mwaitx_arm(&epoch_);
+                if (epoch_.load(std::memory_order_acquire) != seen) break;
+                const unsigned st = um_esc != 0 ? (__rdtsc() - um_t0 < um_esc ? 1u : 0u) : umwait_state();
+                mwaitx_wait(st != 0 ? 0xF0u : 0x00u, (unsigned) um);
+                if ((++spins & 15u) != 0) continue;
             } else
 #endif
             {
