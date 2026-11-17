@@ -131,6 +131,13 @@ ARMS: tuple[Arm, ...] = (
     # an AMD opt-in, docs/TROUBLESHOOTING.md).
     Arm("kv_host_dma", "Copy the conversation memory to RAM by DMA during prompts", "exact", {},
         {"STRATA_KV_HOST_DMA": "1"}, backends=("hip",), classes=("B", "C"), needs=("kv_streams",), metric="prompt"),
+    # `--short-read 32` cuts a short follow-up read by about 74 % (FORK.md); judged on the follow-up reads. An 8 GB
+    # card lends the output head's VRAM to the prompt path while it reads. 896 → 261 ms there (docs/PREFILL_HEAD_ALIAS.md).
+    Arm("short_read_32", "Start short follow-up answers sooner", "exact", {"--short-read": 32},
+        classes=("C",), needs=("short_read_unset", "vram_gt_8g"), metric="followup"),
+    Arm("short_read_32_8g", "Start short follow-up answers sooner, lending the answer head's memory to the prompt path",
+        "exact", {"--short-read": 32, "--prefill-head-alias": True},
+        classes=("C",), needs=("short_read_unset", "vram_le_8g"), metric="followup"),
     # --- thorough only: measured as no effect (spec 4.2-4.4), tried last ------------------------------------------------------
     Arm("pin_by_need", "Pin memory only when needed", "exact", {}, {"STRATA_PIN_BY_NEED": "1"},
         backends=("cuda",), classes=("C",), needs=("one_gpu",), deep_only=True),
@@ -243,6 +250,7 @@ def condition_holds(name: str, ctx: Context) -> bool:
         "vram_ge_24g": ctx.vram_mib >= 24000,
         "discrete_gpu": not (ctx.arch and ctx.arch.split(":")[0] in ("gfx1151", "gfx1150", "gfx1103")),   # an APU's pool is shared with the expert cache
         "vram_le_8g": 0 < ctx.vram_mib <= 8400,
+        "vram_gt_8g": ctx.vram_mib > 8400,
         "gfx12": bool(ctx.arch and ctx.arch.startswith("gfx12")),
         "windows_amd_kv_stream": ctx.backend == "hip" and sys.platform == "win32" and "--kv-resident" in ctx.base_args,
         "pcie_bound": 0 < ctx.vram_mib < 24000,
@@ -251,6 +259,8 @@ def condition_holds(name: str, ctx: Context) -> bool:
         "long_prompts": ctx.context_tokens >= 65536 or ctx.use == "coding",
         # --kv-resident below the context: the rest of the K/V streams from RAM
         "kv_streams": 0 < (_as_number(_current(ctx.base_args, "--kv-resident")) or 0) < ctx.context_tokens,
+        # the user has not set it: a shorter read than their own is not the tuner's to choose
+        "short_read_unset": "--short-read" not in ctx.base_args,
     }.get(name, False)
 
 
