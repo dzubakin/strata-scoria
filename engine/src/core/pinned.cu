@@ -6,6 +6,7 @@
 #include "strata/core/arch_defaults.hpp"   // arena_skip_thp_request
 #include "strata/core/page_cache_drop.hpp"   // drop_range (the drop behind the arena read, Linux)
 #include "strata/kernels/cpu/expert_layout.hpp"   // per-role slice geometry for STRATA_NUMA_ARENA=1
+#include "strata/core/arena_node.hpp"   // STRATA_ARENA_NODE: the arena's NUMA node, bound before the register faults it in
 #if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
 #include "strata/core/kfd_quiet.hpp"   // NOREG: the arena's mode and its lock (the Radeon 780M class, Linux HIP)
 #endif
@@ -551,6 +552,7 @@ void* reserve(uint64_t bytes, PageBacking& got, std::string& note, const std::st
             note.resize(note.size() - four_k.size());
         note += "; transparent huge pages requested (MADV_HUGEPAGE)";
     }
+    note += strata::core::arena_node::bind(p, bytes);   // no page is touched yet: the register faults them in
     return p;
 #endif
 }
