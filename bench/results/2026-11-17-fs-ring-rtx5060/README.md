@@ -57,17 +57,25 @@ same for `rows-rg.log`.
 
 - Not the expert cache. Without the ring the expert misses rise: 177.3 against 116.3 a token, a hit rate of 52 %
   against 69 %. The ring does its job: about 184 copies a token, 27 % of them used.
-- The KV window. The server fits the start to the card (`serve/server.py` `engine_args` →
+- Not the KV window either. The server fits the start to the card (`serve/server.py` `engine_args` →
   `strata_control/vram_fit.py` `fit_start`). On CUDA it shrinks only `--kv-resident`, and the reserve counts
   against the room. With the ring's reserve of 1095 MiB the engine starts with `--kv-resident 4096`; without it,
-  with 8192 (the configuration asks 32768). So the ring form streams 56 % more KV from RAM: 4.23 against 2.71 MiB a token.
-- Both the KV stream and the ring copies cross the same PCIe link. These rows do not split the two costs.
+  with 8192 (the configuration asks 32768). So the ring form streams 56 % more KV from RAM: 4.23 against 2.71 MiB a
+  token. A third row splits this out: `rows-kw.log` (18.11, 01:07-01:31) runs the box without the ring recipe; the
+  reference rows `kwa`..`kwd` start at the fitted 8192, the arm rows `kwk41`..`kwk43` with `--kv-resident 4096`
+  pinned. The arms stream the same extra KV: 4.20 against 2.69 MiB a token. They lose no speed: score +1.60 %,
+  [−2.04, +5.23], over 3 pairs (+0.38 +3.22 +1.20); decode +1.68 %, prefill −0.27 %. Accepted drafts a token run a
+  little higher in the arms (0.562-0.571 against 0.540-0.569); the bench's own read that evens them out gives
+  −0.19 %, [−3.89, +3.50]. Three pairs leave a wide interval, but neither read points to the 1.7 % gap.
+- So the cost belongs to the ring itself. No row runs the ring at the 8192 window: this is the difference of the two
+  rows, not a measurement. The likely part: about 184 ring copies a token cross the same PCIe link as the KV
+  stream and the cache misses.
 
-Reproduce: `python3 why.py rows-ng.log` (and `rows-rg.log`).
+Reproduce: `python3 why.py rows-ng.log` (and `rows-rg.log`, `rows-kw.log`); `python3 score.py rows-kw.log`.
 
 ## Files
 
-- `rows-rg.log`, `rows-ng.log`: each chain's lines from its start specs to the last row (host paths replaced; long
-  lines cut by the logger).
+- `rows-rg.log`, `rows-ng.log`, `rows-kw.log`: each chain's lines from its start specs to the last row (host paths
+  replaced; long lines cut by the logger).
 - `score.py`: the pair Δ and the interval from one rows file, one metric a call.
 - `why.py`: per row, the expert misses a token, the ring counters and the KV read from RAM.
