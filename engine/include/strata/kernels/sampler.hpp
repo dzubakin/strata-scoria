@@ -10,7 +10,22 @@
 #include <cstddef>
 #include <cstdint>
 
+#if defined(__CUDACC__) || defined(__HIPCC__)
+#define STRATA_SCRIPT_HD __host__ __device__
+#else
+#define STRATA_SCRIPT_HD
+#endif
+
 namespace strata::kernels {
+
+// STRATA_SCRIPT_LOCK (include/strata/core/script_lock.hpp): a token's class byte, from its own bytes.
+constexpr uint8_t kScriptStartsLatin = 1, kScriptStartsCyrillic = 2, kScriptEndsLatin = 4, kScriptEndsCyrillic = 8;
+// The start classes a pick may not have after a token of class `prev`: a word that ends in one script does not go on
+// in the other.
+STRATA_SCRIPT_HD inline unsigned script_ban(unsigned prev) {
+    return ((prev & kScriptEndsCyrillic) ? (unsigned) kScriptStartsLatin : 0u) |
+           ((prev & kScriptEndsLatin) ? (unsigned) kScriptStartsCyrillic : 0u);
+}
 
 struct SamplerParams {
     int top_k = 20;              // sampled path: 1..64 as given; 0 (off) or more than 64 keep the widest list, 64
@@ -27,6 +42,10 @@ struct SamplerParams {
     bool greedy = false;
     const float* logit_bias = nullptr; // optional device array [n_vocab], added BEFORE penalties/filters; -inf bans
     bool gumbel = false;         // STRATA_SPEC_GUMBEL=1: Gumbel-max pick keyed by (seed, counter, token id) - see sampler.cu
+    // STRATA_SCRIPT_LOCK=1: device [n_vocab] class bytes; with `script_prev`, row t bans every candidate v with
+    // script_class[v] & script_ban(script_class[script_prev[t]]) (-inf, beside the bias).  nullptr: off.
+    const uint8_t* script_class = nullptr;
+    const int* script_prev = nullptr;   // device [n_tokens]: the token row t's pick follows (an id outside the vocabulary bans nothing)
 };
 
 // logits (n_tokens, n_vocab) -> one sampled token id per row in `out`.

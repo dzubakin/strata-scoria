@@ -783,6 +783,8 @@ Verifier::~Verifier() {
     if (tap_scratch_) cudaFree(tap_scratch_);
     if (h_tap_) cudaFreeHost(h_tap_);
     if (logit_bias_device_) cudaFree(logit_bias_device_);
+    if (script_class_d_) cudaFree(script_class_d_);
+    if (script_prev_d_) cudaFree(script_prev_d_);
     for (float* b : slot_bias_dev_) if (b) cudaFree(b);
     if (slot_hist_d_) cudaFree(slot_hist_d_);
     if (cs_ && cs_ != ext_stream_) cudaStreamDestroy(cs_);   // set_stream: the stage's stream, shared, not ours
@@ -925,6 +927,48 @@ bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) 
     }
     logit_bias_host_ = bias;
     sampling_.logit_bias = bias.empty() ? nullptr : logit_bias_device_;
+    return true;
+}
+
+bool Verifier::set_script_classes(const std::vector<uint8_t>& classes, std::string& err) {
+    if (next_ && !next_->set_script_classes(classes, err)) return false;
+#if defined(STRATA_GPU_METAL)
+    if (!classes.empty()) { err = "the script lock (STRATA_SCRIPT_LOCK) is the CUDA / HIP path"; return false; }
+    return true;
+#else
+    if (le_ >= 0 && le_ < g_->n_layers) return true;   // an earlier stage picks nothing
+    const OnDevice on_device(device_);
+    if (classes.empty()) {
+        if (script_class_d_) cudaFree(script_class_d_);
+        if (script_prev_d_) cudaFree(script_prev_d_);
+        script_class_d_ = nullptr;
+        script_prev_d_ = nullptr;
+        return true;
+    }
+    if (classes.size() != (size_t) n_vocab_) {
+        err = "script lock: the class table has " + std::to_string(classes.size()) + " tokens, the head " + std::to_string(n_vocab_);
+        return false;
+    }
+    if ((script_class_d_ == nullptr && cudaMalloc((void**) &script_class_d_, classes.size()) != cudaSuccess) ||
+        (script_prev_d_ == nullptr && cudaMalloc((void**) &script_prev_d_, sizeof(last_tokens_)) != cudaSuccess) ||
+        cudaMemcpy(script_class_d_, classes.data(), classes.size(), cudaMemcpyHostToDevice) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "script lock: cannot upload the class table";
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool Verifier::script_stage(const int32_t* prev, int T, std::string& err) {
+    if (script_class_d_ == nullptr) return true;
+    if (T < 0 || T > (int) (sizeof(last_tokens_) / sizeof(last_tokens_[0]))) { err = "script lock: too many rows"; return false; }
+    // (pageable source: the copy has read it when the call returns)
+    if (T > 0 && cudaMemcpyAsync(script_prev_d_, prev, (size_t) T * sizeof(int32_t), cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
+        (void) cudaGetLastError();
+        err = "script lock: cannot stage the rows' previous tokens";
+        return false;
+    }
     return true;
 }
 
@@ -3854,9 +3898,16 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
         return true;
     }
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {
+    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_class_d_ != nullptr)) {
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) pos0;
+        // STRATA_SCRIPT_LOCK: row t follows the window's token t (also a greedy window: its in-graph argmax knows no lock)
+        if (!script_stage(tokens, T, err)) {
+            spec_q_ = nullptr;
+            spec_nq_ = 0;
+            return false;
+        }
+        script_row(sp, 0);
         // STRATA_SPEC_PROB: the drafter's q lists for this window, judged by rejection sampling (spec_prob.hpp)
         bool judged = false;
         if (sampled && (measure || (spec_q_ != nullptr && spec_nq_ > 0 && T > 1)) && T <= kVerifyMaxT) {
@@ -5206,7 +5257,7 @@ int Verifier::slot_row_draw(int S, int t, strata::kernels::SamplerParams& sp, co
     const bool bias = sp.logit_bias != nullptr;
     hist = nullptr;
     hlen = 0;
-    if ((sp.greedy || sp.temperature <= 0.0f) && !pen && !bias) return 0;   // a plain greedy slot keeps the window's argmax token untouched
+    if ((sp.greedy || sp.temperature <= 0.0f) && !pen && !bias && script_class_d_ == nullptr) return 0;   // a plain greedy slot keeps the window's argmax token untouched
     sp.counter = (uint64_t) last_pos_b_[t];   // Philox(seed, position): the solo window's draw for this position
     if (!pen) { sp.penalty_last_n = 0; return 1; }
     std::vector<const int32_t*> tails(slots_.size(), nullptr);
@@ -5242,6 +5293,7 @@ bool Verifier::sample_rows(int S, std::string& err) {
 #else
     bool any = false;
     std::vector<int32_t> hrows;
+    if (!script_stage(last_tokens_, S, err)) return false;   // STRATA_SCRIPT_LOCK: row t follows last_tokens_[t] in its slot
     for (int t = 0; t < S; ++t) {
         strata::kernels::SamplerParams sp;
         const int32_t* hist = nullptr;
@@ -5249,6 +5301,7 @@ bool Verifier::sample_rows(int S, std::string& err) {
         const int r = slot_row_draw(S, t, sp, hist, hlen, hrows, err);
         if (r < 0) return false;
         if (r == 0) continue;
+        script_row(sp, t);
         strata::kernels::sample_tokens(head_logits_ + (size_t) t * (size_t) n_vocab_, 1, (int) n_vocab_, hist, hlen, sp, m_out_ + t, cs_);
         any = true;
     }
@@ -5723,9 +5776,11 @@ bool Verifier::pl_finish(int32_t* out, std::string& err) {
     if (le_ < g.n_layers) return true;   // an earlier stage: the hand-off is written
     const int T = fl_T_;
     const bool sampled = !sampling_.greedy && sampling_.temperature > 0.0f;
-    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
+    if (head_sampling_ && (sampled || hist_d_ != nullptr || sampling_.logit_bias != nullptr || script_class_d_ != nullptr)) {   // run()'s host-side sampling, Philox(seed, pos0 + t)
         SamplerParams sp = sampling_;
         sp.counter = (uint64_t) last_pos0_;
+        if (!script_stage(last_tokens_, T, err)) return false;   // the window pl_launch staged (no prestage while it flies)
+        script_row(sp, 0);
         sample_tokens(head_logits_, T, (int) n_vocab_, hist_d_, hist_len_, sp, m_out_, cs_);
         if (cudaStreamSynchronize(cs_) != cudaSuccess) {
             err = "verify: the head sampling failed";

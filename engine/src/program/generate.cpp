@@ -1,4 +1,5 @@
 #include "strata/core/logit_bias.hpp"
+#include "strata/core/script_lock.hpp"
 #include "strata/core/float_prior.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
@@ -13825,6 +13826,24 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (prefill_head_alias_bound && !o.mtp.empty()) mtp.set_window_R(ver.final_R_all());
+        // STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): a head pick does not continue a word in the other script.  A
+        // key that cannot act ends the start: a run that asked for the lock must not run without it.
+        if (strata::core::script_lock_requested(std::getenv("STRATA_SCRIPT_LOCK"))) {
+            std::vector<uint8_t> cls;
+            std::string why;
+            if (!strata::core::script_classes_load(o.pack, ver.vocab(), cls, why) || !ver.set_script_classes(cls, why) ||
+                (pipe && !ver_b.set_script_classes(cls, why))) {
+                std::fprintf(stderr, "strata serve: STRATA_SCRIPT_LOCK=1: %s\n", why.c_str());
+                return 1;
+            }
+            long long n_lat = 0, n_cyr = 0;
+            for (uint8_t c : cls) {
+                n_lat += (c & strata::kernels::kScriptStartsLatin) != 0;
+                n_cyr += (c & strata::kernels::kScriptStartsCyrillic) != 0;
+            }
+            std::fprintf(stderr, "strata serve: STRATA_SCRIPT_LOCK=1 is on: of %lld tokens, %lld start with a Latin letter and "
+                                 "%lld with a Cyrillic one\n", (long long) cls.size(), n_lat, n_cyr);
+        }
 #if defined(STRATA_HAVE_DFLASH2)
 #if defined(STRATA_HAVE_DFLASH2)
         // DFlash2 prompt taps on a layer split.  Every stage's prompt path taps the requested layers it runs into its own staging and hands them to its

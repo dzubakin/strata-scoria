@@ -154,6 +154,12 @@ public:
     }
     // One request's fixed vocabulary bias. Empty clears it; copied only when changed, on the final stage's device.
     bool set_logit_bias(const std::vector<float>& bias, std::string& err);
+    /// STRATA_SCRIPT_LOCK=1 (strata/core/script_lock.hpp): the vocabulary's class bytes, n_vocab of them; empty turns the
+    /// lock off.  Every head pick then bans a candidate that would continue the word of the token its row follows in
+    /// the other script: row t of a window follows the window's token t (the fed-back token, then the drafts), so a
+    /// draft that continues a word in the other script is never kept.  Kept on the last stage's device.
+    bool set_script_classes(const std::vector<uint8_t>& classes, std::string& err);
+    bool script_lock_on() const { return next_ ? next_->script_lock_on() : script_class_d_ != nullptr; }
 
     /// The penalty histories for `sampling_.penalty_last_n`: ONE ROW PER WINDOW ROW, T rows of `history_len`
     /// int32 slots at that stride (`strata::kernels::penalty_rows` builds them), most recent token LAST, unused
@@ -585,6 +591,16 @@ private:
 #endif
     std::vector<float> logit_bias_host_;
     float* logit_bias_device_ = nullptr;
+    uint8_t* script_class_d_ = nullptr;   ///< set_script_classes: device [n_vocab]; null: the script lock is off
+    int32_t* script_prev_d_ = nullptr;    ///< device [kVerifyLongT]: the tokens the rows of a pick follow (script_stage)
+    /// The script lock's inputs for a pick: prev[t] (T of them) is the token row t follows.  No-op with the lock off.
+    bool script_stage(const int32_t* prev, int T, std::string& err);
+    /// The lock's fields of a pick whose first row is staged row t0 (script_stage); untouched with the lock off.
+    void script_row(strata::kernels::SamplerParams& sp, int t0) const {
+        if (script_class_d_ == nullptr) return;
+        sp.script_class = script_class_d_;
+        sp.script_prev = script_prev_d_ + t0;
+    }
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows
