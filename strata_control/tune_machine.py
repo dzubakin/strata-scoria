@@ -229,9 +229,32 @@ def cpu_busy_percent(sample_s: float = 1.0) -> float | None:
     return round(100.0 * (1.0 - (b[1] - a[1]) / (b[0] - a[0])), 1)
 
 
+def _own_process_chain() -> set[int]:
+    """The tuner's own pid and its ancestors: a `timeout ... strata tune auto ...` wrapper is the tuner waiting on itself, never an engine."""
+    pids = {os.getpid()}
+    pid = os.getpid()
+    for _ in range(32):
+        try:
+            ppid = 0
+            for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("PPid:"):
+                    ppid = int(line.split()[1])
+                    break
+        except (OSError, ValueError):
+            break                     # no /proc (Windows, macOS): the own pid alone is all we can name here
+        if ppid <= 1 or ppid in pids:
+            break
+        pids.add(ppid)
+        pid = ppid
+    return pids
+
+
 def other_engines(own_pids: set[int] | None = None) -> list[str]:
-    """Command lines of Strata engines that this tune did not start (a second engine changes every number)."""
-    own = own_pids or set()
+    """Command lines of Strata engines that this tune did not start (a second engine changes every number).
+
+    An engine is a process whose executable is the engine binary and which carries `--serve` as its own token: a
+    `--serve-dir` argument of the tune CLI is not `--serve`, and a wrapper around the CLI is not the engine."""
+    own = (own_pids or set()) | _own_process_chain()
     found: list[str] = []
     try:
         if os.name == "nt":
@@ -241,15 +264,21 @@ def other_engines(own_pids: set[int] | None = None) -> list[str]:
             if text and text.strip():
                 data = json.loads(text)
                 for row in data if isinstance(data, list) else [data]:
-                    if int(row.get("ProcessId", 0)) not in own and "--serve" in (row.get("CommandLine") or ""):
-                        found.append((row.get("CommandLine") or "")[:160])
+                    cmdline = row.get("CommandLine") or ""
+                    if int(row.get("ProcessId", 0)) not in own and "--serve" in cmdline.split():
+                        found.append(cmdline[:160])
         else:
             text = _run(["ps", "-eo", "pid=,args="]) or ""
             for line in text.splitlines():
                 pid_s, _, args = line.strip().partition(" ")
-                if pid_s.isdigit() and int(pid_s) not in own and re.search(r"(^|/)strata(\s|$)", args.split(" --serve")[0]) \
-                        and " --serve" in args:
-                    found.append(args[:160])
+                if not pid_s.isdigit() or int(pid_s) in own:
+                    continue
+                argv = args.split()
+                if not argv or argv[0].rsplit("/", 1)[-1] not in ("strata", "strata.exe"):
+                    continue          # the executable is the engine binary, not a wrapper that merely names it
+                if "--serve" not in argv[1:]:
+                    continue          # its own token: `--serve-dir` is the tune CLI, not an engine
+                found.append(args[:160])
     except Exception:  # noqa: BLE001
         pass
     return found
