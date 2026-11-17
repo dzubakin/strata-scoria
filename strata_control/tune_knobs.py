@@ -111,6 +111,26 @@ ARMS: tuple[Arm, ...] = (
         needs=("hybrid_experts",)),
     Arm("q36_hybrid_rows_256", "Larger hybrid row blocks", "placement", {"--hybrid-rows": 256}, families=("qwen36",),
         backends=("cuda", "hip"), classes=("D",), needs=("hybrid_experts",), deep_only=True),
+    # --- the fork's levers (FORK.md), each limited to where it was measured. The cards: a 16 GB RX 7800 XT (gfx1101),
+    # also capped to 8 GB, and an 8 GB RTX 5060. The ring copies predicted experts into slots on the card; no bit-identity check of it exists, so
+    # it waits for the owner's tick. Capped to 8 GB the ring won +14.4 %, at 16 GB it stayed inside the noise. On the
+    # RTX 5060 the ring alone lost; it won (+5.4 / +5.5 %) only with the narrower look-ahead, hence one tied group there.
+    Arm("fs_ring_64", "Keep a ring of predicted experts on the graphics card", "placement", {},
+        {"STRATA_FS_RING": "64", "STRATA_FS_RING_AHEAD": "2"}, backends=("hip",), classes=("C",), needs=("vram_le_8g",)),
+    Arm("fs_ring_64_k6i2", "Keep a ring of predicted experts on the graphics card, with a narrower look-ahead",
+        "placement", {}, {"STRATA_FS_RING": "64", "STRATA_FS_RING_AHEAD": "2", "STRATA_LOOKAHEAD_K": "6",
+                          "STRATA_FS_RING_INFLIGHT": "2"}, backends=("cuda",), classes=("C",), needs=("vram_le_8g",)),
+    # GDN conv and the a/b projections in one launch: +4.44 %, interval [+0.61, +8.26]
+    # (bench/results/2026-11-16-fuse-convab-gfx1101); two gate tasks flipped once, and a CUDA form lost.
+    Arm("fuse_convab", "Run three small steps of each layer as one", "placement", {}, {"STRATA_FUSE_CONVAB": "1"},
+        backends=("hip",), classes=("C",)),
+    # The expert files are read past the page cache, the same bytes arrive: +12 % prompt speed capped to 8 GB.
+    Arm("unbuffered_load", "Read the expert files past the system file cache", "exact", {},
+        {"STRATA_UNBUFFERED_LOAD": "1"}, classes=("C",), needs=("vram_le_8g",), metric="prompt"),
+    # Under KV streaming the prompt's K/V reaches its RAM copy by DMA, not by a kernel; same answers (the CUDA default,
+    # an AMD opt-in, docs/TROUBLESHOOTING.md).
+    Arm("kv_host_dma", "Copy the conversation memory to RAM by DMA during prompts", "exact", {},
+        {"STRATA_KV_HOST_DMA": "1"}, backends=("hip",), classes=("B", "C"), needs=("kv_streams",), metric="prompt"),
     # --- thorough only: measured as no effect (spec 4.2-4.4), tried last ------------------------------------------------------
     Arm("pin_by_need", "Pin memory only when needed", "exact", {}, {"STRATA_PIN_BY_NEED": "1"},
         backends=("cuda",), classes=("C",), needs=("one_gpu",), deep_only=True),
@@ -229,6 +249,8 @@ def condition_holds(name: str, ctx: Context) -> bool:
         "ram_bound": bool(ctx.ram_gib and ctx.model_gib and ctx.ram_gib - ctx.model_gib < 30),
         "ctx_ge_128k": ctx.context_tokens >= 98304,
         "long_prompts": ctx.context_tokens >= 65536 or ctx.use == "coding",
+        # --kv-resident below the context: the rest of the K/V streams from RAM
+        "kv_streams": 0 < (_as_number(_current(ctx.base_args, "--kv-resident")) or 0) < ctx.context_tokens,
     }.get(name, False)
 
 
