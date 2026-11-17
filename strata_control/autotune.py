@@ -39,6 +39,7 @@ STAGE_GAP_NOISY = 0.04             # an A/A gap above this: the machine is noisy
 
 STAGNANT_WAIT_S = 60.0          # free memory that has not grown by STAGNANT_MIB after this long is not going to
 STAGNANT_MIB = 512
+RAM_SLACK_MIB = 512             # a candidate that adds nothing may start with this less free than the base had. Between runs the kernel hands page cache back, so the base's own headroom is not exactly repeatable
 
 
 class Cancelled(Exception):
@@ -287,8 +288,8 @@ class Tuner:
                 need = max(need, self.o.min_free_ram_mib)
             if self.base_runs and self._base_start_avail and self.base_runs[0].status == "PASS":
                 # like for like (#5122): the base run started with this much free and ran; its peak RSS counts file pages the kernel can take back, so
-                # "peak + floor" can ask for more than the PC had at the base start. A candidate needs what the base had plus what it adds.
-                need = min(need, max(self._base_start_avail + delta_mib, self.o.min_free_ram_mib + delta_mib))
+                # "peak + floor" can ask for more than the PC had at the base start. A candidate needs what the base had plus what it adds, less the slack between runs.
+                need = min(need, max(self._base_start_avail + delta_mib - RAM_SLACK_MIB, self.o.min_free_ram_mib + delta_mib))
             if avail >= need:
                 if not self.base_runs:
                     self._base_start_avail = float(avail)

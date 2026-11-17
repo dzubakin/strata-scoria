@@ -180,6 +180,21 @@ class RamGuard(unittest.TestCase):
         self.assertIsNone(t._ram_guard(0, "x", wait_s=0))
         self.assertIn("not enough free memory", t._ram_guard(4096, "x", wait_s=0) or "")     # 23.1 + 4 GiB needed, 24.1 free
 
+    def test_a_delta_zero_arm_10_MiB_under_the_base_start_still_starts(self):
+        # after the base run the box keeps a little less free than at the base start. A delta-0 candidate needs that headroom minus a slack
+        t, _ = self.tuner(free_before=30620, free_after=30610)
+        t.base_runs.append(tune_session.RunResult(status="PASS", rss_peak_mib=28000.0))
+        t._base_start_avail = 30620.0
+        t.system = lambda: {"memory": {"available_mib": 30610, "total_mib": 64000}}
+        self.assertIsNone(t._ram_guard(0, "x", wait_s=0))
+
+    def test_a_delta_that_does_not_fit_even_with_the_slack_is_still_refused(self):
+        t, _ = self.tuner(free_before=30620, free_after=30610)
+        t.base_runs.append(tune_session.RunResult(status="PASS", rss_peak_mib=28000.0))
+        t._base_start_avail = 30620.0
+        t.system = lambda: {"memory": {"available_mib": 30610, "total_mib": 64000}}
+        self.assertIn("not enough free memory", t._ram_guard(600, "x", wait_s=0) or "")     # 30620 + 600 - 512 needed, 30610 free
+
     def test_skipped_for_memory_is_said_instead_of_already_the_fastest(self):
         """Owner 11-04: 'N settings could not be tried: not enough free memory', only when some were skipped for memory, in place of 'already the fastest'."""
         t, session = self.tuner(free_before=23654, free_after=24680, big_card=True, gain=1.0)
