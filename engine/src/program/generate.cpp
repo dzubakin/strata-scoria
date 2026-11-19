@@ -14131,27 +14131,24 @@ int main(int argc, char** argv) {
                     host_res, g.n_expert, slot_end, ftier.src != nullptr ? ftier.base : std::vector<uint8_t>{},
                     [&lay](int64_t l) { return (uint64_t) lay.blob_bytes(l); }, (uint64_t) std::atoll(vo) << 20);
                 cudaDeviceSynchronize();   // every copy out of the arena (the pre-fill's) has landed
-                vram_only.assign(host_res.size(), 0);
-                uint64_t freed = 0;
-                int64_t n = 0, err_no = 0;
-                for (const int64_t i : pick) {
-                    const uint8_t* b = arena_src.blob_at(i / g.n_expert, i % g.n_expert);
-                    if (b == nullptr) continue;
-                    const int64_t r = strata::core::vram_only_punch(b, lay.blob_bytes(i / g.n_expert));
-                    vram_only[(size_t) i] = 1;   // a failed punch may have taken the pages all the same
-                    vram_only_end = std::max<int64_t>(vram_only_end, (int64_t) host_res[(size_t) i] + 1);
-                    ++n;
-                    if (r < 0) {
-                        err_no = -r;
-                        break;
+                int err_no = 0;
+                std::string no_go, split;
+                const uint64_t freed = arena_src.give_back(pick, err_no, no_go, split);
+                if (!no_go.empty()) {
+                    std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB is off: %s\n", no_go.c_str());
+                } else {
+                    vram_only.assign(host_res.size(), 0);
+                    for (const int64_t i : pick) {   // a failed punch may have taken the pages all the same
+                        vram_only[(size_t) i] = 1;
+                        vram_only_end = std::max<int64_t>(vram_only_end, (int64_t) host_res[(size_t) i] + 1);
                     }
-                    freed += (uint64_t) r;
+                    g_lend_keep = std::max<int64_t>(g_lend_keep, vram_only_end);
+                    std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %lld experts in the cache slots below %lld keep "
+                                         "their VRAM copy only; %.2f GiB of the arena given back (%s)%s%s\n",
+                                 vo, (long long) pick.size(), (long long) vram_only_end, (double) freed / 1073741824.0,
+                                 split.c_str(),
+                                 err_no != 0 ? "; a mapping error: " : "", err_no != 0 ? std::strerror(err_no) : "");
                 }
-                g_lend_keep = std::max<int64_t>(g_lend_keep, vram_only_end);
-                std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %lld experts in the cache slots below %lld keep "
-                                     "their VRAM copy only; %.2f GiB of the arena given back%s%s\n",
-                             vo, (long long) n, (long long) vram_only_end, (double) freed / 1073741824.0,
-                             err_no != 0 ? "; stopped by a mapping error: " : "", err_no != 0 ? std::strerror((int) err_no) : "");
                 rss_probe("the VRAM-only experts given back");
             }
         }

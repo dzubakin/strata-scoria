@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -99,6 +100,12 @@ struct PinnedArena {
     /// Registers the deferred slices in order, publishing how many are done in `ready`, and INT_MAX once it
     /// returns (a slice CUDA refuses ends the registration, and the rest is kept resident by the working-set lock).
     void register_slices(std::atomic<int>& ready);
+    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): gives `holes` (offset, length; whole pages, sorted, disjoint) back.  Every
+    /// registered range that meets a hole is unregistered, `punch` runs (the caller maps the holes afresh while nothing over
+    /// them is registered), and the parts of those ranges outside the holes are registered again; from then on the arena is
+    /// `by_need`, `pin_ranges` the registered parts.  A part the driver refuses stays unregistered (pageable, said in `note`).
+    /// Linux; a whole registration, pin by need, or none.  False, nothing done: elsewhere, or a sliced registration.
+    bool split_registration(const std::vector<std::pair<uint64_t, uint64_t>>& holes, const std::function<void()>& punch);
     std::vector<uint64_t> bounds_;
     std::vector<uint64_t> slice_starts;
     /// #3431 (Windows, HIP): the address-space reservations under the GPU aliases of the registered ranges, released after them

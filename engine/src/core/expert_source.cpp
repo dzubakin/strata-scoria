@@ -16,6 +16,7 @@
 #include "strata/artifact/gguf_reader.hpp"
 
 #include "strata/core/pinned.hpp"
+#include "strata/core/vram_only.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/quantize_act.hpp"
@@ -7201,30 +7202,8 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
     pin_start_.clear(); pin_end_.clear(); pin_dev_.clear(); layer_pcie_.clear();
     ranges_ = false;
     if (a->by_need) {
-        // device alias of each registered range's start (device_alias adds the blob's distance from it); one
-        // refusal drops the whole table: no PCIe share rather than a wrong pointer
-        ranges_ = true;
-        for (const auto& r : a->pin_ranges) {
-            void* d = nullptr;
-            if (cudaHostGetDevicePointer(&d, (void*) (base_ + r.first), 0) != cudaSuccess) {
-                (void) cudaGetLastError();
-                ranges_ = false;
-                break;
-            }
-            pin_start_.push_back(r.first);
-            pin_end_.push_back(r.first + r.second);
-            pin_dev_.push_back((const uint8_t*) d);
-        }
-        if (!ranges_) {
-            pin_start_.clear(); pin_end_.clear(); pin_dev_.clear();
-            pinned_bytes_ = 0;
-        } else {
-            layer_pcie_.assign((size_t) n_layers, 0);
-            n_expert_ = n_expert;   // pinned() reads it; the common tail below sets the same value
-            for (int64_t l = 0; l < n_layers; ++l)
-                for (int64_t e = 0; e < n_expert && !layer_pcie_[(size_t) l]; ++e)
-                    layer_pcie_[(size_t) l] = pinned(l, e) ? 1 : 0;
-        }
+        n_expert_ = n_expert;   // pinned() reads it; the common tail below sets the same value
+        adopt_pin_ranges(n_layers);
     } else if (a->registered_bytes > 0) {
         std::vector<uint64_t> starts = a->slice_bytes > 0 ? a->slice_starts : std::vector<uint64_t>{0};
         for (uint64_t off : starts) {
@@ -7406,6 +7385,71 @@ uint64_t ArenaExpertSource::release(int64_t layer, int64_t expert) {
     if (end <= off) return 0;
     if (madvise((uint8_t*) map_ + off, (size_t) (end - off), MADV_DONTNEED) != 0) return 0;
     return end - off;
+#endif
+}
+
+void ArenaExpertSource::adopt_pin_ranges(int64_t n_layers) {
+    // device alias of each registered range's start (device_alias adds the blob's distance from it); one
+    // refusal drops the whole table: no PCIe share rather than a wrong pointer
+    const auto* a = (const PinnedArena*) arena_;
+    dev_slice_.clear();
+    slice_bytes_ = 0;
+    pin_start_.clear(); pin_end_.clear(); pin_dev_.clear(); layer_pcie_.clear();
+    ranges_ = true;
+    for (const auto& r : a->pin_ranges) {
+        void* d = nullptr;
+        if (cudaHostGetDevicePointer(&d, (void*) (base_ + r.first), 0) != cudaSuccess) {
+            (void) cudaGetLastError();
+            ranges_ = false;
+            break;
+        }
+        pin_start_.push_back(r.first);
+        pin_end_.push_back(r.first + r.second);
+        pin_dev_.push_back((const uint8_t*) d);
+    }
+    if (!ranges_) {
+        pin_start_.clear(); pin_end_.clear(); pin_dev_.clear();
+        pinned_bytes_ = 0;
+        return;
+    }
+    layer_pcie_.assign((size_t) n_layers, 0);
+    for (int64_t l = 0; l < n_layers; ++l)
+        for (int64_t e = 0; e < n_expert_ && !layer_pcie_[(size_t) l]; ++e)
+            layer_pcie_[(size_t) l] = pinned(l, e) ? 1 : 0;
+}
+
+uint64_t ArenaExpertSource::give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why, std::string& split) {
+    err_no = 0;
+    why.clear();
+    split.clear();
+#if defined(__linux__)
+    auto* a = (PinnedArena*) arena_;
+    if (a == nullptr || base_ == nullptr || n_expert_ <= 0) { why = "no arena"; return 0; }
+    if (a->shared_state != nullptr) { why = "a shared arena file (other engines map its pages)"; return 0; }
+    const auto& lay = strata::kernels::cpu::expert_layout();
+    std::vector<std::pair<uintptr_t, uint64_t>> blobs;
+    for (const int64_t i : idx) {
+        const uint8_t* b = blob_at(i / n_expert_, i % n_expert_);
+        if (b != nullptr) blobs.emplace_back((uintptr_t) b, (uint64_t) lay.blob_bytes(i / n_expert_));
+    }
+    const auto holes = strata::core::vram_only_holes(blobs, (uintptr_t) base_, (uintptr_t) sysconf(_SC_PAGESIZE));
+    uint64_t freed = 0;
+    const bool done = a->split_registration(holes, [&] {
+        for (const auto& h : holes) {
+            const int64_t r = strata::core::vram_only_punch(base_ + h.first, h.second);
+            if (r < 0 && err_no == 0) err_no = (int) -r;
+            if (r > 0) freed += (uint64_t) r;
+        }
+    });
+    if (!done) { why = "the arena is registered in slices"; return 0; }
+    pinned_bytes_ = a->registered_bytes;
+    split = a->note.substr(0, a->note.find("; "));   // split_registration's own clause, first
+    if (a->by_need) adopt_pin_ranges(blobs_ / n_expert_);
+    return freed;
+#else
+    (void) idx;
+    why = "Linux only";
+    return 0;
 #endif
 }
 

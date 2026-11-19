@@ -1,6 +1,7 @@
 // The VRAM-only experts (strata/core/vram_only.hpp): the pick takes resident experts in slot order, only below the
 // loan's first slot, only base experts when a base is set, and stops at the budget; the page span rounds inward; the
-// punch gives a blob's whole pages back on a real mapping and leaves its neighbours' bytes.  No GPU.   vram_only_test
+// punch gives a blob's whole pages back on a real mapping and leaves its neighbours' bytes; the holes merge; the
+// registration split keeps the ranges no hole meets and registers the rest around the holes.  No GPU.   vram_only_test
 #include "strata/core/vram_only.hpp"
 
 #include <sys/mman.h>
@@ -89,6 +90,38 @@ int main() {
         CHECK(sc::vram_only_punch(m + 6 * pg + 1, pg) == 0);   // no whole page inside
         CHECK(m[6 * pg + 1] == 0x5a);
         munmap(m, 8 * pg);
+    }
+
+    // the holes: offsets from the base, whole pages, sorted, touching ones merged, a blob with no whole page adds none
+    using R = std::vector<std::pair<uint64_t, uint64_t>>;
+    const uintptr_t B = 10 * 4096;
+    CHECK((sc::vram_only_holes({{B + 5 * 4096, 4096}, {B, 2 * 4096}, {B + 2 * 4096, 4096}, {B + 7 * 4096 + 1, 4096}}, B, 4096) ==
+           R{{0, 3 * 4096}, {5 * 4096, 4096}}));
+    CHECK((sc::vram_only_holes({{B + 100, 3 * 4096}, {B + 100, 3 * 4096}}, B, 4096) == R{{4096, 2 * 4096}}));
+    CHECK(sc::vram_only_holes({{B + 1, 4096}}, B, 4096).empty());
+
+    // the split: a range that meets no hole stays; one that does is dropped and its parts outside the holes come back
+    {
+        const auto s = sc::vram_only_split({{0, 100}}, {{10, 10}, {50, 20}});
+        CHECK(s.keep.empty() && (s.drop == std::vector<uint64_t>{0}) && (s.redo == R{{0, 10}, {20, 30}, {70, 30}}));
+    }
+    {
+        const auto s = sc::vram_only_split({{0, 40}, {60, 40}}, {{10, 5}});
+        CHECK((s.keep == R{{60, 40}}) && (s.drop == std::vector<uint64_t>{0}) && (s.redo == R{{0, 10}, {15, 25}}));
+    }
+    {   // a hole across two ranges cuts both
+        const auto s = sc::vram_only_split({{0, 40}, {50, 50}}, {{30, 30}});
+        CHECK(s.keep.empty() && (s.drop == std::vector<uint64_t>{0, 50}) && (s.redo == R{{0, 30}, {60, 40}}));
+    }
+    {   // holes at both ends; a hole outside every range; a hole over a whole range
+        const auto s = sc::vram_only_split({{0, 100}}, {{0, 10}, {90, 10}});
+        CHECK(s.keep.empty() && (s.redo == R{{10, 80}}));
+        const auto t = sc::vram_only_split({{0, 40}}, {{50, 10}});
+        CHECK((t.keep == R{{0, 40}}) && t.drop.empty() && t.redo.empty());
+        const auto u = sc::vram_only_split({{0, 40}, {50, 10}}, {{45, 20}});
+        CHECK((u.keep == R{{0, 40}}) && (u.drop == std::vector<uint64_t>{50}) && u.redo.empty());
+        const auto v = sc::vram_only_split({{0, 40}, {50, 10}}, {{40, 10}});   // a hole between two ranges, touching both
+        CHECK((v.keep == R{{0, 40}, {50, 10}}) && v.drop.empty() && v.redo.empty());
     }
 
     if (g_fail == 0) std::printf("vram_only_test: ok\n");

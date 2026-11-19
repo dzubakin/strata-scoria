@@ -1548,6 +1548,12 @@ public:
     /// #633: set by `open` when the RAM available is less than the arena needs (a recommendation; it still loads)
     const std::string& ram_warning() const { return ram_warning_; }
     uint64_t pinned_arena_bytes() const { return pinned_bytes_; }   ///< what the driver registered (the pinned prefix, or the total by need)
+    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): gives the whole pages of the blobs `idx` (layer x n_expert + expert) back to the
+    /// system, the registration split around them (PinnedArena::split_registration); pinned() and device_alias() then follow
+    /// the registered parts, so the punched blobs read as unpinned.  Returns the bytes given back; `err_no`: the first mapping
+    /// error (the other holes are still punched); `why`: set when nothing was done (Linux only, a shared arena file, a
+    /// sliced registration); `split`: the registration after the split, for the startup print.
+    uint64_t give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why, std::string& split);
     double load_gib_per_second() const { return gib_per_s_; }
     // Loader fix: the load, split.  `load_seconds()` is the wall clock of the load loop; the other two are
     // sums over the reader threads (see LoadStats), so on their own they say how much of that wall was spent
@@ -1602,6 +1608,8 @@ private:
     std::vector<uint8_t> layer_pcie_;
     /// index of the registered range holding [off, off + len), or -1
     int64_t pin_range_of(uint64_t off, uint64_t len) const;
+    /// pin by need, or a registration split by give_back: the table of the arena's pin_ranges (needs n_expert_)
+    void adopt_pin_ranges(int64_t n_layers);
     std::string gguf_;
 };
 

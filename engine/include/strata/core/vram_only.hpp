@@ -4,11 +4,14 @@
 // the profile's pairs in rank order, so its low slots hold the most-routed experts.  Up to N MiB of those give their
 // arena pages back: the whole pages of each blob are mapped afresh with no access (anonymous, private).  The RAM goes
 // back, and a reader the engine's rules missed faults at once instead of computing with zeros.  Not MADV_DONTNEED:
-// HIP (ROCm 7.1) keeps a registered range as a KFD SVM range and faults dropped pages back in (kv_lazy.hpp); a new
-// mapping ends the SVM range there.  The VRAM slot is then the only copy, so the engine never evicts those experts:
-// the adaptive tier's picks leave them out, the prompt path's loans stay above their slots, the float tier evicts no
-// base expert, and the VRAM command refuses.
-// The pick and the page span are pure; vram_only_punch maps the pages (vram_only_test, no GPU).
+// the GPU driver faults dropped pages of a registered range back in (kv_lazy.hpp); a new mapping ends the range there.
+// Punched under the arena's one registration, the GPU's copies out of the arena failed at the warm-up (SDMA page
+// faults).  So the registration is split around the holes first (PinnedArena::split_registration): the ranges that meet
+// a hole are unregistered, the holes mapped afresh while nothing over them is registered, and the parts between them
+// registered again.  The punched blobs then read as unpinned, so no async copy (the Foresight swap's) reads them.
+// The VRAM slot is then the only copy, so the engine never evicts those experts: the adaptive tier's picks leave them
+// out, the prompt path's loans stay above their slots, the float tier evicts no base expert, and the VRAM command refuses.
+// The pick, the page span, the holes and the split are pure; vram_only_punch maps the pages (vram_only_test, no GPU).
 
 #include <algorithm>
 #include <cerrno>
@@ -50,6 +53,54 @@ inline std::vector<int64_t> vram_only_pick(const std::vector<int32_t>& res, int6
 inline std::pair<uintptr_t, uintptr_t> vram_only_span(uintptr_t p, uint64_t n, uintptr_t page) {
     const uintptr_t lo = (p + page - 1) / page * page, hi = (p + (uintptr_t) n) / page * page;
     return {lo, std::max(lo, hi)};
+}
+
+/// The holes of the given blobs (address, bytes) as offsets from `base`: each blob's whole pages, sorted, the touching
+/// and overlapping ones merged; a blob with no whole page adds none.
+inline std::vector<std::pair<uint64_t, uint64_t>> vram_only_holes(const std::vector<std::pair<uintptr_t, uint64_t>>& blobs,
+                                                                  uintptr_t base, uintptr_t page) {
+    std::vector<std::pair<uint64_t, uint64_t>> h;   // [start, end) first, (offset, length) on return
+    for (const auto& [p, n] : blobs) {
+        const auto [lo, hi] = vram_only_span(p, n, page);
+        if (lo < hi) h.emplace_back((uint64_t) (lo - base), (uint64_t) (hi - base));
+    }
+    std::sort(h.begin(), h.end());
+    std::vector<std::pair<uint64_t, uint64_t>> out;
+    for (const auto& [a, b] : h) {
+        if (!out.empty() && a <= out.back().second) out.back().second = std::max(out.back().second, b);
+        else out.emplace_back(a, b);
+    }
+    for (auto& r : out) r.second -= r.first;
+    return out;
+}
+
+/// A registration split around `holes` (offset, length; sorted, disjoint).  Of the registered ranges `regs` (the same
+/// form): `keep` meet no hole and stay; `drop` (their offsets) meet one and are unregistered; `redo` are their parts
+/// outside every hole, registered again.
+struct VramOnlySplit {
+    std::vector<std::pair<uint64_t, uint64_t>> keep, redo;
+    std::vector<uint64_t> drop;
+};
+inline VramOnlySplit vram_only_split(const std::vector<std::pair<uint64_t, uint64_t>>& regs,
+                                     const std::vector<std::pair<uint64_t, uint64_t>>& holes) {
+    VramOnlySplit s;
+    size_t h = 0;
+    for (const auto& r : regs) {
+        const uint64_t a = r.first, b = r.first + r.second;
+        while (h < holes.size() && holes[h].first + holes[h].second <= a) ++h;   // a hole that runs on stays for the next
+        if (h == holes.size() || holes[h].first >= b) {
+            s.keep.push_back(r);
+            continue;
+        }
+        s.drop.push_back(a);
+        uint64_t cur = a;
+        for (size_t k = h; k < holes.size() && holes[k].first < b; ++k) {
+            if (holes[k].first > cur) s.redo.emplace_back(cur, holes[k].first - cur);
+            cur = holes[k].first + holes[k].second;   // sorted and disjoint: each ends past the last
+        }
+        if (cur < b) s.redo.emplace_back(cur, b - cur);
+    }
+    return s;
 }
 
 /// Maps the whole pages of [p, p + n) afresh with no access.  Returns the bytes given back, or -errno.  On a failure the
