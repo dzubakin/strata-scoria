@@ -7046,6 +7046,32 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
         std::stable_sort(merged.begin(), merged.end(), [](const Ext& a, const Ext& b) { return a.rank < b.rank; });
         for (const Ext& x : merged) need_ranges.emplace_back(x.off, x.len);
     }
+    // STRATA_VRAM_ONLY_MIB (vram_only.hpp): the predicted blobs' whole pages are never registered.  The arena registers
+    // the gaps between them that can hold a whole blob (pin by need), and the holes go off huge pages.  Only for a private
+    // anonymous arena with no other pin by need; otherwise the prediction is dropped and give_back refuses.
+    std::vector<std::pair<uint64_t, uint64_t>> vo_holes;
+    vo_hole_bytes_ = 0;
+#if defined(__linux__)
+    if (!vo_idx_.empty() && !by_need && !arena_mmap && shared_arena_file.empty()) {
+        std::vector<int64_t> kept;
+        std::vector<std::pair<uintptr_t, uint64_t>> vb;
+        uint64_t min_blob = UINT64_MAX;
+        for (int64_t l = 0; l < n_layers; ++l) min_blob = std::min<uint64_t>(min_blob, lay.blob_bytes(l));
+        for (const int64_t i : vo_idx_) {
+            const int64_t l = i / n_expert, e = i % n_expert;
+            if (i < 0 || l >= n_layers || (compact_ && !pad_.has(l, e))) continue;
+            kept.push_back(i);
+            vb.emplace_back((uintptr_t) arena_off(l, e), (uint64_t) lay.blob_bytes(l));
+        }
+        vo_holes = strata::core::vram_only_holes(vb, 0, (uintptr_t) sysconf(_SC_PAGESIZE));
+        for (const auto& h : vo_holes) vo_hole_bytes_ += h.second;
+        if (!vo_holes.empty()) {
+            vo_idx_ = std::move(kept);
+            need_ranges = strata::core::vram_only_gaps(vo_holes, arena_bytes + (uint64_t) blob, min_blob);
+        }
+    }
+#endif
+    if (vo_holes.empty()) vo_idx_.clear();
     // #285: on Windows the per-layer registration runs on a thread ahead of the readers, which wait for their
     // layer's slice (the whole arena registered before the load cost ~2.5 s at 33 GiB of 4 KB pages, not hidden).
     // Only where the whole arena would be registered: no cap (STRATA_ARENA_PIN_GIB, multi-GPU), no shared arena.
@@ -7059,8 +7085,9 @@ bool ArenaExpertSource::open(const std::string& pack_dir, int64_t n_layers, int6
 #else
     const bool deferred = false;
 #endif
-    PinnedArena* a = by_need ? new PinnedArena(arena_bytes + (uint64_t) blob, PinnedArena::ByNeed{}, need_ranges,
-                                               max_pinned_bytes, shared_arena_file, pack_hash)
+    PinnedArena* a = by_need || !vo_holes.empty()
+                         ? new PinnedArena(arena_bytes + (uint64_t) blob, PinnedArena::ByNeed{}, need_ranges,
+                                           max_pinned_bytes, shared_arena_file, pack_hash, vo_holes)
                    : deferred ? new PinnedArena(load_want + (uint64_t) blob, bounds, PinnedArena::Deferred{})
                               : new PinnedArena(load_want + (uint64_t) blob, bounds, max_pinned_bytes,
                                                 shared_arena_file, pack_hash);
@@ -7418,14 +7445,15 @@ void ArenaExpertSource::adopt_pin_ranges(int64_t n_layers) {
             layer_pcie_[(size_t) l] = pinned(l, e) ? 1 : 0;
 }
 
-uint64_t ArenaExpertSource::give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why, std::string& split) {
+uint64_t ArenaExpertSource::give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why) {
     err_no = 0;
     why.clear();
-    split.clear();
 #if defined(__linux__)
     auto* a = (PinnedArena*) arena_;
     if (a == nullptr || base_ == nullptr || n_expert_ <= 0) { why = "no arena"; return 0; }
     if (a->shared_state != nullptr) { why = "a shared arena file (other engines map its pages)"; return 0; }
+    if (!a->by_need || vo_idx_.empty()) { why = "no prediction taken at the open"; return 0; }
+    if (a->backing == PageBacking::LargePages) { why = "the arena is on large pages"; return 0; }
     const auto& lay = strata::kernels::cpu::expert_layout();
     std::vector<std::pair<uintptr_t, uint64_t>> blobs;
     for (const int64_t i : idx) {
@@ -7433,18 +7461,14 @@ uint64_t ArenaExpertSource::give_back(const std::vector<int64_t>& idx, int& err_
         if (b != nullptr) blobs.emplace_back((uintptr_t) b, (uint64_t) lay.blob_bytes(i / n_expert_));
     }
     const auto holes = strata::core::vram_only_holes(blobs, (uintptr_t) base_, (uintptr_t) sysconf(_SC_PAGESIZE));
+    // the holes of a part of the prediction lie inside the prediction's holes, which open() never registered
+    if (strata::core::vram_only_meets(a->pin_ranges, holes)) { why = "a hole meets a registered range"; return 0; }
     uint64_t freed = 0;
-    const bool done = a->split_registration(holes, [&] {
-        for (const auto& h : holes) {
-            const int64_t r = strata::core::vram_only_punch(base_ + h.first, h.second);
-            if (r < 0 && err_no == 0) err_no = (int) -r;
-            if (r > 0) freed += (uint64_t) r;
-        }
-    });
-    if (!done) { why = "the arena is registered in slices"; return 0; }
-    pinned_bytes_ = a->registered_bytes;
-    split = a->note.substr(0, a->note.find("; "));   // split_registration's own clause, first
-    if (a->by_need) adopt_pin_ranges(blobs_ / n_expert_);
+    for (const auto& h : holes) {
+        const int64_t r = strata::core::vram_only_punch(base_ + h.first, h.second);
+        if (r < 0 && err_no == 0) err_no = (int) -r;
+        if (r > 0) freed += (uint64_t) r;
+    }
     return freed;
 #else
     (void) idx;

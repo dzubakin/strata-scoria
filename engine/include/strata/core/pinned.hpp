@@ -16,7 +16,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -86,10 +85,12 @@ struct PinnedArena {
     /// not raisable: we choose WHAT to pin), or when `max_pinned_bytes` (or STRATA_ARENA_PIN_GIB) would be passed.
     /// Everything not registered - the holes - is locked resident instead.  Registered before any page is touched,
     /// as the other constructors do.  `registered_bytes` is then the TOTAL registered, not a prefix: use
-    /// `pin_ranges`.
+    /// `pin_ranges`.  `no_huge` (offset, length; STRATA_VRAM_ONLY_MIB's holes, vram_only.hpp): asked for no transparent
+    /// huge pages before the registration, so a later punch there splits no huge page that a registered range shares.
     struct ByNeed {};
     PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uint64_t, uint64_t>>& ranges,
-                uint64_t max_pinned_bytes = 0, const std::string& shared_file = {}, uint64_t shared_pack_hash = 0);
+                uint64_t max_pinned_bytes = 0, const std::string& shared_file = {}, uint64_t shared_pack_hash = 0,
+                const std::vector<std::pair<uint64_t, uint64_t>>& no_huge = {});
     bool by_need = false;
     std::vector<std::pair<uint64_t, uint64_t>> pin_ranges;    ///< registered (offset, length), sorted by offset, page-rounded
     std::vector<std::pair<uint64_t, uint64_t>> locked_ranges; ///< the holes locked resident (offset, length)
@@ -100,12 +101,6 @@ struct PinnedArena {
     /// Registers the deferred slices in order, publishing how many are done in `ready`, and INT_MAX once it
     /// returns (a slice CUDA refuses ends the registration, and the rest is kept resident by the working-set lock).
     void register_slices(std::atomic<int>& ready);
-    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): gives `holes` (offset, length; whole pages, sorted, disjoint) back.  Every
-    /// registered range that meets a hole is unregistered, `punch` runs (the caller maps the holes afresh while nothing over
-    /// them is registered), and the parts of those ranges outside the holes are registered again; from then on the arena is
-    /// `by_need`, `pin_ranges` the registered parts.  A part the driver refuses stays unregistered (pageable, said in `note`).
-    /// Linux; a whole registration, pin by need, or none.  False, nothing done: elsewhere, or a sliced registration.
-    bool split_registration(const std::vector<std::pair<uint64_t, uint64_t>>& holes, const std::function<void()>& punch);
     std::vector<uint64_t> bounds_;
     std::vector<uint64_t> slice_starts;
     /// #3431 (Windows, HIP): the address-space reservations under the GPU aliases of the registered ranges, released after them

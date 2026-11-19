@@ -6,7 +6,6 @@
 #include "strata/core/arch_defaults.hpp"   // arena_skip_thp_request
 #include "strata/core/page_cache_drop.hpp"   // drop_range (the drop behind the arena read, Linux)
 #include "strata/kernels/cpu/expert_layout.hpp"   // per-role slice geometry for STRATA_NUMA_ARENA=1
-#include "strata/core/vram_only.hpp"   // vram_only_split (split_registration)
 #if defined(STRATA_USE_HIP) && defined(__linux__)   // kfd_quiet NOREG scope: Linux HIP only, every other build keeps its old text
 #include "strata/core/kfd_quiet.hpp"   // NOREG: the arena's mode and its lock (the Radeon 780M class, Linux HIP)
 #endif
@@ -1009,16 +1008,6 @@ cudaError_t register_range(PinnedArena& arena, void* p, uint64_t n) {
 #endif
     return e;
 }
-
-// drops a range start from the EXIT list once it is unregistered (split_registration)
-void forget_registered(void* p) {
-#if defined(__linux__)
-    std::lock_guard<std::mutex> lk(g_reg_mu);
-    g_reg_starts.erase(std::remove(g_reg_starts.begin(), g_reg_starts.end(), p), g_reg_starts.end());
-#else
-    (void) p;
-#endif
-}
 }  // namespace
 
 int unregister_arena_ranges() {
@@ -1188,7 +1177,8 @@ PinnedArena::PinnedArena(uint64_t bytes, const std::vector<uint64_t>& bounds,
 
 PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uint64_t, uint64_t>>& ranges,
                          uint64_t max_pinned_bytes, const std::string& shared_file,
-                         uint64_t shared_pack_hash) : capacity(bytes) {
+                         uint64_t shared_pack_hash, const std::vector<std::pair<uint64_t, uint64_t>>& no_huge)
+    : capacity(bytes) {
     by_need = true;
     if (bytes == 0) return;
     base = reserve(bytes, backing, note, shared_file, shared_pack_hash, mapping_base, mapping_bytes,
@@ -1202,6 +1192,21 @@ PinnedArena::PinnedArena(uint64_t bytes, ByNeed, const std::vector<std::pair<uin
     }
     if (base == nullptr) return;
     // (No slice placement here: the ByNeed arena may be padded per blob - see place_arena_numa_slices_win.)
+#if defined(__linux__)
+    // STRATA_VRAM_ONLY_MIB: the holes go off huge pages before any page is touched.  A huge page lies inside one mapping,
+    // so the pages a hole shares a 2 MiB frame with are small too, and the later punch splits no huge page.
+    if (!no_huge.empty() && backing != PageBacking::LargePages) {
+        int refused_nh = 0;
+        for (const auto& h : no_huge)
+            if (h.first < bytes &&
+                madvise((uint8_t*) base + h.first, (size_t) std::min<uint64_t>(h.second, bytes - h.first), MADV_NOHUGEPAGE) != 0)
+                ++refused_nh;
+        note = std::to_string(no_huge.size()) + " holes off huge pages" +
+               (refused_nh > 0 ? " (" + std::to_string(refused_nh) + " refused)" : std::string{}) + "; " + note;
+    }
+#else
+    (void) no_huge;
+#endif
     // Register BEFORE any page is touched (see the first constructor).  Same caps as there: the engine's
     // `max_pinned_bytes`, else STRATA_ARENA_PIN_GIB=N (> 0); "auto" (-2) is the sliced pin's and does not apply.
     const int env_gib = arena_pin_cap_gib();
@@ -1332,54 +1337,6 @@ void PinnedArena::register_slices(std::atomic<int>& ready) {
         }
     }
     ready.store(INT_MAX, std::memory_order_release);   // every slice done (or given up on)
-}
-
-bool PinnedArena::split_registration(const std::vector<std::pair<uint64_t, uint64_t>>& holes,
-                                     const std::function<void()>& punch) {
-#if defined(__linux__)
-    if (base == nullptr || (slice_bytes != 0 && !by_need && registered_slices > 0)) return false;
-    // the whole registration is one range from the base (no slice, nothing locked); none registered: only the punch
-    const std::vector<std::pair<uint64_t, uint64_t>> regs =
-        by_need ? pin_ranges
-        : slice_bytes == 0 && registered_bytes > 0 ? std::vector<std::pair<uint64_t, uint64_t>>{{0, registered_bytes}}
-                                                   : std::vector<std::pair<uint64_t, uint64_t>>{};
-    const strata::core::VramOnlySplit s = strata::core::vram_only_split(regs, holes);
-    for (const uint64_t off : s.drop) {
-        (void) pin_unregister((uint8_t*) base + off);
-        forget_registered((uint8_t*) base + off);
-    }
-    (void) cudaGetLastError();
-    punch();
-    if (regs.empty()) {
-        note = "nothing registered: " + std::to_string(holes.size()) + " holes mapped afresh; " + note;
-        return true;
-    }
-    std::vector<std::pair<uint64_t, uint64_t>> got = s.keep;
-    int refused = 0;
-    for (const auto& r : s.redo) {
-        if (register_range(*this, (uint8_t*) base + r.first, r.second) != cudaSuccess) {
-            (void) cudaGetLastError();
-            ++refused;
-            continue;
-        }
-        got.push_back(r);
-    }
-    std::sort(got.begin(), got.end());
-    uint64_t total = 0;
-    for (const auto& r : got) total += r.second;
-    pin_ranges = std::move(got);
-    registered_bytes = total;
-    registered_slices = (int) pin_ranges.size();
-    by_need = true;   // the destructor unregisters pin_ranges and unlocks locked_ranges (none after a whole registration)
-    note = "the registration split around " + std::to_string(holes.size()) + " holes: " + std::to_string(pin_ranges.size()) +
-           " ranges registered (" + std::to_string(total >> 20) + " MiB)" +
-           (refused > 0 ? ", " + std::to_string(refused) + " refused by the driver (pageable)" : std::string{}) + "; " + note;
-    return true;
-#else
-    (void) holes;
-    (void) punch;
-    return false;
-#endif
 }
 
 PinnedArena::~PinnedArena() {

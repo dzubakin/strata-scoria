@@ -1517,6 +1517,13 @@ public:
     }
     /// Pin by need, after open(): the registered ranges (0 when the prefix rule, or nothing, is in force)
     size_t pin_ranges() const { return pin_start_.size(); }
+    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): BEFORE open(), the predicted blobs (layer x n_expert + expert) whose arena copy is
+    /// to go.  open() registers only the gaps between their whole pages (pin by need) and keeps those pages off huge pages; it
+    /// takes the prediction only for a private anonymous arena with no other pin by need (vram_only_predicted() is then empty).
+    void set_vram_only(std::vector<int64_t> idx) { vo_idx_ = std::move(idx); }
+    /// After open(): the prediction open() registered around (empty: none taken), and the bytes of its holes
+    const std::vector<int64_t>& vram_only_predicted() const { return vo_idx_; }
+    uint64_t vram_only_hole_bytes() const { return vo_hole_bytes_; }
 
     /// What backing was obtained and why, for the startup print.  "The engine adapts to the machine it is on" is
     /// only true if the engine says what it got.
@@ -1548,12 +1555,11 @@ public:
     /// #633: set by `open` when the RAM available is less than the arena needs (a recommendation; it still loads)
     const std::string& ram_warning() const { return ram_warning_; }
     uint64_t pinned_arena_bytes() const { return pinned_bytes_; }   ///< what the driver registered (the pinned prefix, or the total by need)
-    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): gives the whole pages of the blobs `idx` (layer x n_expert + expert) back to the
-    /// system, the registration split around them (PinnedArena::split_registration); pinned() and device_alias() then follow
-    /// the registered parts, so the punched blobs read as unpinned.  Returns the bytes given back; `err_no`: the first mapping
-    /// error (the other holes are still punched); `why`: set when nothing was done (Linux only, a shared arena file, a
-    /// sliced registration); `split`: the registration after the split, for the startup print.
-    uint64_t give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why, std::string& split);
+    /// STRATA_VRAM_ONLY_MIB (vram_only.hpp): gives the whole pages of the blobs `idx` (a part of the prediction) back to the
+    /// system.  No registration changes: the holes were never registered, so the blobs read as unpinned since open().
+    /// Returns the bytes given back; `err_no`: the first mapping error (the other holes are still punched); `why`: set when
+    /// nothing was done (Linux only, no prediction taken, huge pages, a hole that meets a registered range).
+    uint64_t give_back(const std::vector<int64_t>& idx, int& err_no, std::string& why);
     double load_gib_per_second() const { return gib_per_s_; }
     // Loader fix: the load, split.  `load_seconds()` is the wall clock of the load loop; the other two are
     // sums over the reader threads (see LoadStats), so on their own they say how much of that wall was spent
@@ -1608,8 +1614,10 @@ private:
     std::vector<uint8_t> layer_pcie_;
     /// index of the registered range holding [off, off + len), or -1
     int64_t pin_range_of(uint64_t off, uint64_t len) const;
-    /// pin by need, or a registration split by give_back: the table of the arena's pin_ranges (needs n_expert_)
+    /// pin by need, or the VRAM-only gaps: the table of the arena's pin_ranges (needs n_expert_)
     void adopt_pin_ranges(int64_t n_layers);
+    std::vector<int64_t> vo_idx_;   // STRATA_VRAM_ONLY_MIB: the prediction (set_vram_only), cleared by open() when not taken
+    uint64_t vo_hole_bytes_ = 0;
     std::string gguf_;
 };
 

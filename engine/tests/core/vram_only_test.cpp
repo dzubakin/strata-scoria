@@ -1,7 +1,8 @@
-// The VRAM-only experts (strata/core/vram_only.hpp): the pick takes resident experts in slot order, only below the
-// loan's first slot, only base experts when a base is set, and stops at the budget; the page span rounds inward; the
-// punch gives a blob's whole pages back on a real mapping and leaves its neighbours' bytes; the holes merge; the
-// registration split keeps the ranges no hole meets and registers the rest around the holes.  No GPU.   vram_only_test
+// The VRAM-only experts (strata/core/vram_only.hpp): the prediction takes the profile's pairs in rank order, only base
+// experts when a base is set, skips repeats and pairs outside the geometry, and stops at the budget; the confirmation
+// keeps the predicted experts the cache holds below the loan; the page span rounds inward; the punch gives a blob's whole
+// pages back on a real mapping and leaves its neighbours' bytes; the holes merge; the gaps are the rest of the arena,
+// none shorter than a blob; a registered range meets a hole only when they share a byte.  No GPU.   vram_only_test
 #include "strata/core/vram_only.hpp"
 
 #include <sys/mman.h>
@@ -49,21 +50,30 @@ std::string perms(const uint8_t* p) {
 int main() {
     // 2 layers x 4 experts; layer 1's blobs are twice layer 0's
     const int64_t NE = 4;
-    const std::vector<int32_t> res = {5, -1, 0, 3,    // layer 0: e0 slot 5, e2 slot 0, e3 slot 3
-                                      1, 4, -1, 2};   // layer 1: e0 slot 1, e1 slot 4, e3 slot 2
     auto bytes = [](int64_t l) -> uint64_t { return l == 0 ? 100 : 200; };
+    using P = std::vector<std::pair<int32_t, int32_t>>;
+    using I = std::vector<int64_t>;
+    const P ranked = {{0, 2}, {1, 0}, {1, 3}, {0, 3}, {1, 1}, {0, 0}};
 
-    // slot order, every resident one under a large budget and no loan
-    CHECK((sc::vram_only_pick(res, NE, 1 << 20, {}, bytes, 1 << 20) == std::vector<int64_t>{2, 4, 7, 3, 5, 0}));
-    // only below the loan's first slot
-    CHECK((sc::vram_only_pick(res, NE, 3, {}, bytes, 1 << 20) == std::vector<int64_t>{2, 4, 7}));
-    // the budget: slot 0 (100) + slot 1 (200) = 300 fit; slot 2 (200) would pass 450; nothing past the first that does not fit
-    CHECK((sc::vram_only_pick(res, NE, 1 << 20, {}, bytes, 450) == std::vector<int64_t>{2, 4}));
-    CHECK((sc::vram_only_pick(res, NE, 1 << 20, {}, bytes, 500) == std::vector<int64_t>{2, 4, 7}));
-    CHECK(sc::vram_only_pick(res, NE, 1 << 20, {}, bytes, 99).empty());
+    // rank order, every pair under a large budget
+    CHECK((sc::vram_only_predict(ranked, 2, NE, {}, bytes, 1 << 20) == I{2, 4, 7, 3, 5, 0}));
+    // the budget: 100 + 200 = 300 fit; the next 200 would pass 450; nothing past the first that does not fit
+    CHECK((sc::vram_only_predict(ranked, 2, NE, {}, bytes, 450) == I{2, 4}));
+    CHECK((sc::vram_only_predict(ranked, 2, NE, {}, bytes, 500) == I{2, 4, 7}));
+    CHECK(sc::vram_only_predict(ranked, 2, NE, {}, bytes, 99).empty());
     // only base experts when a base is set: the extras (layer 0 e2, layer 1 e3) stay
     const std::vector<uint8_t> base = {1, 1, 0, 1, 1, 1, 1, 0};
-    CHECK((sc::vram_only_pick(res, NE, 1 << 20, base, bytes, 1 << 20) == std::vector<int64_t>{4, 3, 5, 0}));
+    CHECK((sc::vram_only_predict(ranked, 2, NE, base, bytes, 1 << 20) == I{4, 3, 5, 0}));
+    // a repeat counts once, a pair outside the geometry is skipped
+    CHECK((sc::vram_only_predict({{0, 1}, {2, 0}, {0, 4}, {-1, 0}, {0, 1}, {1, 2}}, 2, NE, {}, bytes, 1 << 20) == I{1, 6}));
+    CHECK((sc::vram_only_predict({{0, 1}, {0, 1}, {0, 2}}, 2, NE, {}, bytes, 200) == I{1, 2}));
+
+    // the confirmation: the predicted experts held below the loan's first slot, in the prediction's order
+    const std::vector<int32_t> res = {5, -1, 0, 3,    // layer 0: e0 slot 5, e2 slot 0, e3 slot 3
+                                      1, 4, -1, 2};   // layer 1: e0 slot 1, e1 slot 4, e3 slot 2
+    CHECK((sc::vram_only_confirm({2, 4, 7, 3, 5, 0}, res, 1 << 20) == I{2, 4, 7, 3, 5, 0}));
+    CHECK((sc::vram_only_confirm({2, 4, 7, 3, 5, 0}, res, 3) == I{2, 4, 7}));
+    CHECK((sc::vram_only_confirm({1, 6, 3, 9, -1}, res, 1 << 20) == I{3}));   // not cached, out of range
 
     // the span: whole pages only
     CHECK((sc::vram_only_span(4096, 3 * 4096, 4096) == std::pair<uintptr_t, uintptr_t>{4096, 4 * 4096}));
@@ -100,29 +110,22 @@ int main() {
     CHECK((sc::vram_only_holes({{B + 100, 3 * 4096}, {B + 100, 3 * 4096}}, B, 4096) == R{{4096, 2 * 4096}}));
     CHECK(sc::vram_only_holes({{B + 1, 4096}}, B, 4096).empty());
 
-    // the split: a range that meets no hole stays; one that does is dropped and its parts outside the holes come back
-    {
-        const auto s = sc::vram_only_split({{0, 100}}, {{10, 10}, {50, 20}});
-        CHECK(s.keep.empty() && (s.drop == std::vector<uint64_t>{0}) && (s.redo == R{{0, 10}, {20, 30}, {70, 30}}));
-    }
-    {
-        const auto s = sc::vram_only_split({{0, 40}, {60, 40}}, {{10, 5}});
-        CHECK((s.keep == R{{60, 40}}) && (s.drop == std::vector<uint64_t>{0}) && (s.redo == R{{0, 10}, {15, 25}}));
-    }
-    {   // a hole across two ranges cuts both
-        const auto s = sc::vram_only_split({{0, 40}, {50, 50}}, {{30, 30}});
-        CHECK(s.keep.empty() && (s.drop == std::vector<uint64_t>{0, 50}) && (s.redo == R{{0, 30}, {60, 40}}));
-    }
-    {   // holes at both ends; a hole outside every range; a hole over a whole range
-        const auto s = sc::vram_only_split({{0, 100}}, {{0, 10}, {90, 10}});
-        CHECK(s.keep.empty() && (s.redo == R{{10, 80}}));
-        const auto t = sc::vram_only_split({{0, 40}}, {{50, 10}});
-        CHECK((t.keep == R{{0, 40}}) && t.drop.empty() && t.redo.empty());
-        const auto u = sc::vram_only_split({{0, 40}, {50, 10}}, {{45, 20}});
-        CHECK((u.keep == R{{0, 40}}) && (u.drop == std::vector<uint64_t>{50}) && u.redo.empty());
-        const auto v = sc::vram_only_split({{0, 40}, {50, 10}}, {{40, 10}});   // a hole between two ranges, touching both
-        CHECK((v.keep == R{{0, 40}, {50, 10}}) && v.drop.empty() && v.redo.empty());
-    }
+    // the gaps: the rest of [0, total), a hole past the end cut there, a gap shorter than the smallest blob left out
+    CHECK((sc::vram_only_gaps({{10, 10}, {50, 20}}, 100) == R{{0, 10}, {20, 30}, {70, 30}}));
+    CHECK((sc::vram_only_gaps({{0, 10}, {90, 20}}, 100) == R{{10, 80}}));
+    CHECK((sc::vram_only_gaps({{0, 100}}, 100).empty()));
+    CHECK((sc::vram_only_gaps({}, 100) == R{{0, 100}}));
+    CHECK((sc::vram_only_gaps({{10, 10}, {150, 20}}, 100) == R{{0, 10}, {20, 80}}));
+    CHECK((sc::vram_only_gaps({{10, 10}, {50, 20}}, 100, 30) == R{{20, 30}, {70, 30}}));
+    CHECK((sc::vram_only_gaps({{10, 10}, {50, 20}}, 100, 31).empty()));
+
+    // a registered range meets a hole only when they share a byte; touching is no meeting
+    CHECK(!sc::vram_only_meets({{0, 10}, {20, 30}, {70, 30}}, {{10, 10}, {50, 20}}));
+    CHECK(sc::vram_only_meets({{0, 11}}, {{10, 10}}));
+    CHECK(sc::vram_only_meets({{0, 10}, {69, 31}}, {{10, 10}, {50, 20}}));
+    CHECK(sc::vram_only_meets({{0, 100}}, {{40, 5}}));
+    CHECK(sc::vram_only_meets({{42, 1}}, {{0, 10}, {40, 5}}));
+    CHECK(!sc::vram_only_meets({}, {{0, 10}}) && !sc::vram_only_meets({{0, 10}}, {}));
 
     if (g_fail == 0) std::printf("vram_only_test: ok\n");
     return g_fail == 0 ? 0 : 1;

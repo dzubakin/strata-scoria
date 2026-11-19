@@ -9671,6 +9671,39 @@ int main(int argc, char** argv) {
             }
             arena_src.set_keep(std::move(keep));
         }
+        // STRATA_VRAM_ONLY_MIB=<N> (strata/core/vram_only.hpp): the pick is predicted here, before the arena opens, so the
+        // arena registers only around the predicted blobs and no later punch meets a registered page.  The prediction is
+        // the profile's base pairs in rank order up to N MiB, as the cache's pre-fill places them.
+        if (const char* vo = std::getenv("STRATA_VRAM_ONLY_MIB"); vo != nullptr && std::atoll(vo) > 0 && o.serve) {
+            const bool remote = std::any_of(o.expert_cache_remote.begin(), o.expert_cache_remote.end(),
+                                            [](int n) { return n > 0; });
+            const char* why = profile.empty() ? "it needs --expert-profile (the ranking)"
+                : multi_gpu || o.peer_device >= 0 || remote ? "one GPU and no remote experts only"
+                : nib::any_on() ? "not with STRATA_EXPERT_NIBBLE"
+                : o.vram_elastic ? "not with --vram-elastic"
+                : o.prefill_head_alias ? "not with --prefill-head-alias (its loan starts at slot 1)"
+                : strata::core::qsa_kv_elastic() ? "not with an elastic K/V (it takes cache slots)"
+                : adapt_fetch() > 0 ? "not with STRATA_ADAPT_FETCH (its admission evicts any cached expert)"
+                : o.batch > 0 ? "not with --batch"
+                : !pin_cand.empty() ? "not with STRATA_PIN_BY_NEED (the arena registers by its own need)"
+                : !o.shared_expert_arena.empty() ? "not with --shared-expert-arena" : nullptr;
+#if !defined(__linux__)
+            why = "Linux only";
+#endif
+            if (why != nullptr) {
+                std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB is off: %s\n", why);
+            } else {
+                const auto& lay = strata::kernels::cpu::expert_layout();
+                std::vector<int64_t> pred = strata::core::vram_only_predict(
+                    profile, g.n_layers, g.n_expert, float_base_bits,
+                    [&lay](int64_t l) { return (uint64_t) lay.blob_bytes(l); }, (uint64_t) std::atoll(vo) << 20);
+                uint64_t pb = 0;
+                for (const int64_t i : pred) pb += lay.blob_bytes(i / g.n_expert);
+                std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %zu experts predicted (%.0f MiB), the arena "
+                                     "registers around them\n", vo, pred.size(), (double) pb / 1048576.0);
+                arena_src.set_vram_only(std::move(pred));
+            }
+        }
         strata::core::pin_reserve_take();
         arena_src.fall_back_when_ram_short = ram_fallback_ok && !ram_fallback_failed;
         arena_src.notices_on_stdout = o.serve;   // #5327: the RAM notices also on stdout in --serve mode only
@@ -14104,9 +14137,10 @@ int main(int argc, char** argv) {
         };
         arm_prompt_helpers();
         mem_mark("the head and the prompt path");
-        // STRATA_VRAM_ONLY_MIB=<N> (strata/core/vram_only.hpp): up to N MiB of the cache's low slots, the profile's
-        // most-routed base experts, give their arena pages back.  After the prompt path's layout, so the loan is final;
-        // a request's own loan stays above vram_only_end (g_lend_keep), and the adaptive tier never picks them to evict.
+        // STRATA_VRAM_ONLY_MIB=<N> (strata/core/vram_only.hpp): the predicted experts the cache holds below the loan give
+        // their arena pages back (never registered: the arena registered around the prediction at its open).  After the
+        // prompt path's layout, so the loan is final; a request's own loan stays above vram_only_end (g_lend_keep), and
+        // the adaptive tier never picks them to evict.
         if (const char* vo = std::getenv("STRATA_VRAM_ONLY_MIB"); vo != nullptr && std::atoll(vo) > 0) {
             bool remote = false;
             for (const int r : o.expert_cache_remote) remote = remote || r > 0;
@@ -14118,22 +14152,21 @@ int main(int argc, char** argv) {
                 : strata::core::qsa_kv_elastic() ? "not with an elastic K/V (it takes cache slots)"
                 : adapt_fetch() > 0 ? "not with STRATA_ADAPT_FETCH (its admission evicts any cached expert)"
                 : o.batch > 0 ? "not with --batch"
-                : host_res.empty() ? "no profile-filled cache" : nullptr;
+                : host_res.empty() ? "no profile-filled cache"
+                : arena_src.vram_only_predicted().empty() ? "no prediction taken at the arena's open" : nullptr;
 #if !defined(__linux__)
             why = "Linux only";
 #endif
             if (why != nullptr) {
                 std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB is off: %s\n", why);
             } else {
-                const auto& lay = strata::kernels::cpu::expert_layout();
                 const int64_t slot_end = borrow != nullptr && lend_first >= 0 ? (int64_t) lend_first : xcache.slots();
-                const std::vector<int64_t> pick = strata::core::vram_only_pick(
-                    host_res, g.n_expert, slot_end, ftier.src != nullptr ? ftier.base : std::vector<uint8_t>{},
-                    [&lay](int64_t l) { return (uint64_t) lay.blob_bytes(l); }, (uint64_t) std::atoll(vo) << 20);
+                const std::vector<int64_t>& pred = arena_src.vram_only_predicted();
+                const std::vector<int64_t> pick = strata::core::vram_only_confirm(pred, host_res, slot_end);
                 cudaDeviceSynchronize();   // every copy out of the arena (the pre-fill's) has landed
                 int err_no = 0;
-                std::string no_go, split;
-                const uint64_t freed = arena_src.give_back(pick, err_no, no_go, split);
+                std::string no_go;
+                const uint64_t freed = arena_src.give_back(pick, err_no, no_go);
                 if (!no_go.empty()) {
                     std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB is off: %s\n", no_go.c_str());
                 } else {
@@ -14143,10 +14176,11 @@ int main(int argc, char** argv) {
                         vram_only_end = std::max<int64_t>(vram_only_end, (int64_t) host_res[(size_t) i] + 1);
                     }
                     g_lend_keep = std::max<int64_t>(g_lend_keep, vram_only_end);
-                    std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %lld experts in the cache slots below %lld keep "
-                                         "their VRAM copy only; %.2f GiB of the arena given back (%s)%s%s\n",
-                                 vo, (long long) pick.size(), (long long) vram_only_end, (double) freed / 1073741824.0,
-                                 split.c_str(),
+                    std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %lld of %lld predicted experts in the cache "
+                                         "slots below %lld keep their VRAM copy only; %.2f GiB of the arena given back (never "
+                                         "registered)%s%s\n",
+                                 vo, (long long) pick.size(), (long long) pred.size(), (long long) slot_end,
+                                 (double) freed / 1073741824.0,
                                  err_no != 0 ? "; a mapping error: " : "", err_no != 0 ? std::strerror(err_no) : "");
                 }
                 rss_probe("the VRAM-only experts given back");
