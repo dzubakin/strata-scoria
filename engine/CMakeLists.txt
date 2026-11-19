@@ -682,6 +682,10 @@ if(STRATA_BUILD_TESTS)
     add_executable(kv_lazy_test tests/core/kv_lazy_test.cpp)
     target_include_directories(kv_lazy_test PRIVATE include)
     add_test(NAME kv_lazy_test COMMAND kv_lazy_test)
+    # the VRAM-only experts (STRATA_VRAM_ONLY_MIB): the pick and the arena page punch (header-only, no GPU)
+    add_executable(vram_only_test tests/core/vram_only_test.cpp)
+    target_include_directories(vram_only_test PRIVATE include)
+    add_test(NAME vram_only_test COMMAND vram_only_test)
   endif()
 
   # the Windows HIP auto prefill chunk cap (#1630) and the commit-limit verdict (#1607): header-only, no GPU

@@ -27,6 +27,7 @@
 #include "strata/core/prompt_checkpoint_grid.hpp"
 #include "strata/core/reader_room.hpp"
 #include "strata/core/residency_trim.hpp"
+#include "strata/core/vram_only.hpp"
 #include "strata/core/kfd_settle.hpp"
 #include "strata/core/kfd_quiet.hpp"
 #include "strata/core/kpack_path.hpp"
@@ -11876,6 +11877,10 @@ int main(int argc, char** argv) {
     // Plan v0.3 P4: with a PROFILE-filled cache the residency is static, so the hit decision moves onto the
     // device and the token graph keeps it.  (A cache filled on demand still needs the per-layer host path.)
     std::vector<int32_t> host_res;
+    // STRATA_VRAM_ONLY_MIB (strata/core/vram_only.hpp): L x NE, 1 = the arena's copy is gone and the VRAM slot is the only
+    // one, so nothing may evict it; vram_only_end: one past the highest such slot (no loan may reach below it)
+    std::vector<uint8_t> vram_only;
+    int64_t vram_only_end = 0;
     // The residency table is read by kernels on non-blocking streams, which do not wait for the legacy stream a plain
     // cudaMemcpy runs on, and a pageable copy can return before its DMA has landed: each upload waits for its own copy
     // (the current device's legacy stream, stream 0 - nothing else; HIP has no cudaStreamLegacy name, #550).
@@ -14099,6 +14104,57 @@ int main(int argc, char** argv) {
         };
         arm_prompt_helpers();
         mem_mark("the head and the prompt path");
+        // STRATA_VRAM_ONLY_MIB=<N> (strata/core/vram_only.hpp): up to N MiB of the cache's low slots, the profile's
+        // most-routed base experts, give their arena pages back.  After the prompt path's layout, so the loan is final;
+        // a request's own loan stays above vram_only_end (g_lend_keep), and the adaptive tier never picks them to evict.
+        if (const char* vo = std::getenv("STRATA_VRAM_ONLY_MIB"); vo != nullptr && std::atoll(vo) > 0) {
+            bool remote = false;
+            for (const int r : o.expert_cache_remote) remote = remote || r > 0;
+            const char* why = srcp != &arena_src ? "the experts are not in the arena"
+                : multi_gpu || !stages.empty() || o.peer_device >= 0 || remote ? "one GPU and no remote experts only"
+                : nib::any_on() ? "not with STRATA_EXPERT_NIBBLE"
+                : xcache.segmented() ? "not with --vram-elastic"
+                : o.prefill_head_alias ? "not with --prefill-head-alias (its loan starts at slot 1)"
+                : strata::core::qsa_kv_elastic() ? "not with an elastic K/V (it takes cache slots)"
+                : adapt_fetch() > 0 ? "not with STRATA_ADAPT_FETCH (its admission evicts any cached expert)"
+                : o.batch > 0 ? "not with --batch"
+                : host_res.empty() ? "no profile-filled cache" : nullptr;
+#if !defined(__linux__)
+            why = "Linux only";
+#endif
+            if (why != nullptr) {
+                std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB is off: %s\n", why);
+            } else {
+                const auto& lay = strata::kernels::cpu::expert_layout();
+                const int64_t slot_end = borrow != nullptr && lend_first >= 0 ? (int64_t) lend_first : xcache.slots();
+                const std::vector<int64_t> pick = strata::core::vram_only_pick(
+                    host_res, g.n_expert, slot_end, ftier.src != nullptr ? ftier.base : std::vector<uint8_t>{},
+                    [&lay](int64_t l) { return (uint64_t) lay.blob_bytes(l); }, (uint64_t) std::atoll(vo) << 20);
+                cudaDeviceSynchronize();   // every copy out of the arena (the pre-fill's) has landed
+                vram_only.assign(host_res.size(), 0);
+                uint64_t freed = 0;
+                int64_t n = 0, err_no = 0;
+                for (const int64_t i : pick) {
+                    const uint8_t* b = arena_src.blob_at(i / g.n_expert, i % g.n_expert);
+                    if (b == nullptr) continue;
+                    const int64_t r = strata::core::vram_only_punch(b, lay.blob_bytes(i / g.n_expert));
+                    vram_only[(size_t) i] = 1;   // a failed punch may have taken the pages all the same
+                    vram_only_end = std::max<int64_t>(vram_only_end, (int64_t) host_res[(size_t) i] + 1);
+                    ++n;
+                    if (r < 0) {
+                        err_no = -r;
+                        break;
+                    }
+                    freed += (uint64_t) r;
+                }
+                g_lend_keep = std::max<int64_t>(g_lend_keep, vram_only_end);
+                std::fprintf(stderr, "strata serve: STRATA_VRAM_ONLY_MIB=%s: %lld experts in the cache slots below %lld keep "
+                                     "their VRAM copy only; %.2f GiB of the arena given back%s%s\n",
+                             vo, (long long) n, (long long) vram_only_end, (double) freed / 1073741824.0,
+                             err_no != 0 ? "; stopped by a mapping error: " : "", err_no != 0 ? std::strerror((int) err_no) : "");
+                rss_probe("the VRAM-only experts given back");
+            }
+        }
         // #340: STRATA_SPLIT_SMALL_OWN=S (tokens): on a layer split, every stage that borrows keeps the slots for an
         // S-token chunk's buffers for the whole session (0.1.29's own buffers, carved from the tail of its cache):
         // a request of at most S prompt tokens then lends, streams and refills nothing, a longer one lends (and
@@ -16758,7 +16814,8 @@ int main(int argc, char** argv) {
                 const int32_t* r = host_res.data() + l * g.n_expert;
                 for (int32_t e = 0; e < (int32_t) g.n_expert; ++e) {
                     if (r[e] < 0) { if (u[e] >= 2.0f && srcp->holds(l, e) && !(peer.valid() && peer.has(l, e)) && !(remote_opt && remote_opt->owns(l, e)) && !helper_holds(l, e) && !(fetched && srcp->pinned(l, e))) cand.emplace_back(u[e], e); }
-                    else if (pinned_pair.empty() || pinned_pair[(size_t) l * (size_t) g.n_expert + (size_t) e] == 0) vict.emplace_back(u[e], e);
+                    else if ((pinned_pair.empty() || pinned_pair[(size_t) l * (size_t) g.n_expert + (size_t) e] == 0) &&
+                             (vram_only.empty() || !vram_only[(size_t) (l * g.n_expert + e)])) vict.emplace_back(u[e], e);
                 }
                 if (cand.empty() || vict.empty()) continue;
                 std::sort(cand.begin(), cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
@@ -17035,7 +17092,7 @@ int main(int argc, char** argv) {
                 const int32_t* r = a_res.data() + l * g.n_expert;
                 for (int32_t e = 0; e < (int32_t) g.n_expert; ++e) {
                     if (r[e] < 0) { if (u[e] >= 2.0f && srcp->holds(l, e) && !helper_holds(l, e)) cand.emplace_back(u[e], e); }
-                    else vict.emplace_back(u[e], e);
+                    else if (vram_only.empty() || !vram_only[(size_t) (l * g.n_expert + e)]) vict.emplace_back(u[e], e);
                 }
                 if (cand.empty() || vict.empty()) continue;
                 std::sort(cand.begin(), cand.end(), [](auto& a, auto& b) { return a.first > b.first; });
@@ -18022,6 +18079,7 @@ int main(int argc, char** argv) {
                 return false;
             }
             if (peer.valid()) { e = "VRAM: not with --peer-device"; return false; }
+            if (!vram_only.empty()) { e = "VRAM: not with STRATA_VRAM_ONLY_MIB (the cache holds experts RAM does not)"; return false; }
             for (const PfPart& p : pf_parts)
                 if (!p.lent.empty()) { e = "VRAM: a prompt's loan is still out"; return false; }
             if (!ver.wait_commit(e)) return false;
