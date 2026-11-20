@@ -93,6 +93,15 @@ bool hc_q8_inject_env() {
     static const bool on = [] { const char* v = std::getenv("STRATA_HC_Q8_INJECT"); return v && v[0] == '1'; }();
     return on;
 }
+// STRATA_HC_Q4=1 (with STRATA_HC_Q8): the layers' down / up rows are requantized from the GGUF's Q8_0 to Q4_0 at load
+// (18 bytes a 32 values, not 34); the inject rows and the final mixer stay Q8_0
+bool hc_q4_env() {
+    static const bool on = [] { const char* v = std::getenv("STRATA_HC_Q4"); return v && v[0] == '1'; }();
+    return on;
+}
+bool hc_q4_row(const std::string& name, uint32_t type) {
+    return hc_q4_env() && type == 8 && name.rfind("blk.", 0) == 0 && (name.ends_with("_down.weight") || name.ends_with("_up.weight"));
+}
 bool hc_q8_name(const std::string& name) {
     if (name == "output_hc_down.weight" || name == "output_hc_up.weight") return true;   // S25: the final mixer too
     if (name.rfind("blk.", 0) != 0) return false;
@@ -160,6 +169,32 @@ std::vector<uint8_t> q8_0_of_bf16(const uint16_t* x, uint64_t n) {
     std::vector<std::thread> pool;
     for (unsigned i = 0; i < nt; ++i) pool.emplace_back(work, nb * i / nt, nb * (i + 1) / nt);
     for (auto& th : pool) th.join();
+    return out;
+}
+float half_value(uint16_t h) {
+    const int e = (h >> 10) & 31, m = h & 1023;
+    const float v = e == 0 ? std::ldexp((float) m, -24) : e == 31 ? HUGE_VALF : std::ldexp((float) (m | 1024), e - 25);
+    return (h & 0x8000u) ? -v : v;
+}
+// STRATA_HC_Q4: Q8_0 blocks as Q4_0, ggml's reference rounding of the Q8_0 values: d = the value of the largest magnitude
+// / -8, q = min(15, (int) (x / d + 8.5)), byte j = q[j] | q[j + 16] << 4
+std::vector<uint8_t> q4_0_of_q8_0(const uint8_t* q8, uint64_t nb) {
+    std::vector<uint8_t> out((size_t) (nb * 18));
+    for (uint64_t b = 0; b < nb; ++b) {
+        const uint8_t* p = q8 + b * 34;
+        const float d8 = half_value((uint16_t) (p[0] | p[1] << 8));
+        float v[32], amax = 0.0f, mx = 0.0f;
+        for (int j = 0; j < 32; ++j) {
+            v[j] = d8 * (float) (int8_t) p[2 + j];
+            if (std::fabs(v[j]) > amax) { amax = std::fabs(v[j]); mx = v[j]; }
+        }
+        const float d = mx / -8.0f, id = d != 0.0f ? 1.0f / d : 0.0f;
+        uint8_t* o = out.data() + b * 18;
+        const uint16_t hb = half_bits(d);
+        std::memcpy(o, &hb, 2);
+        for (int j = 0; j < 16; ++j)
+            o[2 + j] = (uint8_t) ((std::min)(15, (int) (v[j] * id + 8.5f)) | (std::min)(15, (int) (v[j + 16] * id + 8.5f)) << 4);
+    }
     return out;
 }
 bool eligible(const strata::TensorInfo& tensor, bool include_ple_key) {
@@ -240,7 +275,8 @@ bool NativeDense::weight_bytes_for(const std::vector<std::string>& shards, Weigh
                         const auto found = table.table_.find(tensor.name);
                         if (found != table.table_.end() && found->second.ne0 % 32 == 0 &&
                             tensor.shape[0] == (uint64_t) found->second.ne0 && tensor.shape[1] == (uint64_t) found->second.ne1)
-                            total += alloc_bytes((uint64_t) found->second.ne0 / 32 * 34 * (uint64_t) found->second.ne1);
+                            total += alloc_bytes((uint64_t) found->second.ne0 / 32 * (hc_q4_row(tensor.name, tensor.type) ? 18 : 34) *
+                                                 (uint64_t) found->second.ne1);
                     }
                 }
                 if (!eligible(tensor, include_ple_key)) continue;
@@ -343,7 +379,7 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         std::vector<Pending> pending;
         std::set<std::string> seen;
         int max_in = 0;
-        uint64_t total = 0, hc_q8_bytes = 0, allocated = 0, hc_q8_skipped_bytes = 0, hc_q8_skipped = 0;
+        uint64_t total = 0, hc_q8_bytes = 0, hc_q4_bytes = 0, allocated = 0, hc_q8_skipped_bytes = 0, hc_q8_skipped = 0;
         std::vector<uint64_t> per_layer;
         uint64_t split_count = 0, split_tensors = 0;
         std::set<uint64_t> split_numbers;
@@ -520,20 +556,24 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
                     if (tensor.shape[0] != (uint64_t) ref.ne0 || tensor.shape[1] != (uint64_t) ref.ne1 || ref.ne0 % 32 != 0) {
                         err = "native dense (STRATA_HC_Q8): incompatible matrix " + tensor.name; return false;
                     }
-                    const uint64_t bytes = (uint64_t) ref.ne0 / 32 * 34 * (uint64_t) ref.ne1;
+                    const bool q4 = hc_q4_row(tensor.name, tensor.type);
+                    const uint64_t nb = (uint64_t) ref.ne0 / 32 * (uint64_t) ref.ne1, bytes = nb * (q4 ? 18 : 34);
                     void* p = nullptr;
                     std::vector<uint8_t> q8;
                     if (f32_inject) q8 = q8_0_of((const float*) gguf.tensor_data(tensor), (uint64_t) ref.ne0 * (uint64_t) ref.ne1);
+                    if (q4) q8 = q4_0_of_q8_0(gguf.tensor_data(tensor), nb);
                     if (cudaMalloc(&p, bytes) != cudaSuccess ||
-                        cudaMemcpy(p, f32_inject ? (const void*) q8.data() : gguf.tensor_data(tensor), bytes,
+                        cudaMemcpy(p, f32_inject || q4 ? (const void*) q8.data() : gguf.tensor_data(tensor), bytes,
                                    cudaMemcpyHostToDevice) != cudaSuccess) {
                         err = "native dense (STRATA_HC_Q8) upload " + tensor.name; return false;
                     }
                     ref.hc_q8 = p;
+                    ref.hc_q4 = q4;
                     weights_.push_back(p);
                     hc_q8_bytes += bytes;
+                    if (q4) hc_q4_bytes += bytes;
                     allocated += alloc_bytes(bytes);
-                    strata::core::manifest::instance().tensors("dense_hc_q8_copy", f32_inject ? "F32->Q8_0" : "Q8_0", 1, bytes);
+                    strata::core::manifest::instance().tensors("dense_hc_q8_copy", f32_inject ? "F32->Q8_0" : q4 ? "Q8_0->Q4_0" : "Q8_0", 1, bytes);
                 }
         }
         if (hc_q8_env()) {
@@ -627,6 +667,9 @@ bool NativeDense::load(const std::vector<std::string>& shards, WeightTable& tabl
         if (hc_q8_env())
             std::fprintf(stderr, "strata: STRATA_HC_Q8=1: %.2f GiB of Q8_0 hyper-connection projections for the verify read\n",
                          (double) hc_q8_bytes / 1073741824.0);
+        if (hc_q4_bytes != 0)
+            std::fprintf(stderr, "strata: STRATA_HC_Q4=1: %.2f GiB of them are the layers' down / up projections as Q4_0 "
+                                 "(requantized from Q8_0 at load)\n", (double) hc_q4_bytes / 1073741824.0);
         return true;
     } catch (const std::exception& error) {
         err = std::string("native dense: ") + error.what();
@@ -680,7 +723,8 @@ const uint16_t* NativeDense::hc_bf16_view(const WeightRef& w, void* stream, int 
     if (buf == nullptr) return nullptr;
     // the prompt path: the scratch may still be read by a GEMM another stream enqueued (batch serving: several slots' prompts)
     if (cls == 0 && g_hc_ev_set[dev][slot]) cudaStreamWaitEvent((cudaStream_t) stream, g_hc_ev[dev][slot], 0);
-    strata::kernels::fused_gr_dequant_q8_0((const uint8_t*) w.hc_q8, (uint16_t*) buf, w.elements / 32, stream);
+    if (w.hc_q4) strata::kernels::fused_gr_dequant_q4_0((const uint8_t*) w.hc_q8, (uint16_t*) buf, w.elements / 32, stream);
+    else strata::kernels::fused_gr_dequant_q8_0((const uint8_t*) w.hc_q8, (uint16_t*) buf, w.elements / 32, stream);
     return (const uint16_t*) buf;
 }
 

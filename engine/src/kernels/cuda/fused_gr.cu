@@ -2013,8 +2013,22 @@ __device__ __forceinline__ float4 q8_four(uint32_t q, float d) {
     return make_float4(d * (float) (int8_t) (q & 255u), d * (float) (int8_t) ((q >> 8) & 255u),
                        d * (float) (int8_t) ((q >> 16) & 255u), d * (float) (int8_t) (q >> 24));
 }
+// STRATA_HC_Q4 (FusedGrArgs::hc_q4): the same down and up reads over GGUF Q4_0 blocks.
+// A block is fp16 d and 16 bytes of nibbles. Value j < 16 is the low nibble of byte j, value j >= 16 the high nibble
+// of byte j - 16; the code is the nibble minus 8.
+constexpr int Q4B = 18;
+/// The values 4 sub .. 4 sub + 3 of the block at `blk` as four int8 codes of a word, the form q8_four reads.
+template <int QB>
+__device__ __forceinline__ uint32_t qb_codes(const uint8_t* blk, int sub) {
+    if constexpr (QB == Q4B) {
+        const uint32_t w = q8_ld16(blk + 2 + 4 * (sub & 3)) | q8_ld16(blk + 4 + 4 * (sub & 3)) << 16;
+        return __vsub4((w >> (4 * (sub >> 2))) & 0x0f0f0f0fu, 0x08080808u);
+    } else {
+        return q8_ld16(blk + 2 + 4 * sub) | q8_ld16(blk + 4 + 4 * sub) << 16;
+    }
+}
 
-template <int T>
+template <int T, int QB = Q8B>
 __global__ void __launch_bounds__(THREADS) gr_down_q8_kernel(GrMulti m, float* __restrict__ part, float* __restrict__ ssg) {
     __shared__ __align__(16) float xs[T][Q8_KC];
     __shared__ float red[WARPS][T];
@@ -2033,12 +2047,13 @@ __global__ void __launch_bounds__(THREADS) gr_down_q8_kernel(GrMulti m, float* _
 #pragma unroll
     for (int r = 0; r < Q8_RPW; ++r) {
         if (r >= nrows || inj_bf16) break;
-        const uint8_t* row = wb + (size_t) (row0 + r) * (D / 32) * Q8B + (size_t) kc * (Q8_KC / 32) * Q8B;
+        const int qb = inj ? Q8B : QB;   // a Q8_0 inject copy stays Q8_0 under Q4_0 down rows
+        const uint8_t* row = wb + (size_t) (row0 + r) * (D / 32) * qb + (size_t) kc * (Q8_KC / 32) * qb;
 #pragma unroll
         for (int s = 0; s < Q8_SPB; ++s) {
-            const uint8_t* blk = row + (4 * s + bl) * Q8B;
+            const uint8_t* blk = row + (4 * s + bl) * qb;
             dq[r][s] = q8_half(q8_ld16(blk));
-            q[r][s] = q8_ld16(blk + 2 + 4 * sub) | q8_ld16(blk + 4 + 4 * sub) << 16;
+            q[r][s] = inj ? qb_codes<Q8B>(blk, sub) : qb_codes<QB>(blk, sub);
         }
     }
     float ssp[T];
@@ -2105,7 +2120,7 @@ __global__ void __launch_bounds__(THREADS) gr_down_q8_kernel(GrMulti m, float* _
     }
 }
 
-template <int T>
+template <int T, int QB = Q8B>
 __global__ void __launch_bounds__(THREADS) gr_up_q8_kernel(GrMulti m, const float* __restrict__ part,
                                                            const float* __restrict__ ssg) {
     __shared__ __align__(16) float lo[T][LR];
@@ -2147,14 +2162,14 @@ __global__ void __launch_bounds__(THREADS) gr_up_q8_kernel(GrMulti m, const floa
     for (int qq = 0; qq < RPW8; ++qq) {
         const int r = warp + qq * WARPS;
         const int c = r / UPM_COLS, dd = r - c * UPM_COLS, i = c * N + d0 + dd;
-        const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * Q8B;
+        const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * QB;
         float4 w[Q8_UPS];
 #pragma unroll
         for (int s = 0; s < Q8_UPS; ++s) {   // lane: values 4 lane + 128 s (the third step: lanes 0-15)
             const int v = 4 * lane + 128 * s;
             if (v < LR) {
-                const uint8_t* blk = row + (v >> 5) * Q8B;
-                w[s] = q8_four(q8_ld16(blk + 2 + (v & 31)) | q8_ld16(blk + 4 + (v & 31)) << 16, q8_half(q8_ld16(blk)));
+                const uint8_t* blk = row + (v >> 5) * QB;
+                w[s] = q8_four(qb_codes<QB>(blk, (v & 31) >> 2), q8_half(q8_ld16(blk)));
             } else {
                 w[s] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
             }
@@ -2207,7 +2222,7 @@ __global__ void __launch_bounds__(THREADS) gr_up_q8_kernel(GrMulti m, const floa
 
 // STRATA_HC_Q8 on HIP gfx12: gr_up_q8_kernel with 32 columns / 512 threads a block, so a block owns a whole q8_1 group
 // (STRATA_QFUSE_HC: no counter, no fence; the same arithmetic per value as gr_up_q8_kernel)
-template <int T, int G = 1>
+template <int T, int G = 1, int QB = Q8B>
 __global__ void __launch_bounds__(Q32_THREADS) gr_up_q8_q32_kernel(GrMulti m, const float* __restrict__ part,
                                                            const float* __restrict__ ssg) {
     __shared__ __align__(16) float lo[T][LR];
@@ -2230,13 +2245,13 @@ __global__ void __launch_bounds__(Q32_THREADS) gr_up_q8_q32_kernel(GrMulti m, co
         for (int gg = 0; gg < G; ++gg) {
             const int r = warp + (qq0 + gg) * Q32_WARPS;
             const int c = r / Q32_COLS, dd = r - c * Q32_COLS, i = c * N + d0 + dd;
-            const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * Q8B;
+            const uint8_t* row = m.a[0].q8_up + (size_t) i * (LR / 32) * QB;
 #pragma unroll
             for (int s = 0; s < Q8_UPS; ++s) {   // lane: values 4 lane + 128 s (the third step: lanes 0-15)
                 const int v = 4 * lane + 128 * s;
                 if (v < LR) {
-                    const uint8_t* blk = row + (v >> 5) * Q8B;
-                    w[bf][gg][s] = q8_four(q8_ld16(blk + 2 + (v & 31)) | q8_ld16(blk + 4 + (v & 31)) << 16, q8_half(q8_ld16(blk)));
+                    const uint8_t* blk = row + (v >> 5) * QB;
+                    w[bf][gg][s] = q8_four(qb_codes<QB>(blk, (v & 31) >> 2), q8_half(q8_ld16(blk)));
                 } else {
                     w[bf][gg][s] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
                 }
@@ -2603,26 +2618,36 @@ __global__ void __launch_bounds__(THREADS) gr_up_q8_fast_kernel(GrMulti m, const
     if (m.a[0].q8_mixed != nullptr) gr_q8_tail(m, d0);   // S26 STRATA_QFUSE
 }
 
+#if !STRATA_GR_FAST_BUILD
+template <int T, int QB> void launch_up_q32(int upg, const GrMulti& m, const float* part, const float* ssg, cudaStream_t st) {
+    if (upg == 2) gr_up_q8_q32_kernel<T, 2, QB><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
+    else if (upg == 4) gr_up_q8_q32_kernel<T, 4, QB><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
+    else if (upg == 8) gr_up_q8_q32_kernel<T, 8, QB><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
+    else gr_up_q8_q32_kernel<T, 1, QB><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
+}
+#endif
 template <int T> void launch_q8_t(const GrMulti& m, float* part, float* ssg, cudaStream_t st, unsigned long long* stamp_buf,
                                   int stamp_i0) {
     static const bool ts = [] { const char* v = std::getenv("STRATA_TSUM"); return v && v[0] == '1'; }();
+    // STRATA_HC_Q4: Q4_0 rows take the plain kernels (the TSUM pair reads Q8_0 only)
+    const bool q4 = m.a[0].hc_q4;
     if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0, (void*) st);
     static const bool pfs = [] { const char* v = std::getenv("STRATA_GR_Q8_PFS"); return v != nullptr && std::atoi(v) != 0; }();
-    if (ts && pfs) gr_down_q8_fast_kernel<T, 4, true><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
+    if (q4) gr_down_q8_kernel<T, Q4B><<<dim3(Q8_RG + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
+    else if (ts && pfs) gr_down_q8_fast_kernel<T, 4, true><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
     else if (ts) gr_down_q8_fast_kernel<T, 4><<<dim3(LR / (WARPS * 4) + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
     else gr_down_q8_kernel<T><<<dim3(Q8_RG + 1, Q8_NKC), THREADS, 0, st>>>(m, part, ssg);
     if (stamp_buf) gpu_stamp(stamp_buf, stamp_i0 + 1, (void*) st);
 #if !STRATA_GR_FAST_BUILD
     if (m.a[0].q8_mixed != nullptr && qfuse_hc_local()) {   // HIP (not gfx906): the block owns a q8_1 group
         static const int upg = [] { const char* v = std::getenv("STRATA_GR_Q32_G"); const int g = v ? std::atoi(v) : 1; return g == 2 || g == 4 || g == 8 ? g : 1; }();
-        if (upg == 2) gr_up_q8_q32_kernel<T, 2><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
-        else if (upg == 4) gr_up_q8_q32_kernel<T, 4><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
-        else if (upg == 8) gr_up_q8_q32_kernel<T, 8><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
-        else gr_up_q8_q32_kernel<T, 1><<<Q32_BLOCKS, Q32_THREADS, 0, st>>>(m, part, ssg);
+        if (q4) launch_up_q32<T, Q4B>(upg, m, part, ssg, st);
+        else launch_up_q32<T, Q8B>(upg, m, part, ssg, st);
         return;
     }
 #endif
-    if (ts) gr_up_q8_fast_kernel<T, false><<<UPM_BLOCKS, THREADS, 0, st>>>(m, part, ssg);
+    if (q4) gr_up_q8_kernel<T, Q4B><<<UPM_BLOCKS, THREADS, 0, st>>>(m, part, ssg);
+    else if (ts) gr_up_q8_fast_kernel<T, false><<<UPM_BLOCKS, THREADS, 0, st>>>(m, part, ssg);
     else gr_up_q8_kernel<T><<<UPM_BLOCKS, THREADS, 0, st>>>(m, part, ssg);
 }
 void launch_q8(const GrMulti& m, float* scratch, cudaStream_t st, unsigned long long* stamp_buf, int stamp_i0) {
@@ -2836,7 +2861,7 @@ static bool fused_gr_read_multi_slice(const FusedGrArgs* a, int n_tok, float* xn
         if (!x.R || !x.w_norm || !((x.w_down && x.w_up) || (x.q8_down && x.q8_up)) || !x.lo || !x.rs || !x.mixed || (x.w_inject && !x.inject_out) ||
             (x.apply && (!x.bo_prev || !x.inj_prev || !x.R_out)) || x.w_down != a[0].w_down || x.w_up != a[0].w_up ||
             x.w_inject != a[0].w_inject || x.w_norm != a[0].w_norm || x.q8_down != a[0].q8_down ||
-            x.q8_up != a[0].q8_up || x.q8_inject != a[0].q8_inject) {
+            x.q8_up != a[0].q8_up || x.q8_inject != a[0].q8_inject || x.hc_q4 != a[0].hc_q4) {
             std::fprintf(stderr, "fused_gr_read_multi: invalid arguments for token %d\n", t);
             std::exit(1);
         }
@@ -3078,6 +3103,20 @@ __global__ void __launch_bounds__(256) gr_dequant_q8_0_kernel(const uint8_t* __r
 
 void fused_gr_dequant_q8_0(const uint8_t* q8, uint16_t* bf16, int64_t n_blocks, void* stream) {
     gr_dequant_q8_0_kernel<<<(unsigned) ((n_blocks + 7) / 8), 256, 0, (cudaStream_t) stream>>>(q8, bf16, n_blocks);
+}
+
+__global__ void __launch_bounds__(256) gr_dequant_q4_0_kernel(const uint8_t* __restrict__ q4, uint16_t* __restrict__ out, int64_t nb) {
+    const int64_t b = (int64_t) blockIdx.x * 8 + (threadIdx.x >> 5);
+    const int lane = threadIdx.x & 31;
+    if (b >= nb) return;
+    const uint8_t* p = q4 + b * Q4B;
+    const float d = __half2float(__ushort_as_half((unsigned short) (p[0] | (p[1] << 8))));
+    const int code = (lane < 16 ? p[2 + lane] & 15 : p[2 + lane - 16] >> 4) - 8;
+    out[b * 32 + lane] = bf16_from_f32(d * (float) code);
+}
+
+void fused_gr_dequant_q4_0(const uint8_t* q4, uint16_t* bf16, int64_t n_blocks, void* stream) {
+    gr_dequant_q4_0_kernel<<<(unsigned) ((n_blocks + 7) / 8), 256, 0, (cudaStream_t) stream>>>(q4, bf16, n_blocks);
 }
 
 void fused_gr_quantize_q8_0(const uint16_t* bf16, uint8_t* out, int64_t n_blocks, void* stream) {

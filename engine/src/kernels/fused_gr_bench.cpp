@@ -53,6 +53,51 @@ static std::vector<uint8_t> q8_0_of_bf16(const std::vector<uint16_t>& w, size_t 
     (void) cols;
     return out;
 }
+static uint16_t fp16_of(float d) {   // flush denormals: the block scales here are far from them
+    uint32_t x; std::memcpy(&x, &d, 4);
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const int32_t e = (int32_t) ((x >> 23) & 0xff) - 127 + 15;
+    const uint32_t m = x & 0x7fffffu;
+    if (e <= 0) return (uint16_t) sign;
+    if (e >= 31) return (uint16_t) (sign | 0x7c00u);
+    return (uint16_t) (sign | ((uint32_t) e << 10) | (m >> 13));
+}
+// Q4_0 of a row-major bf16 matrix, 18 bytes a block of 32. The ggml reference: d = the signed value of the
+// largest magnitude / -8, q = min(15, (int) (x / d + 8.5)), byte j = q[j] | q[j + 16] << 4.
+static std::vector<uint8_t> q4_0_of_bf16(const std::vector<uint16_t>& w) {
+    std::vector<uint8_t> out(w.size() / 32 * 18);
+    for (size_t b = 0; b < w.size() / 32; ++b) {
+        float v[32], amax = 0.f, mx = 0.f;
+        for (int i = 0; i < 32; ++i) {
+            uint32_t u = (uint32_t) w[b * 32 + i] << 16;
+            std::memcpy(&v[i], &u, 4);
+            if (std::fabs(v[i]) > amax) { amax = std::fabs(v[i]); mx = v[i]; }
+        }
+        const float d = mx / -8.f, id = d != 0.f ? 1.f / d : 0.f;
+        const uint16_t h = fp16_of(d);
+        uint8_t* o = &out[b * 18];
+        std::memcpy(o, &h, 2);
+        for (int j = 0; j < 16; ++j) {
+            const int lo = std::min(15, (int) (v[j] * id + 8.5f)), hi = std::min(15, (int) (v[j + 16] * id + 8.5f));
+            o[2 + j] = (uint8_t) (lo | hi << 4);
+        }
+    }
+    return out;
+}
+static float f16_value(uint16_t h) {
+    const uint32_t sg = (h >> 15) & 1, ex = (h >> 10) & 31, mn = h & 1023;
+    return (ex ? std::ldexp(1.0f + mn / 1024.0f, (int) ex - 15) : std::ldexp(mn / 1024.0f, -14)) * (sg ? -1.f : 1.f);
+}
+// the bf16 of each Q4_0 value d * (nibble - 8): what fused_gr_dequant_q4_0 must write, bit for bit
+static std::vector<uint16_t> bf16_of_q4_0(const std::vector<uint8_t>& q) {
+    std::vector<uint16_t> out(q.size() / 18 * 32);
+    for (size_t b = 0; b < q.size() / 18; ++b) {
+        const uint8_t* p = &q[b * 18];
+        const float d = f16_value((uint16_t) (p[0] | p[1] << 8));
+        for (int j = 0; j < 32; ++j) out[b * 32 + j] = bf16(d * (float) ((j < 16 ? p[2 + j] & 15 : p[2 + j - 16] >> 4) - 8));
+    }
+    return out;
+}
 
 int main(int argc, char** argv) {
     // the bench's contract is the default kernels' bitwise hashes; the split read (a default on a 12.0 card since 0.2.7) is another summation order
@@ -209,15 +254,72 @@ int main(int argc, char** argv) {
             }
             std::printf("Q8 vs bf16 T %d apply %d | rel rms lo %.4f mixed %.4f | max |dR,dinject| %.3g | q8_1 image vs mixed rel rms %.4f | hash %016llx\n", T, apply,
                         std::sqrt(num / den), std::sqrt(nm / dm), rn, std::sqrt(qn / qd2), hq);
+            {   // STRATA_HC_Q4: the Q4_0 read of the same weights against the bf16 read (o[0]), the same measures
+                const std::vector<uint8_t> q4d = q4_0_of_bf16(wd), q4u = q4_0_of_bf16(wu);
+                uint8_t *d4d, *d4u;
+                cudaMalloc((void**) &d4d, q4d.size()); cudaMemcpy(d4d, q4d.data(), q4d.size(), cudaMemcpyHostToDevice);
+                cudaMalloc((void**) &d4u, q4u.size()); cudaMemcpy(d4u, q4u.data(), q4u.size(), cudaMemcpyHostToDevice);
+                for (int t = 0; t < T; ++t) { a[t].q8_down = d4d; a[t].q8_up = d4u; a[t].hc_q4 = true; }
+                auto read = [&](std::vector<float>& out) {
+                    cudaMemcpy(dR, R.data(), R.size() * 4, cudaMemcpyHostToDevice);
+                    K::fused_gr_read_multi(a, T, dxn, s);
+                    cudaStreamSynchronize(s);
+                    out.resize((size_t) T * (LR + N + D + HC));
+                    float* p = out.data();
+                    cudaMemcpy(p, dlo, (size_t) T * LR * 4, cudaMemcpyDeviceToHost); p += (size_t) T * LR;
+                    cudaMemcpy(p, dmix, (size_t) T * N * 4, cudaMemcpyDeviceToHost); p += (size_t) T * N;
+                    cudaMemcpy(p, dR, (size_t) T * D * 4, cudaMemcpyDeviceToHost); p += (size_t) T * D;
+                    cudaMemcpy(p, dio, (size_t) T * HC * 4, cudaMemcpyDeviceToHost);
+                };
+                // rel rms of lo and mixed against o[0]'s scale, the largest |difference| of R and inject
+                auto diff = [&](const std::vector<float>& x, const std::vector<float>& y, double* lo, double* mix, double* rmax) {
+                    double n4 = 0, m4 = 0, r4 = 0;
+                    for (size_t i = 0; i < (size_t) T * LR; ++i) n4 += std::pow(x[i] - y[i], 2);
+                    for (size_t i = (size_t) T * LR; i < (size_t) T * (LR + N); ++i) m4 += std::pow(x[i] - y[i], 2);
+                    for (size_t i = (size_t) T * (LR + N); i < x.size(); ++i) r4 = std::fmax(r4, std::fabs(x[i] - y[i]));
+                    *lo = std::sqrt(n4 / den); *mix = std::sqrt(m4 / dm); *rmax = r4;
+                };
+                std::vector<float> o4, ob;
+                read(o4);
+                double l4, x4, r4;
+                diff(o4, o[0], &l4, &x4, &r4);
+                std::printf("Q4 vs bf16 T %d apply %d | rel rms lo %.4f mixed %.4f | max |dR,dinject| %.3g\n", T, apply, l4, x4, r4);
+                // the parity of the Q4_0 kernels: the bf16 read of the Q4_0 values themselves (bf16 rounding and the
+                // summation order apart, the same products), and the prompt path's dequantization bit for bit.  The
+                // Q8_0 / Q4_0 read keeps lo in shared memory and never writes a.lo, so `mixed` carries the check
+                const std::vector<uint16_t> w4d = bf16_of_q4_0(q4d), w4u = bf16_of_q4_0(q4u);
+                uint16_t *dw4d, *dw4u, *dq4d;
+                cudaMalloc((void**) &dw4d, w4d.size() * 2); cudaMemcpy(dw4d, w4d.data(), w4d.size() * 2, cudaMemcpyHostToDevice);
+                cudaMalloc((void**) &dw4u, w4u.size() * 2); cudaMemcpy(dw4u, w4u.data(), w4u.size() * 2, cudaMemcpyHostToDevice);
+                for (int t = 0; t < T; ++t) { a[t].q8_down = nullptr; a[t].q8_up = nullptr; a[t].hc_q4 = false; a[t].w_down = dw4d; a[t].w_up = dw4u; }
+                read(ob);
+                for (int t = 0; t < T; ++t) { a[t].w_down = dwd; a[t].w_up = dwu; }
+                double lb, xb, rb;
+                diff(o4, ob, &lb, &xb, &rb);
+                cudaMalloc((void**) &dq4d, w4d.size() * 2);
+                K::fused_gr_dequant_q4_0(d4d, dq4d, (int64_t) q4d.size() / 18, s);
+                std::vector<uint16_t> back(w4d.size());
+                cudaMemcpy(back.data(), dq4d, back.size() * 2, cudaMemcpyDeviceToHost);
+                const bool deq = std::memcmp(back.data(), w4d.data(), back.size() * 2) == 0;
+                (void) lb;
+                const bool ok = xb < 0.005 && deq;
+                std::printf("Q4 read vs bf16 read of its own values T %d apply %d | rel rms mixed %.2e | max |dR,dinject| %.3g | dequant %s | %s\n",
+                            T, apply, xb, rb, deq ? "bitwise equal" : "DIFFERS", ok ? "parity ok" : "PARITY FAILS");
+                if (!ok) ++failures;
+                cudaFree(d4d); cudaFree(d4u); cudaFree(dw4d); cudaFree(dw4u); cudaFree(dq4d);
+            }
         }
     }
     if (cold_sets > 1) {
         // the engine reads a different layer's weights every time: rotate over `cold_sets` copies (13 MB each)
         std::vector<uint16_t*> cwd(cold_sets), cwu(cold_sets), cwi(cold_sets);
         const std::vector<uint8_t> qd = q8_0_of_bf16(wd, D), qu = q8_0_of_bf16(wu, LR);
-        std::vector<uint8_t*> cqd(cold_sets), cqu(cold_sets);
+        const std::vector<uint8_t> q4d = q4_0_of_bf16(wd), q4u = q4_0_of_bf16(wu);   // fast 3
+        std::vector<uint8_t*> cqd(cold_sets), cqu(cold_sets), c4d(cold_sets), c4u(cold_sets);
         std::vector<float*> cwn(cold_sets);
         for (int c = 0; c < cold_sets; ++c) {
+            cudaMalloc((void**) &c4d[c], q4d.size()); cudaMemcpy(c4d[c], q4d.data(), q4d.size(), cudaMemcpyHostToDevice);
+            cudaMalloc((void**) &c4u[c], q4u.size()); cudaMemcpy(c4u[c], q4u.data(), q4u.size(), cudaMemcpyHostToDevice);
             cudaMalloc((void**) &cwd[c], wd.size() * 2); cudaMemcpy(cwd[c], wd.data(), wd.size() * 2, cudaMemcpyHostToDevice);
             cudaMalloc((void**) &cwu[c], wu.size() * 2); cudaMemcpy(cwu[c], wu.data(), wu.size() * 2, cudaMemcpyHostToDevice);
             cudaMalloc((void**) &cwi[c], wi.size() * 2); cudaMemcpy(cwi[c], wi.data(), wi.size() * 2, cudaMemcpyHostToDevice);
@@ -233,7 +335,8 @@ int main(int argc, char** argv) {
         cudaMalloc((void**) &dst, (size_t) iters * 4 * 8);
         std::vector<unsigned long long> hst((size_t) iters * 4);
         std::vector<K::FusedGrArgs> as((size_t) cold_sets * 8);
-        for (int T = t_lo; T <= t_hi; ++T) for (int f = 0; f < 3; ++f) {
+        // f: 0 the BF16 read, 1 its fast kernels, 2 the Q8_0 read (STRATA_HC_Q8), 3 the Q4_0 read (STRATA_HC_Q4)
+        for (int T = t_lo; T <= t_hi; ++T) for (int f = 0; f < 4; ++f) {
             K::fused_gr_set_fast(f == 1);
             for (int c = 0; c < cold_sets; ++c)
                 for (int t = 0; t < T; ++t) {
@@ -244,6 +347,7 @@ int main(int argc, char** argv) {
                     a.w_norm = cwn[c]; a.w_down = cwd[c]; a.w_up = cwu[c]; a.w_inject = cwi[c];
                     if (with_q) { a.q8_mixed = dqm + (size_t) t * (N / 32) * 36; a.q8_cnt = dcnt; }
                     if (f == 2) { a.q8_down = cqd[c]; a.q8_up = cqu[c]; }
+                    if (f == 3) { a.q8_down = c4d[c]; a.q8_up = c4u[c]; a.hc_q4 = true; }
                     a.lo = dlo + (size_t) t * LR; a.rs = drs + (size_t) t * HC;
                     a.inject_out = dio + (size_t) t * HC; a.mixed = dmix + (size_t) t * N;
                 }
