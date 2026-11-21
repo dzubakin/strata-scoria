@@ -84,9 +84,9 @@ Desktop (RX 7800 XT 16 GB, HIP):
 
 | Change | Result | Proof |
 | --- | --- | --- |
-| `STRATA_FUSE_CONVAB=1` (upstream setting) | +4.44 %, 95 % interval [+0.61, +8.26], 4 pairs at ~90K; served | [2026-11-16-fuse-convab-gfx1101](bench/results/2026-11-16-fuse-convab-gfx1101/README.md) |
-| `STRATA_ROUTE_TAIL_SKIP` 5 against 7 (upstream setting) | +5.13 %, [+0.90, +9.36], 4 pairs; the quality check holds | [2026-11-16-route-tail-skip-5-gfx1101](bench/results/2026-11-16-route-tail-skip-5-gfx1101/README.md) |
-| `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | 200K → 20K conversation: RssAnon −2.12 GiB; served | [2026-11-16-kv-host-shrink](bench/results/2026-11-16-kv-host-shrink/README.md) |
+| `STRATA_FUSE_CONVAB=1` (upstream setting) | +4.44 %, 95 % interval [+0.61, +8.26], 4 pairs at ~90K; served | [2026-11-16-fuse-convab-gfx1101](docs/bench-results/2026-11-16-fuse-convab-gfx1101/README.md) |
+| `STRATA_ROUTE_TAIL_SKIP` 5 against 7 (upstream setting) | +5.13 %, [+0.90, +9.36], 4 pairs; the quality check holds | [2026-11-16-route-tail-skip-5-gfx1101](docs/bench-results/2026-11-16-route-tail-skip-5-gfx1101/README.md) |
+| `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | 200K → 20K conversation: RssAnon −2.12 GiB; served | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
 | `STRATA_FS_RING=64` + `STRATA_FS_RING_AHEAD=2` | as an 8 GB card: +14.4 %; at 16 GB inside the noise; served | proof pending |
 | `--short-read 32` with `--prefill-head-alias` (upstream) | as an 8 GB card: a follow-up read 896 → 261 ms | proof pending |
 | Float tier, base 256 + 55 extras | kept mass on IQ2_XS | proof pending |
@@ -95,11 +95,11 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 
 | Change | Result | Proof |
 | --- | --- | --- |
-| `STRATA_ROUTE_TAIL_SKIP` 5 against 6 (upstream setting) | +3.14 %, [+0.50, +5.78], 6 pairs; the quality check holds; served | [2026-11-16-route-tail-skip-5-rtx5060](bench/results/2026-11-16-route-tail-skip-5-rtx5060/README.md) |
-| `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | RssAnon −2.12 GiB, as on the desktop; served | [2026-11-16-kv-host-shrink](bench/results/2026-11-16-kv-host-shrink/README.md) |
-| The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | not proven: on the form of 17.11 the box runs +1.73 %, [+0.39, +3.06], 6 pairs, without it (decode, the prompt read flat); an earlier form measured +5.4 / +5.5 %. Off since 18.11: the box serves without it | [2026-11-17-fs-ring-rtx5060](bench/results/2026-11-17-fs-ring-rtx5060/README.md) |
-| No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](bench/results/2026-11-17-rope-table-skip-rtx5060/README.md) |
-| `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](bench/results/2026-11-17-short-read-32-rtx5060/README.md) |
+| `STRATA_ROUTE_TAIL_SKIP` 5 against 6 (upstream setting) | +3.14 %, [+0.50, +5.78], 6 pairs; the quality check holds; served | [2026-11-16-route-tail-skip-5-rtx5060](docs/bench-results/2026-11-16-route-tail-skip-5-rtx5060/README.md) |
+| `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | RssAnon −2.12 GiB, as on the desktop; served | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | not proven: on the form of 17.11 the box runs +1.73 %, [+0.39, +3.06], 6 pairs, without it (decode, the prompt read flat); an earlier form measured +5.4 / +5.5 %. Off since 18.11: the box serves without it | [2026-11-17-fs-ring-rtx5060](docs/bench-results/2026-11-17-fs-ring-rtx5060/README.md) |
+| No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](docs/bench-results/2026-11-17-rope-table-skip-rtx5060/README.md) |
+| `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](docs/bench-results/2026-11-17-short-read-32-rtx5060/README.md) |
 | Float tier, base 256 + 44 extras | kept mass on IQ2_XS | proof pending |
 
 ## Not in this fork

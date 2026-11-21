@@ -33,7 +33,7 @@ v0.2.13) had conflicts in ten files. Each kind has a rule:
 | `src/core/expert_source.cpp` and its header | upstream's container rule covers what a fork rule covered | take upstream's rule; keep the fork's knob (`STRATA_ROOM_CACHE_DIV`) on top of it |
 | `serve/server.py` | upstream removed or moved code next to a fork patch | take upstream's side; keep the extras key, the CJK ban, the main-first hold and the eager restart |
 | a file whose fork change upstream took since | — | take upstream's side |
-| `data/settings-register.json`, `docs/SETTINGS.md` | generated | take upstream's, then regenerate (below) |
+| `terminal/data/settings-register.json`, `docs/SETTINGS.md` | generated; the register also keeps hand fields (`HAND_FIELDS` in `tools/settings_register.py`) | take upstream's; copy the hand fields of the fork's own keys from the fork side of the merge into it; then regenerate (below). Upstream's file lacks the fork's keys, so the regenerate alone leaves them without a status |
 
 A small script can apply these rules to one merge. Read each hunk first: let the script stop on a hunk of another
 shape, not guess.
