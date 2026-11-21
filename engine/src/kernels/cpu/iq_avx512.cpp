@@ -31,8 +31,10 @@ namespace strata::kernels::cpu {
 namespace {
 #if defined(_MSC_VER) && !defined(__clang__)
 #define STRATA_IQ512_FORCEINLINE __forceinline   // MSVC leaves it a call otherwise, with the accumulators spilled around it
+#define STRATA_IQ512_NOINLINE __declspec(noinline)
 #else
 #define STRATA_IQ512_FORCEINLINE inline __attribute__((always_inline))
+#define STRATA_IQ512_NOINLINE __attribute__((noinline))
 #endif
 
 inline float h2f(uint16_t h) { return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int) h))); }
@@ -635,6 +637,10 @@ namespace {
 alignas(64) uint16_t fast_t22[1024];                                        // IQ2_S: a word of eight 2-bit codes an entry
 alignas(64) uint8_t fast_lo18[256], fast_hi18[256], fast_lo21[512], fast_hi21[512];   // IQ3: two bytes of two 4-bit codes an entry
 alignas(64) uint8_t fast_lut18[64], fast_lut22[64];
+// chunk j of a block from the 64 low and 64 high code bytes of its indices: each qword gets (lo, hi) of two indices,
+// vpmultishiftqb then puts their eight 4-bit codes in the eight bytes
+alignas(64) uint8_t fast_pair_ctl[4][64];
+alignas(64) uint8_t fast_shift4[64], fast_shift2[64], fast_shift7[32];
 
 bool fast_cpu_ok() {
 #if defined(_MSC_VER)
@@ -674,9 +680,9 @@ bool fast_pack(const E* grid, int n, int nval, int bits, uint16_t* out, uint8_t*
     return true;
 }
 
-const bool fast_on = [] {
-    const char* v = std::getenv("STRATA_IQ_FAST");
-    if (v == nullptr || std::atoi(v) == 0 || !fast_cpu_ok()) return false;
+// The tables fill only behind the env and CPU checks, in a function the static initialiser calls: the compiler
+// vectorises these loops with this file's AVX-512 flags, and an initialiser runs on every CPU (tools/check_isa_guard.py)
+STRATA_IQ512_NOINLINE bool fast_build() {
     uint16_t w18[256], w21[512];
     uint8_t lut21[64];
     if (!fast_pack(iq3xxs_grid, 256, 4, 4, w18, fast_lut18)) return false;
@@ -694,7 +700,22 @@ const bool fast_on = [] {
         fast_lo21[i] = (uint8_t) w;
         fast_hi21[i] = (uint8_t) (w >> 8);
     }
+    for (int j = 0; j < 4; ++j)
+        for (int p = 0; p < 64; ++p) {
+            const int q = p / 8, b = p % 8;
+            fast_pair_ctl[j][p] = (uint8_t) (b < 4 ? (16 * j + 2 * q + (b >> 1)) | ((b & 1) << 6) : 0);
+        }
+    for (int p = 0; p < 64; ++p) {
+        fast_shift4[p] = (uint8_t) (4 * (p % 8));
+        fast_shift2[p] = (uint8_t) (2 * (p % 8));
+    }
+    for (int p = 0; p < 32; ++p) fast_shift7[p] = (uint8_t) (p % 8 < 4 ? 7 * (p % 8) : 32 + 7 * (p % 8 - 4));
     return true;
+}
+
+const bool fast_on = [] {
+    const char* v = std::getenv("STRATA_IQ_FAST");
+    return v != nullptr && std::atoi(v) != 0 && fast_cpu_ok() && fast_build();
 }();
 
 #define FAST_P(k) _mm512_permutex2var_epi16(_mm512_load_si512(T + 2 * (k)), idx, _mm512_load_si512(T + 2 * (k) + 1))
@@ -734,23 +755,6 @@ STRATA_IQ512_FORCEINLINE __m512i fast_blookup9(__m512i idx, __mmask64 k7, __mmas
 }
 #undef FAST_PB
 
-// chunk j of a block from the 64 low and 64 high code bytes of its indices: each qword gets (lo, hi) of two indices,
-// vpmultishiftqb then puts their eight 4-bit codes in the eight bytes
-alignas(64) uint8_t fast_pair_ctl[4][64];
-alignas(64) uint8_t fast_shift4[64], fast_shift2[64], fast_shift7[32];
-const bool fast_ctl_init = [] {
-    for (int j = 0; j < 4; ++j)
-        for (int p = 0; p < 64; ++p) {
-            const int q = p / 8, b = p % 8;
-            fast_pair_ctl[j][p] = (uint8_t) (b < 4 ? (16 * j + 2 * q + (b >> 1)) | ((b & 1) << 6) : 0);
-        }
-    for (int p = 0; p < 64; ++p) {
-        fast_shift4[p] = (uint8_t) (4 * (p % 8));
-        fast_shift2[p] = (uint8_t) (2 * (p % 8));
-    }
-    for (int p = 0; p < 32; ++p) fast_shift7[p] = (uint8_t) (p % 8 < 4 ? 7 * (p % 8) : 32 + 7 * (p % 8 - 4));
-    return true;
-}();
 STRATA_IQ512_FORCEINLINE __m512i fast_codes4(__m512i lo, __m512i hi, int j) {
     const __m512i z = _mm512_permutex2var_epi8(lo, _mm512_load_si512(fast_pair_ctl[j]), hi);
     return _mm512_and_si512(_mm512_multishift_epi64_epi8(_mm512_load_si512(fast_shift4), z), _mm512_set1_epi8(0x0f));
