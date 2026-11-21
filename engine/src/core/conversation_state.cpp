@@ -809,16 +809,6 @@ bool conversation_snapshot_save(SavedConversation& image, const ConversationView
                                 ConversationKvReuse reuse, size_t* reused_bytes) {
     return conversation_snapshot_save(image, view, ss, g, &draft, error, std::move(reuse), reused_bytes);
 }
-bool conversation_snapshot_sources(SavedConversation& meta, std::vector<SessionKvSource>& sources,
-                                   const ConversationView& view, const SessionState& ss, const ModelGeometry& g,
-                                   const QsaState& draft, std::string& error) {
-    return conversation_snapshot_sources(meta, sources, view, ss, g, &draft, error);
-}
-bool conversation_session_read_limits(SessionReadLimits& limits, const SessionState& ss, const ModelGeometry& g,
-                                      const QsaState& draft, uint64_t max_tokens, uint64_t max_checkpoints,
-                                      std::string& error) {
-    return conversation_session_read_limits(limits, ss, g, &draft, max_tokens, max_checkpoints, error);
-}
 bool conversation_snapshot_validate(const SavedConversation& image, const SessionState& ss, const ModelGeometry& g,
                                     const QsaState& draft, std::string& error) {
     // the whole-session form: a layer split's image (stage images) is restored stage by stage, never through here
