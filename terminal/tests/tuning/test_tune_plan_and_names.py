@@ -5,12 +5,13 @@ several or none with the names."""
 from __future__ import annotations
 
 import inspect
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from strata_cli import tune_commands as TC
-from strata_control import autotune, profiles, tune_knobs
+from strata_control import autotune, profiles, tune_knobs, tuning
 from tests.tuning.test_autotune import make_ctx, run_tuner, speed_with
 
 
@@ -120,6 +121,31 @@ class Names(unittest.TestCase):
                 TC._load_target("Zz")                       # not a valid profile name: exit 2 as before
             self.assertEqual(cm.exception.exit_code, 2)
             self.assertIn("installed model", str(cm.exception))
+
+
+class LoqInsideLineHelp(unittest.TestCase):
+    """the twin binary names `--adapt-every`, `--adapt-swaps` and `--adapt-decay` inside a `--help` line,
+    never at its start. The line-start parse missed all three, so `plan_arms` left out both adapt arms with "this
+    engine does not accept ...". The inventory now asks the binary itself about every wanted flag the help text
+    misses; this case locks the whole chain from that help text to the plan."""
+
+    def test_adapt_arms_survive_a_help_line_that_buries_their_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            engine = Path(folder) / "twin-engine.py"
+            engine.write_text(
+                "import sys\n"
+                "args = sys.argv[1:]\n"
+                "if args == ['--help']:\n"
+                "    print('  --kv KV  (re-balancing: --adapt-every N, --adapt-swaps M, --adapt-decay D)')\n"
+                "elif args[0] in ('--adapt-every', '--adapt-swaps', '--adapt-decay'):\n"
+                "    print(args[0] + ' needs a value')\n"
+                "else:\n"
+                "    print('unknown argument: ' + args[0])\n", encoding="utf-8")
+            flags = tuning.engine_flag_inventory(engine, wanted=tuning.dimension_flags() | tune_knobs.arm_flags())
+        self.assertIsNotNone(flags, "the help text does list --kv at a line start")
+        planned, skipped = tune_knobs.plan_arms(make_ctx(allow_placement=True, engine_flags=flags), mode="thorough")
+        self.assertLessEqual({"adapt_tier_fast", "adapt_decay_09"}, {p.arm.id for p in planned},
+                             f"both adapt arms must be tried; left out: {[s for s in skipped if 'adapt' in s['id']]}")
 
 
 if __name__ == "__main__":
