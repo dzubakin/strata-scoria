@@ -148,6 +148,31 @@ class TestDimensionValidation(TuningCase):
         self.assertIsNone(tuning.engine_flag_inventory(fake, wanted={'--kv'}),
                           'no usable flag list stays None, even with wanted flags')
 
+    def test_flag_inventory_uses_the_run_configs_lib_dirs(self):
+        """, the PC half: an engine outside its package folder needs the run config's `lib_dirs` first on the
+        library path, to print `--help` at all. `serve` prepends the same list when it boots the engine
+        (`serve/server.py`, the config's env loop right beside it); the tuner must ask the same way. Without
+        them the inventory reads a loader error instead of a usage text and reports None: nothing skipped, but
+        also nothing protected against."""
+        fake = self.tmp / "fake-engine-libs.py"
+        fake.write_text(
+            "import os, sys\n"
+            "var = 'PATH' if os.name == 'nt' else 'LD_LIBRARY_PATH'\n"
+            "mine = os.path.dirname(os.path.abspath(__file__))\n"
+            "if mine not in os.environ.get(var, '').split(os.pathsep):\n"
+            "    sys.stderr.write('error while loading shared libraries: libhipblas.so.3\\n'); sys.exit(2)\n"
+            "if sys.argv[1:] == ['--help']:\n"
+            "    print('  --kv KV')\n"
+            "elif sys.argv[1:] == ['--adapt-decay']:\n"
+            "    print('--adapt-decay needs a value')\n"
+            "else:\n"
+            "    print('unknown argument: ' + sys.argv[1])\n")
+        self.assertIsNone(tuning.engine_flag_inventory(fake, wanted={'--adapt-decay'}),
+                          "without the lib dirs the binary answers a loader error, which is no flag list")
+        flags = tuning.engine_flag_inventory(fake, wanted={'--kv', '--adapt-decay'}, lib_dirs=[str(self.tmp)])
+        self.assertIn('--kv', flags, 'the --help run must see the config lib dirs')
+        self.assertIn('--adapt-decay', flags, 'the probe run must see them too')
+
     def test_a_backend_with_dimensions_that_all_need_missing_flags_searches_nothing(self):
         """The safe outcome, asserted so it cannot silently become an unsafe one.
 

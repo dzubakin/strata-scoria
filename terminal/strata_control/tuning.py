@@ -205,23 +205,32 @@ def engine_command(engine: Path | str) -> list[str]:
     return [sys.executable, path] if path.lower().endswith(".py") else [path]
 
 
-def engine_env(engine: Path | str) -> dict[str, str] | None:
+def engine_env(engine: Path | str, lib_dirs: Sequence[str] | None = None) -> dict[str, str] | None:
     """The environment to run an engine with, or None for the caller's own.
 
     An engine package (`engine-component.json` beside the binary) carries its GPU runtime libraries in its own
     folder, and `serve` puts that folder first on the library path. A tuning run that starts the same binary must
-    too, or it cannot even print `--help` ("error while loading shared libraries")."""
+    too, or it cannot even print `--help` ("error while loading shared libraries").
+
+    A binary that is not a package folder gets `lib_dirs` instead: the same list `serve` prepends when it boots
+    this engine from its run config. Asked without it, such a binary answers with a loader error, which the flag
+    inventory reads as "no flags" -- a run that cannot ask the binary protects nothing."""
     folder = Path(engine).resolve().parent
-    if not (folder / "engine-component.json").is_file():
-        return None
+    if (folder / "engine-component.json").is_file():
+        from strata_control import engine_component
+        dirs = engine_component.package_lib_dirs(folder)
+    else:
+        dirs = [str(d) for d in lib_dirs or [] if Path(d).is_dir()]        # as serve does when it boots this engine
+        if not dirs:
+            return None
     var = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
     env = quiet_crash_env(dict(os.environ))
-    from strata_control import engine_component
-    env[var] = os.pathsep.join(engine_component.package_lib_dirs(folder) + ([env[var]] if env.get(var) else []))
+    env[var] = os.pathsep.join(dirs + ([env[var]] if env.get(var) else []))
     return env
 
 
-def engine_flag_inventory(engine: Path, wanted: Iterable[str] | None = None) -> list[str] | None:
+def engine_flag_inventory(engine: Path, wanted: Iterable[str] | None = None,
+                          lib_dirs: Sequence[str] | None = None) -> list[str] | None:
     """Read the flags an engine binary documents, or None when it cannot be run here.
 
     Both output streams are read. The Strata engine writes its usage to **stderr**, which is easy to
@@ -234,10 +243,15 @@ def engine_flag_inventory(engine: Path, wanted: Iterable[str] | None = None) -> 
     asked of the binary directly (#adapt-decay was in engine 0.1.52 but missing from its `--help`),
     because a documented-flag list is not the same thing as the set of flags the parser accepts. The
     probe costs one short process per flag, so only the wanted ones are probed.
+
+    `lib_dirs` goes to both the `--help` run and every probe: a binary that needs its run config's
+    library path (no package folder beside it) must be able to start in each of them, or the answer
+    is a loader error in both.
     """
     try:
+        env = engine_env(engine, lib_dirs)
         proc = subprocess.run([*engine_command(engine), "--help"], capture_output=True, text=True, errors="replace", timeout=20,
-                              env=engine_env(engine))
+                              env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     import re
@@ -249,22 +263,23 @@ def engine_flag_inventory(engine: Path, wanted: Iterable[str] | None = None) -> 
         return None
     known = set(flags)
     for flag in sorted(set(wanted or ()) - known):
-        if engine_accepts_flag(engine, flag):
+        if engine_accepts_flag(engine, flag, lib_dirs=lib_dirs):
             known.add(flag)
     return sorted(known)
 
 
-def engine_accepts_flag(engine: Path, flag: str, timeout: float = 15.0) -> bool:
+def engine_accepts_flag(engine: Path, flag: str, timeout: float = 15.0, lib_dirs: Sequence[str] | None = None) -> bool:
     """Whether the engine's own parser takes `flag`; False when it could not be asked.
 
     Run the flag bare and read the answer. A flag the parser knows either asks for its value
     ("--adapt-decay needs a value") or runs on; an unknown one is named back ("unknown argument:
     --adapt-decay"). The flag alone is passed, never a dummy value: a bare flag would turn that
     value into an unknown *positional* argument and produce the same "unknown argument" line.
+    `lib_dirs` carries the run config's library path, as the `--help` run needs it.
     """
     try:
         proc = subprocess.run([*engine_command(engine), flag], capture_output=True, text=True,
-                              timeout=timeout, env=engine_env(engine))
+                              timeout=timeout, env=engine_env(engine, lib_dirs))
     except (OSError, subprocess.SubprocessError):
         return False
     answer = f"{proc.stdout or ''}\n{proc.stderr or ''}"
