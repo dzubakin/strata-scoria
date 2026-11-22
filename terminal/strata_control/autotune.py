@@ -23,6 +23,7 @@ Progress and time left are reported through a callback; a cancel stops at the ne
 from __future__ import annotations
 
 import math
+import os
 import statistics
 import threading
 import time
@@ -792,6 +793,19 @@ class Tuner:
                 break
         return out
 
+    def _per_request_current(self, key: str) -> float | None:
+        """The value the engine runs with for this per-request knob today, or None when the planner cannot tell.
+        A flag on the base command line wins. `aux_cpus` also reads the environment: with neither `--aux-cpus`
+        nor `STRATA_AUX_CPUS` the engine starts with 0 spare cores, so 0 is its own A/A value there."""
+        own = tune_knobs._as_number(tune_knobs._current(self.ctx.base_args, f"--{key.replace('_', '-')}"))
+        if own is not None:
+            return own
+        if key == "aux_cpus":
+            env = self.ctx.base_env if self.ctx.base_env is not None else os.environ
+            own = tune_knobs._as_number(env.get("STRATA_AUX_CPUS"))
+            return 0.0 if own is None else own
+        return None
+
     def _per_request_stage(self, eng: Any) -> list[dict[str, Any]]:
         """Per-request settings against the engine's own choice, in this one engine, 3 interleaved rounds (6.3 step 2).
 
@@ -805,7 +819,11 @@ class Tuner:
                 continue
             if spec["answer"] != "exact" and not tune_knobs.allowed(spec["answer"], self.ctx):
                 continue
+            own = self._per_request_current(spec["key"])
             for v in spec["values"]:
+                if own is not None and own == tune_knobs._as_number(v):
+                    self.result.notes.append(f"{spec['key']}={v}: already the current setting")
+                    continue
                 points.append((spec["key"], v))
         if not points:
             return []
@@ -960,13 +978,21 @@ def context_from_config(cfg: dict[str, Any], *, engine_backend: str | None, opts
             arch = archs[0] if archs else None
         except Exception:  # noqa: BLE001
             arch = None
+    # The environment the base run will see: the tuner's own, with the config's entries on top, as serve applies
+    # them. A value of None names a variable the config removes (tune_session merges the same way).
+    base_env = {str(k): str(v) for k, v in os.environ.items()}
+    for k, v in (cfg.get("env") or {}).items():
+        if v is None:
+            base_env.pop(str(k), None)
+        else:
+            base_env[str(k)] = str(v)
     return tune_knobs.Context(
         backend=backend, family=family or detect_family(args), gpu_count=max(1, len(used)),
         vram_mib=min((g["vram_total_mib"] for g in used if g.get("vram_total_mib")), default=0),
         ram_gib=int((mem.get("total_mib") or 0) // 1024), model_gib=model_gib_of(args),
         hybrid_cpu=bool(cpu.get("hybrid")), logical_threads=int(cpu.get("logical") or 0), arch=arch,
         context_tokens=ctx_tokens, goal=opts.goal, use=opts.use, allow_placement=opts.allow_placement,
-        allow_nonrepeatable=opts.allow_nonrepeatable, engine_flags=engine_flags, base_args=args)
+        allow_nonrepeatable=opts.allow_nonrepeatable, engine_flags=engine_flags, base_env=base_env, base_args=args)
 
 
 # --------------------------------------------------------------------------- the short "still good?" re-check (8.3)

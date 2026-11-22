@@ -16,6 +16,7 @@ bit-exact run to run). Only ``exact`` is picked on its own; the others need the 
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -236,6 +237,7 @@ class Context:
     allow_nonrepeatable: bool = False
     facts: dict[str, Any] = field(default_factory=dict)    # parsed from the base run's engine log
     engine_flags: Sequence[str] | None = None
+    base_env: dict[str, str] | None = None    # the environment the base run sees (see `_base_env`)
     base_args: list[str] = field(default_factory=list)
 
 
@@ -502,7 +504,9 @@ def plan_arms(ctx: Context, *, mode: str = "quick", history_bad: set[str] | None
             if problems:
                 skip("; ".join(problems))
                 continue
-            if all(_current(ctx.base_args, f) == _norm(v) for f, v in args.items()) and not arm.env:
+            base_env = _base_env(ctx)
+            if all(_current(ctx.base_args, f) == _norm(v) for f, v in args.items()) and \
+                    all(base_env.get(k) == _norm(v) for k, v in arm.env.items()):
                 skip("already the current setting")
                 continue
             sig = signature(args, arm.env)
@@ -525,6 +529,12 @@ def _current(argv: Sequence[str], flag: str) -> str | None:
                 return ""
             return " ".join(str(x) for x in argv[i + 1:i + 1 + _value_count(argv, i)])
     return None
+
+
+def _base_env(ctx: Context):
+    """The environment the base run's engine sees: the caller's description when it gave one, else this
+    process's own -- the tuner starts the engine from it (`tune_session.WorkerSession`)."""
+    return ctx.base_env if ctx.base_env is not None else os.environ
 
 
 def _value_count(argv: Sequence[str], i: int, bool_flags: frozenset[str] = BOOL_FLAGS) -> int:

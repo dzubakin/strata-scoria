@@ -472,6 +472,46 @@ class TunerTest(unittest.TestCase):
         self.assertEqual(autotune.metric({"decode_tok_s": 100.0, "pp_tok_s": 400.0}, "chat"), 100.0)
 
 
+class PerRequestAlreadyCurrent(unittest.TestCase):
+    """a per-request value equal to what the engine uses today is another A/A pair: two runs wasted, a
+    false win possible. The planner knows the current value from the base flags; for `aux_cpus` also from the
+    absence of both `--aux-cpus` and `STRATA_AUX_CPUS` (the engine then starts with 0 spare cores)."""
+
+    @staticmethod
+    def points(r):
+        return [(row["key"], row["value"]) for row in r.per_request]
+
+    def test_the_aux_cpus_value_equal_to_the_start_up_choice_is_never_measured(self):
+        def model(args, env, tune=None):
+            return 60.0 * (1.06 if tune and tune.get("aux_cpus") == 0 else 1.0)
+        t, s, r = run_tuner(model, session_kw={"noise": 0.0})
+        self.assertNotIn(("aux_cpus", 0), self.points(r), r.per_request)
+        self.assertNotIn(("spec_min_p", 0.5), self.points(r), "the base already runs at --spec-min-p 0.5")
+        self.assertEqual(r.settings["per_request"], {})
+        self.assertTrue(any("aux_cpus=0" in n and "already the current setting" in n for n in r.notes), r.notes)
+        self.assertTrue(any("spec_min_p=0.5" in n and "already the current setting" in n for n in r.notes), r.notes)
+
+    def test_a_flag_value_the_base_names_skips_its_own_point(self):
+        def model(args, env, tune=None):
+            return 60.0 * (1.06 if tune and tune.get("aux_cpus") == 1 else 1.0)
+        ctx = make_ctx()
+        ctx.base_args = list(BASE) + ["--aux-cpus", "1"]
+        t, s, r = run_tuner(model, ctx=ctx, session_kw={"noise": 0.0})
+        points = self.points(r)
+        self.assertNotIn(("aux_cpus", 1), points, r.per_request)
+        self.assertIn(("aux_cpus", 0), points)
+        self.assertEqual(r.settings["per_request"], {})
+
+    def test_an_env_variable_the_base_names_skips_its_own_point(self):
+        def model(args, env, tune=None):
+            return 60.0 * (1.06 if tune and tune.get("aux_cpus") == 1 else 1.0)
+        t, s, r = run_tuner(model, ctx=make_ctx(base_env={"STRATA_AUX_CPUS": "1"}), session_kw={"noise": 0.0})
+        points = self.points(r)
+        self.assertNotIn(("aux_cpus", 1), points, r.per_request)
+        self.assertIn(("aux_cpus", 0), points)
+        self.assertEqual(r.settings["per_request"], {})
+
+
 class DecisionRulesTest(unittest.TestCase):
     def test_threshold_follows_the_noise(self):
         self.assertAlmostEqual(autotune.accept_threshold(0.03, 0.0, 0.0), 1.03)
