@@ -12,7 +12,7 @@ from unittest import mock
 
 from strata_cli import tune_commands as TC
 from strata_control import autotune, profiles, tune_knobs, tuning
-from tests.tuning.test_autotune import make_ctx, run_tuner, speed_with
+from tests.tuning.test_autotune import BASE, make_ctx, run_tuner, speed_with
 
 
 class OnePlanner(unittest.TestCase):
@@ -146,6 +146,30 @@ class LoqInsideLineHelp(unittest.TestCase):
         planned, skipped = tune_knobs.plan_arms(make_ctx(allow_placement=True, engine_flags=flags), mode="thorough")
         self.assertLessEqual({"adapt_tier_fast", "adapt_decay_09"}, {p.arm.id for p in planned},
                              f"both adapt arms must be tried; left out: {[s for s in skipped if 'adapt' in s['id']]}")
+
+
+class EnvArmAlreadyCurrent(unittest.TestCase):
+    """the "already the current setting" guard looked at command-line flags only, so an arm that only
+    sets an environment variable was always planned. A base whose config already exports STRATA_FUSE_CONVAB=1
+    measured `fuse_convab` as an A/A pair: two runs wasted, a false win possible."""
+
+    @staticmethod
+    def _hip_ctx(**kw):
+        ctx = tune_knobs.Context(backend="hip", family="flash-next", gpu_count=1, vram_mib=12000, ram_gib=64,
+                                 model_gib=60.0, context_tokens=131072, base_args=list(BASE), logical_threads=12,
+                                 allow_placement=True, **kw)
+        ctx.facts = {"workers": 6, "slots": 3000}
+        return ctx
+
+    def test_an_env_arm_equal_to_the_base_env_is_left_out(self):
+        _planned, skipped = tune_knobs.plan_arms(
+            self._hip_ctx(base_env={"STRATA_FUSE_CONVAB": "1"}), mode="thorough")
+        reasons = {s["id"]: s["reason"] for s in skipped}
+        self.assertEqual(reasons.get("fuse_convab"), "already the current setting")
+
+    def test_the_same_arm_is_kept_when_the_base_env_lacks_the_key(self):
+        planned, _skipped = tune_knobs.plan_arms(self._hip_ctx(), mode="thorough")
+        self.assertIn("fuse_convab", {p.arm.id for p in planned})
 
 
 if __name__ == "__main__":
