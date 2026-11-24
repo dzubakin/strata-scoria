@@ -5,7 +5,9 @@ line a layer, `<layer>: <id> <id> ...`.  This tool writes them into `--out-dir`:
 
 - `base-<B>.mask` (STRATA_FLOAT_BASE): the first B experts of each layer's rank.  These experts never leave.
 - `extras-<lang>.txt` (STRATA_FLOAT_TABLES=<lang>:<file>): every non-base expert of each layer in rank order, with
-  `# mass <m> ...`, the trace mass of each.  A request's `extras=<lang>` aims the extras at this table.
+  `# mass <m> ...`, the trace mass of each.  A request's `extras=<lang>` aims the extras at this table.  The server
+  tags a request by the client's declared language ("Always respond in Japanese." -> `japanese`), and a request
+  with none as `default`: the default `--lang`.
 - `boot-<B>-n<N>.mask` (STRATA_EXPERT_MASK): the base plus the first N experts of the table.  Start the engine with
   `--float-extras N`, the same N.  `--extras 37,55` writes one boot mask for each N.
 
@@ -22,7 +24,14 @@ the others.
 only the table and the extras, and the boot masks are named after the base, `base-<tag>.mask` -> `boot-<tag>-n<N>`.
 `--rank TABLE` takes the extras from a table you already have instead of traces; it needs `--base`.
 
-    python tools/make_masks.py TRACE [TRACE ...] --out-dir DIR --extras 55 [--base-size 256] [--lang en]
+A table for a language you write in: `--lang-traces` are the traces of requests in that language, and the table
+ranks the first `--lang-head` experts of each layer by them, then the rest by the main traces.  A tab that answers
+in Japanese still thinks and calls tools in English, so its table keeps the work experts after the head.  The mass
+of an expert is then its mean over both trace sets.
+
+    python tools/make_masks.py TRACE [TRACE ...] --out-dir DIR --extras 55 [--base-size 256]
+    python tools/make_masks.py TRACE [TRACE ...] --base base-256.mask --out-dir DIR --extras 44 --lang japanese \
+        --lang-traces JA_TRACE [JA_TRACE ...] --lang-head 22
     python tools/make_masks.py TRACE [TRACE ...] --out-dir DIR --extras 55 --base base-sc256.mask
     python tools/make_masks.py --rank extras-en.txt --base base-256.mask --out-dir DIR --extras 37,55
 
@@ -174,7 +183,9 @@ def main(argv=None):
     ap.add_argument("--base-size", type=int, help="experts a layer in the base the traces pick (default 256)")
     ap.add_argument("--base", help="a base mask you have: the traces or --rank pick only the extras")
     ap.add_argument("--rank", help="a table (extras-<lang>.txt) to take the extras from, instead of traces")
-    ap.add_argument("--lang", default="en", help="the <lang> of the table, as STRATA_FLOAT_TABLES names it (en)")
+    ap.add_argument("--lang", default="default", help="the <lang> of the table, as STRATA_FLOAT_TABLES names it (default)")
+    ap.add_argument("--lang-traces", nargs="+", help="traces of requests in the table's language")
+    ap.add_argument("--lang-head", type=int, help="experts a layer the --lang-traces rank first")
     ap.add_argument("--layers", type=int, default=N_LAYER, help=f"layers of the model (default {N_LAYER})")
     ap.add_argument("--n-expert", type=int, default=N_EXPERT, help=f"experts a layer (default {N_EXPERT})")
     a = ap.parse_args(argv)
@@ -189,6 +200,12 @@ def main(argv=None):
         fail("--rank needs --base: a table lists the experts outside one base")
     if a.base and a.base_size is not None:
         fail("give --base or --base-size, not both")
+    if (a.lang_traces is None) != (a.lang_head is None):
+        fail("give --lang-traces and --lang-head together")
+    if a.lang_traces and a.rank:
+        fail("--lang-traces needs the main traces, not --rank")
+    if a.lang_head is not None and a.lang_head < 1:
+        fail(f"--lang-head {a.lang_head}: give 1 or more")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", a.lang):
         fail(f"--lang {a.lang!r}: letters, digits, '_' and '-' only")
 
@@ -242,12 +259,30 @@ def main(argv=None):
             base = {la: sorted(ranks[la][:sizes[la]]) for la in range(n_layer)}
         order = {la: [e for e in ranks[la] if e not in set(base[la])] for la in range(n_layer)}
 
+    table_order, table_mass = order, mass
+    if a.lang_traces:
+        lsums, lrecords = [[0.0] * n_expert for _ in range(n_layer)], [0] * n_layer
+        for t in a.lang_traces:
+            note = read_trace(t, lsums, lrecords, n_layer, n_expert)
+            if note:
+                notes.append(note)
+        missing = [la for la in range(n_layer) if lrecords[la] == 0]
+        if missing:
+            fail(f"the --lang-traces have no record of {layers_text(missing)}")
+        n_records += sum(lrecords)
+        table_mass = [[(sums[la][e] + lsums[la][e]) / (records[la] + lrecords[la]) for e in range(n_expert)]
+                      for la in range(n_layer)]
+        table_order = {}
+        for la in range(n_layer):
+            head = [e for e in rank(lsums[la]) if e not in set(base[la])][:a.lang_head]
+            table_order[la] = head + [e for e in order[la] if e not in set(head)]
+
     out = Path(a.out_dir)
     files = []
     if not a.base:
         files.append((out / base_name, base))
     if not a.rank:
-        files.append((out / f"extras-{a.lang}.txt", {la: (order[la], [mass[la][e] for e in order[la]])
+        files.append((out / f"extras-{a.lang}.txt", {la: (table_order[la], [table_mass[la][e] for e in table_order[la]])
                                                     for la in range(n_layer)}))
     for n in extras:
         files.append((out / f"boot-{tag}-n{n}.mask",

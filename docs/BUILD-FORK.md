@@ -84,9 +84,37 @@ python tools/make_masks.py trace-*.bin --out-dir masks --base-size 256 --extras 
 ```
 
 The tool ranks the experts of each layer by their mean routing weight a token. It writes `masks/base-256.mask`,
-`masks/boot-256-n55.mask` and the language table `masks/extras-en.txt` (`STRATA_FLOAT_TABLES=en:masks/extras-en.txt`).
+`masks/boot-256-n55.mask` and the language table `masks/extras-default.txt`
+(`STRATA_FLOAT_TABLES=default:masks/extras-default.txt`).
 It also prints the share of the trace's routing weight that each mask keeps. Use `--base FILE` to keep a base you
 already have. Use `--rank TABLE` to make the boot masks for another `N` from a table, without a trace.
+
+### A table for the language you write in
+
+The server tags each request with the language that the client declares. Claude Code declares it in the system
+prompt: "Always respond in Japanese." gives the tag `japanese`. A request with no declared language gets `default`.
+When a table has the tag, the engine moves the extras to that table before it reads the prompt. A tag without a
+table moves nothing.
+
+The model routes the words of a language other than English to experts that English work seldom uses. After an
+English stretch (thinking, tool calls) the float tier has evicted them, and the first words of the answer run on
+substitutes. A language table brings them back. To build one:
+
+1. Record the traces of a few typical requests in your language: one-shot runs with `--dump-routing FILE`, without
+   `STRATA_EXPERT_MASK`. Use real requests from your own work.
+2. Build the table from your work traces (step 5) and the language traces. Take your base, so the boot masks stay:
+
+   ```sh
+   python tools/make_masks.py trace-*.bin --base masks/base-256.mask --out-dir masks --extras 55 \
+       --lang japanese --lang-traces ja-*.bin --lang-head 27
+   ```
+
+   The first `--lang-head` experts of each layer come from the language traces, the rest from your work traces. A
+   tab that answers in Japanese still thinks and calls tools in English, so the table keeps the work experts too.
+   About half of `--float-extras` is a good start.
+3. Add the table: `STRATA_FLOAT_TABLES=default:masks/extras-default.txt,japanese:masks/extras-japanese.txt`.
+4. Optionally, add `STRATA_FLOAT_RESERVE=18,0.5` with `STRATA_FLOAT_RESERVE_SCOPE=aimed`. The reserve keeps the
+   language experts through the English stretches of a tab with a language table. Other requests run without it.
 
 ## 6. Configure the server
 
@@ -133,7 +161,7 @@ kept share. No such line means the base or the boot mask did not load: the start
 | `STRATA_FLOAT_HALF` | the demand's half-life in tokens (default 256) |
 | `STRATA_FLOAT_TABLES=<lang>:<file>,...` | language tables; a request's `extras=<lang>` aims the extras |
 | `STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>]` | keeps extras that a burst made hot |
-| `STRATA_FLOAT_RESERVE_SCOPE=<lang>,...` | the reserve holds only while the extras follow one of these tables (unset = every request) |
+| `STRATA_FLOAT_RESERVE_SCOPE=aimed` or `<tag>,...` | the reserve holds only for a request whose language tag has a table, or for these tags (unset = every request) |
 | `STRATA_FLOAT_BOOT_PRIOR=<c>` | keeps the boot extras unless a newcomer has clear demand |
 | `STRATA_FLOAT_READ_AIM=<X>` | a prompt read takes X more swaps |
 | `STRATA_FLOAT_PRIOR` | a session usage prior keeps the extras a session needs in short recurring stretches |

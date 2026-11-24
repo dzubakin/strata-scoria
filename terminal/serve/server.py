@@ -542,14 +542,27 @@ def last_human_text(messages):
     return None
 
 
-# local patch: a Claude Code client's Language section, "Always respond in <language>"
-LANGUAGE_SECTION = re.compile(r"#\s*Language\s*\n\s*Always respond in ([A-Za-z]+)", re.I)
-LANGUAGE_KEYS = {"russian": "ru", "english": "en"}
+# local patch: a Claude Code client's Language section, "Always respond in <language>."
+LANGUAGE_SECTION = re.compile(r"#\s*Language\s*\n\s*Always respond in ([^\W\d_][^\n.,;:]*)", re.I)
+# local patch: the tag of a request with no declared language; the engine's reserve scope reads it: do not change
+DEFAULT_TAG = "default"
+
+
+def language_tag(name: str) -> str:
+    """local patch: a language name as a table tag: lower case, a dash for each run of spaces."""
+    return "-".join(name.lower().split())
+
+
+def float_table_tags(env) -> frozenset:
+    """local patch: the tags of STRATA_FLOAT_TABLES=<tag>:<file>,... in the engine's environment (None: this
+    process's, which the engine inherits)."""
+    spec = (os.environ if env is None else env).get("STRATA_FLOAT_TABLES") or ""
+    return frozenset(one.split(":", 1)[0] for one in spec.split(",") if one.find(":") > 0)
 
 
 def work_language(messages):
-    """local patch: the key of the language a Claude Code client's Language section names, read from the system
-    messages and the first user message; None without one or for a language with no key."""
+    """local patch: the tag of the language a Claude Code client's Language section names, read from the system
+    messages and the first user message; None without one."""
     for m in messages or []:
         if not isinstance(m, dict) or m.get("role") not in ("system", "user"):
             continue
@@ -558,25 +571,18 @@ def work_language(messages):
             content = " ".join(p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text")
         hit = LANGUAGE_SECTION.search(content) if isinstance(content, str) else None
         if hit:
-            return LANGUAGE_KEYS.get(hit.group(1).lower())
+            return language_tag(hit.group(1))
         if m.get("role") == "user":
             return None
     return None
 
 
-def request_language(messages):
-    """local patch: the language for the engine's `extras=<lang>` key. The client's Language section first: a tab
-    writes its replies in it, while its last human turn may be an English brief. Else the last human turn
-    (last_human_text): "ru" when Cyrillic letters are over 0.3 of its letters, "en" otherwise, None without letters
-    (the engine keeps its extras)."""
-    declared = work_language(messages)
-    if declared is not None:
-        return declared
-    letters = [c for c in last_human_text(messages) or "" if c.isalpha()]
-    if not letters:
-        return None
-    cyr = sum(1 for c in letters if "Ѐ" <= c <= "ӿ")
-    return "ru" if cyr > 0.3 * len(letters) else "en"
+def request_language(messages, tags):
+    """local patch: the tag for the engine's `extras=<tag>` key: the client's declared language (work_language), or
+    DEFAULT_TAG without one. A tab writes its replies in the declared language, while its last human turn may be an
+    English brief. None when no table has the tag: the engine keeps its extras."""
+    tag = work_language(messages) or DEFAULT_TAG
+    return tag if tag in tags else None
 
 
 def float_extras_on(args) -> bool:
@@ -846,6 +852,7 @@ class StrataEngine:
         # the all-cards split engine (sFNX, strata-split-N[-arch]): its GEN parser accepts fewer keys than Strata's engine (tests/split/test_split_gen_keys.py pins them)
         self.split_engine = os.path.basename(str(exe)).startswith("strata-split")
         self.float_extras = not self.split_engine and float_extras_on(args)   # local patch: Service.prepare reads it
+        self.float_tables = float_table_tags(env) if self.float_extras else frozenset()   # local patch: the same
         self.session_save_reclaim = '--session-save-reclaim' in args
         paths = {k: v for k, v in zip(args, args[1:]) if k in ("--native", "--pack")}
         self.model_path = paths.get("--native") or paths.get("--pack", "pack/full")
@@ -5310,8 +5317,9 @@ class Service:
             # (an encoder restart, the cache's eviction) with other bits still matches its checkpoints
             self.embeddings.keys = [Path(p).stem[:16] for p, _ in encoded]
             write_temporary(combined, [p for p, _ in encoded])
-        if req is not None and getattr(self.engine, "float_extras", False):   # local patch: the float extras' language
-            extras_lang = request_language(messages)
+        tags = getattr(self.engine, "float_tables", None) if getattr(self.engine, "float_extras", False) else None
+        if req is not None and tags:   # local patch: the float extras' language
+            extras_lang = request_language(messages, tags)
             if extras_lang is not None:
                 req["strata_extras"] = extras_lang
         ban = getattr(self, "cjk_ban", None)    # local patch: the CJK ban of a request that asks none

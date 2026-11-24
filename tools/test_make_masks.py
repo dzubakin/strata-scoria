@@ -31,7 +31,7 @@ TRACE = [
 # Expert 10 is routed as often as expert 1, but its weight is smaller, so it ranks lower.
 BASE = b"0: 0 6 7 8 9 11 12 13 14 15\n1: 0 1 2 3 4 5 6 7 8 9\n"
 BOOT = b"0: 0 1 2 6 7 8 9 11 12 13 14 15\n1: 0 1 2 3 4 5 6 7 8 9 10 11\n"
-TABLE = (b'# float extras table "en": 2 layers, the non-base experts of each in rank order and their trace mass\n'
+TABLE = (b'# float extras table "default": 2 layers, the non-base experts of each in rank order and their trace mass\n'
          b"# base base-10.mask; 3 routing records; built by tools/make_masks.py\n"
          b"0: 1 2 3 4 5 10 # mass 0.05 0.05 0.05 0.05 0.05 0.0454545\n"
          b"1: 10 11 12 13 14 15 # mass 0 0 0 0 0 0\n")
@@ -64,10 +64,10 @@ class FromATrace(unittest.TestCase):
     def test_a_trace_gives_the_expected_mask_bytes(self):
         write_trace(self.dir / "t.bin", TRACE)
         run(self.dir / "t.bin", "--out-dir", self.out, "--base-size", 10, "--extras", 2, *DIMS)
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["base-10.mask", "boot-10-n2.mask", "extras-en.txt"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["base-10.mask", "boot-10-n2.mask", "extras-default.txt"])
         self.assertEqual((self.out / "base-10.mask").read_bytes(), BASE)
         self.assertEqual((self.out / "boot-10-n2.mask").read_bytes(), BOOT)
-        self.assertEqual((self.out / "extras-en.txt").read_bytes(), TABLE)
+        self.assertEqual((self.out / "extras-default.txt").read_bytes(), TABLE)
 
     def test_two_traces_add_up(self):
         write_trace(self.dir / "a.bin", TRACE[:1])
@@ -129,18 +129,45 @@ class FromAGivenBase(unittest.TestCase):
     def test_the_base_stays_and_the_extras_come_from_the_trace(self):
         out = self.dir / "out"
         run(self.dir / "t.bin", "--out-dir", out, "--base", self.base, "--extras", 2, *DIMS)
-        self.assertEqual(sorted(p.name for p in out.iterdir()), ["boot-x-n2.mask", "extras-en.txt"])
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["boot-x-n2.mask", "extras-default.txt"])
         self.assertEqual((out / "boot-x-n2.mask").read_bytes(),
                          b"0: 0 1 2 3 4 5 6 7 8 9 14 15\n1: 0 1 6 7 8 9 10 11 12 13 14 15\n")
-        rows = MM.read_table(out / "extras-en.txt", 2, 16)
+        rows = MM.read_table(out / "extras-default.txt", 2, 16)
         self.assertEqual(rows[0][0], [15, 14, 13, 12, 11, 10])
         self.assertEqual(rows[0][1], [0.0909091, 0.0818182, 0.0727273, 0.0636364, 0.0545455, 0.0454545])
         self.assertEqual(rows[1][0], [0, 1, 2, 3, 4, 5])
 
+    def test_a_language_table_ranks_its_head_by_the_language_traces_and_the_rest_by_the_work(self):
+        weights = [9.0, 8.0] + [1.0] * 8
+        write_trace(self.dir / "ja.bin", [(0, [10, 11, 0, 1, 2, 3, 4, 5, 6, 7], weights),
+                                           (1, [5, 4, 6, 7, 8, 9, 10, 11, 12, 13], weights)])
+        plain, out = self.dir / "plain", self.dir / "out"
+        run(self.dir / "t.bin", "--out-dir", plain, "--base", self.base, "--extras", 2, *DIMS)
+        run(self.dir / "t.bin", "--out-dir", out, "--base", self.base, "--extras", 2, "--lang", "japanese",
+            "--lang-traces", self.dir / "ja.bin", "--lang-head", 2, *DIMS)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["boot-x-n2.mask", "extras-japanese.txt"])
+        rows = MM.read_table(out / "extras-japanese.txt", 2, 16)
+        self.assertEqual(rows[0][0], [10, 11, 15, 14, 13, 12])
+        self.assertEqual(rows[1][0], [5, 4, 0, 1, 2, 3])
+        self.assertAlmostEqual(rows[0][1][0], (0.0909091 + 9 / 25) / 3, places=5)   # the mean over 2 + 1 records
+        self.assertEqual((out / "boot-x-n2.mask").read_bytes(), (plain / "boot-x-n2.mask").read_bytes(),
+                         "the boot masks follow the main traces")
+
+    def test_the_language_options_go_together_and_need_the_main_traces(self):
+        write_trace(self.dir / "ja.bin", [(0, list(range(10)), [1.0] * 10), (1, list(range(10)), [1.0] * 10)])
+        write_trace(self.dir / "ja-0.bin", [(0, list(range(10)), [1.0] * 10)])   # no record of layer 1
+        run(self.dir / "t.bin", "--out-dir", self.dir / "ok", "--base", self.base, "--extras", 2,
+            "--lang-traces", self.dir / "ja.bin", "--lang-head", 1, *DIMS)
+        for extra in (["--lang-head", 2], ["--lang-traces", self.dir / "ja.bin"],
+                      ["--lang-traces", self.dir / "ja.bin", "--lang-head", 0],
+                      ["--lang-traces", self.dir / "ja-0.bin", "--lang-head", 2]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                run(self.dir / "t.bin", "--out-dir", self.dir / "out", "--base", self.base, "--extras", 2, *extra, *DIMS)
+
     def test_a_table_gives_the_same_boot_as_its_trace(self):
         first, second = self.dir / "first", self.dir / "second"
         run(self.dir / "t.bin", "--out-dir", first, "--base", self.base, "--extras", "2,5", *DIMS)
-        run("--rank", first / "extras-en.txt", "--out-dir", second, "--base", self.base, "--extras", "2,5", *DIMS)
+        run("--rank", first / "extras-default.txt", "--out-dir", second, "--base", self.base, "--extras", "2,5", *DIMS)
         self.assertEqual(sorted(p.name for p in second.iterdir()), ["boot-x-n2.mask", "boot-x-n5.mask"])
         for name in ("boot-x-n2.mask", "boot-x-n5.mask"):
             self.assertEqual((second / name).read_bytes(), (first / name).read_bytes())
