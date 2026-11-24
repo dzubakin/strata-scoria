@@ -10,7 +10,7 @@ debugging and are kept in `terminal/data/settings-register.json`.
 A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`
 puts it in the model's run configuration.
 
-## Switches you can turn on (347)
+## Switches you can turn on (349)
 
 Off unless you set them. The last column says where each one is described.
 
@@ -107,6 +107,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_HC_Q8_BF16TC` | number | NVIDIA and AMD | - |
 | `STRATA_HC_Q8_TC` | number | NVIDIA and AMD | - |
 | `STRATA_HC_REQ8` | number | NVIDIA and AMD | [DETAILS.md](DETAILS.md) |
+| `STRATA_HEAD_BESIDE_REFILL` | on / off | NVIDIA and AMD | - |
 | `STRATA_HEAD_HOST` | on / off | NVIDIA and AMD | - |
 | `STRATA_HIPBLASLT_MOE_MIN_B` | number | AMD | - |
 | `STRATA_HIPBLASLT_TUNING` | on / off | AMD, Intel Arc | [RADEON_780M.md](RADEON_780M.md), [STRIX_HALO.md](STRIX_HALO.md), [AMD_HIP_PERFORMANCE.md](AMD_HIP_PERFORMANCE.md) |
@@ -313,6 +314,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_ROUTE_TAIL_RENORM` | text | NVIDIA and AMD | - |
 | `STRATA_SCORES_HALVE` | number | NVIDIA and AMD | [NVIDIA_V100.md](NVIDIA_V100.md), [DETAILS.md](DETAILS.md) |
 | `STRATA_SCORES_THREAD_TRACE` | text | AMD | [AMD_HIP.md](AMD_HIP.md), [README.md](bench-results/2026-10-11-gfx1100-qsa-scores/README.md) |
+| `STRATA_SCRIPT_LOCK` | on / off | NVIDIA and AMD | - |
 | `STRATA_SELECT_LONG` | on / off | NVIDIA and AMD | [NVIDIA_V100.md](NVIDIA_V100.md), [release-notes-0.2.7.md](release-notes-0.2.7.md), [DETAILS.md](DETAILS.md) |
 | `STRATA_SELECT_LONG_AT` | number | NVIDIA and AMD | [OLDER_GPUS.md](OLDER_GPUS.md) |
 | `STRATA_SELECT_SIMT` | on / off | NVIDIA and AMD | [DETAILS.md](DETAILS.md), [AMD_HIP.md](AMD_HIP.md), [OLDER_GPUS.md](OLDER_GPUS.md) |
