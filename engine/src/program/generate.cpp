@@ -1,6 +1,7 @@
 #include "strata/core/logit_bias.hpp"
 #include "strata/core/script_lock.hpp"
 #include "strata/core/float_prior.hpp"
+#include "strata/core/float_reserve_scope.hpp"
 // src/program/generate.cpp - P2.S6: `strata generate`.
 //
 // THE DRIVER, and the first program in this project that answers a question.  Everything below it is a
@@ -3758,7 +3759,9 @@ static void exit_if_gpu_fatal(const std::string& err) {
 // the recurring-rare reserve: STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>] (unset = off).  P holds the peak of
 // Dd, a decode-only copy of D, and decays with half-life <half> decode tokens (16384).  In each layer, the R
 // evictable extras with the largest kappa P - D score kappa P as eviction candidates.  So an extra that a burst made
-// hot stays through the stretch between bursts.  A newcomer still competes on D.
+// hot stays through the stretch between bursts.  A newcomer still competes on D.  STRATA_FLOAT_RESERVE_SCOPE=<lang>,...
+// (unset = every request): the candidates score kappa P only while the extras follow one of these tables
+// (float_reserve_scope.hpp); Dd and P track every decode round.
 // burst guard: STRATA_FLOAT_BURST_GUARD=<g> (unset = off).  A burst round scores an eviction candidate by
 // max(Ds, g D), not by Ds alone.  So a burst evicts only extras that are idle now and cold over the session.  The set
 // that the next request's prompt read needs stays: without it a zh burst evicted the code experts of a later SQL read.
@@ -3801,6 +3804,7 @@ struct FloatTier {
     double r_kappa = 0.5, r_half = 16384.0;
     int64_t r_n = 16;
     std::vector<float> Dd, P;
+    strata::core::FloatReserveScope r_scope;   // the tables it holds for (all by default)
     // the boot prior (c, the boot bits L x NE: set by the caller when c > 0) and the read aim's extra swaps
     double bp = 0.0, ra = 0.0;
     std::vector<uint8_t> boot;
@@ -3942,7 +3946,12 @@ struct FloatTier {
             reserve_on = true;
             Dd.assign((size_t) (L * NE), 0.0f);
             P.assign((size_t) (L * NE), 0.0f);
-            std::fprintf(stderr, "strata float: reserve %lld kappa %.2f half %.0f\n", (long long) r_n, r_kappa, r_half);
+            std::string serr, names;
+            if (!strata::core::parse_float_reserve_scope(std::getenv("STRATA_FLOAT_RESERVE_SCOPE"), r_scope, serr))
+                std::fprintf(stderr, "strata float: %s; the reserve holds for no table\n", serr.c_str());
+            for (const std::string& l : r_scope.langs) names += " " + l;
+            std::fprintf(stderr, "strata float: reserve %lld kappa %.2f half %.0f scope%s\n", (long long) r_n, r_kappa, r_half,
+                         r_scope.all ? " every request" : names.empty() ? " none" : names.c_str());
         }
         if (const char* v = std::getenv("STRATA_FLOAT_BOOT_PRIOR"); v != nullptr && *v != '\0') {
             bp = std::max(0.0, std::atof(v));
@@ -4169,7 +4178,8 @@ struct FloatTier {
                     if (prior.on()) so = strata::core::float_out_score(prior, so, Dl[i], half, rows > 4 * kRound);
                     cout.emplace_back(so, (int32_t) sl);
                 }
-                if (reserve_on && r_n > 0) {   // C2: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P)
+                // C2: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P), in its scope
+                if (reserve_on && r_n > 0 && strata::core::float_reserve_holds(r_scope, lang)) {
                     rk.clear();
                     for (size_t j = 0; j < cout.size(); ++j) {
                         const int32_t x = src->expert_at(l, cout[j].second);
@@ -9452,6 +9462,14 @@ int main(int argc, char** argv) {
                     for (const auto& kv : ftier.tables) names += " " + kv.first;
                     std::fprintf(stderr, "strata generate: the float extras' language tables:%s (an aim takes the first "
                                          "%lld of a layer)\n", names.c_str(), (long long) o.float_extras);
+                }
+                if (ftier.reserve_on) {   // a scope name without a table: no request aims at it
+                    std::vector<std::string> loaded;
+                    for (const auto& kv : ftier.tables) loaded.push_back(kv.first);
+                    if (!strata::core::float_reserve_scope_check(ftier.r_scope, loaded, err)) {
+                        std::fprintf(stderr, "strata generate: %s\n", err.c_str());
+                        return 1;
+                    }
                 }
             }
             float_keep.clear();

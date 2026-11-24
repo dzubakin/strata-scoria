@@ -133,6 +133,7 @@ kept share. No such line means the base or the boot mask did not load: the start
 | `STRATA_FLOAT_HALF` | the demand's half-life in tokens (default 256) |
 | `STRATA_FLOAT_TABLES=<lang>:<file>,...` | language tables; a request's `extras=<lang>` aims the extras |
 | `STRATA_FLOAT_RESERVE=<R>,<kappa>[,<half>]` | keeps extras that a burst made hot |
+| `STRATA_FLOAT_RESERVE_SCOPE=<lang>,...` | the reserve holds only while the extras follow one of these tables (unset = every request) |
 | `STRATA_FLOAT_BOOT_PRIOR=<c>` | keeps the boot extras unless a newcomer has clear demand |
 | `STRATA_FLOAT_READ_AIM=<X>` | a prompt read takes X more swaps |
 | `STRATA_FLOAT_PRIOR` | a session usage prior keeps the extras a session needs in short recurring stretches |
