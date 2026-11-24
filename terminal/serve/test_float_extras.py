@@ -31,6 +31,24 @@ class FloatExtrasKey(unittest.TestCase):
         self.assertEqual(self.prepared(EN)["strata_extras"], "en")
         self.assertIn(" extras=en", StrataEngine.sampling_keys(self.prepared(EN)))
 
+    def test_the_language_section_of_a_claude_code_client_beats_the_last_human_turn(self):
+        self.engine.float_extras = True
+        section = "# Language\nAlways respond in russian. Use russian for all explanations."
+        tool_turn = [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "Read", "arguments": {}}}]},
+                     {"role": "tool", "content": "def f(): pass"}]
+        in_system = [{"role": "system", "content": "You are Claude Code.\n\n" + section}] + EN + tool_turn
+        self.assertEqual(self.prepared(in_system)["strata_extras"], "ru")
+        in_first_user = [{"role": "user", "content": "<system-reminder>\n" + section + "\n</system-reminder>\nfix the test"},
+                         {"role": "assistant", "content": "ok"}] + EN
+        self.assertEqual(self.prepared(in_first_user)["strata_extras"], "ru")
+        english = [{"role": "system", "content": "# Language\nAlways respond in English."}] + RU
+        self.assertEqual(self.prepared(english)["strata_extras"], "en")
+        later = [EN[0], {"role": "assistant", "content": "ok"}, {"role": "user", "content": section}, {"role": "assistant",
+                 "content": "ok"}] + EN
+        self.assertEqual(self.prepared(later)["strata_extras"], "en", "only the system and the first user message")
+        other = [{"role": "system", "content": "# Language\nAlways respond in klingon."}] + RU
+        self.assertEqual(self.prepared(other)["strata_extras"], "ru", "a language with no key: the last human turn")
+
     def test_the_engine_arguments_turn_the_tier_on(self):
         self.assertTrue(float_extras_on(["--serve", "--float-extras", "55", "--spec", "5"]))
         self.assertFalse(float_extras_on(["--serve", "--spec", "5"]))

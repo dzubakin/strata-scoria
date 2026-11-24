@@ -542,10 +542,36 @@ def last_human_text(messages):
     return None
 
 
+# local patch: a Claude Code client's Language section, "Always respond in <language>"
+LANGUAGE_SECTION = re.compile(r"#\s*Language\s*\n\s*Always respond in ([A-Za-z]+)", re.I)
+LANGUAGE_KEYS = {"russian": "ru", "english": "en"}
+
+
+def work_language(messages):
+    """local patch: the key of the language a Claude Code client's Language section names, read from the system
+    messages and the first user message; None without one or for a language with no key."""
+    for m in messages or []:
+        if not isinstance(m, dict) or m.get("role") not in ("system", "user"):
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            content = " ".join(p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text")
+        hit = LANGUAGE_SECTION.search(content) if isinstance(content, str) else None
+        if hit:
+            return LANGUAGE_KEYS.get(hit.group(1).lower())
+        if m.get("role") == "user":
+            return None
+    return None
+
+
 def request_language(messages):
-    """local patch: the language of the last human turn (last_human_text) for the engine's
-    `extras=<lang>` key: "ru" when Cyrillic letters are over 0.3 of its letters, "en" otherwise, None without letters
+    """local patch: the language for the engine's `extras=<lang>` key. The client's Language section first: a tab
+    writes its replies in it, while its last human turn may be an English brief. Else the last human turn
+    (last_human_text): "ru" when Cyrillic letters are over 0.3 of its letters, "en" otherwise, None without letters
     (the engine keeps its extras)."""
+    declared = work_language(messages)
+    if declared is not None:
+        return declared
     letters = [c for c in last_human_text(messages) or "" if c.isalpha()]
     if not letters:
         return None
