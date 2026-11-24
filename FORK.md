@@ -23,7 +23,7 @@ Each feature is off until you set its knob, except the rows marked "always on".
 | Feature | Knob | Default | Scope |
 | --- | --- | --- | --- |
 | Float tier: a routing mask, base experts, demand-swapped extras | `STRATA_EXPERT_MASK`, `STRATA_FLOAT_BASE`, `--float-extras N` | off | 512-expert models |
-| Float tier tuning: burst lane, reserve, boot prior, read aim, session prior | `STRATA_FLOAT_BURST`, `STRATA_FLOAT_RESERVE`, `STRATA_FLOAT_BOOT_PRIOR`, `STRATA_FLOAT_READ_AIM`, `STRATA_FLOAT_PRIOR` | off | float tier |
+| Float tier tuning: burst lane, reserve, boot prior, read aim, session prior | `STRATA_FLOAT_BURST`, `STRATA_FLOAT_RESERVE`, `STRATA_FLOAT_RESERVE_SCOPE`, `STRATA_FLOAT_BOOT_PRIOR`, `STRATA_FLOAT_READ_AIM`, `STRATA_FLOAT_PRIOR` | off | float tier |
 | Language tables: a request's language aims the extras before the prompt read | `STRATA_FLOAT_TABLES` | off | float tier; the server sends the language only to an engine with `--float-extras` |
 | The float arena fits the room left under a cgroup memory limit | `STRATA_ROOM_CACHE_DIV`, `STRATA_ARENA_AFTER_GIB`, `STRATA_ARENA_LIMIT_HEADROOM_GIB` | always on; the knobs tune it | Linux |
 | Foresight swap ring: one shared slot ring a card for the predicted experts | `STRATA_FS_RING`, `STRATA_FS_RING_AHEAD`, `STRATA_FS_RING_INFLIGHT` | off | CUDA, HIP |
