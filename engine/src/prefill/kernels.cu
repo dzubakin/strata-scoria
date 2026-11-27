@@ -1382,11 +1382,20 @@ cudaError_t gdn_rec_tc(float* state, const float* h, const float* gate, const fl
             cudaGetLastError();
             return cudaErrorNotSupported;
         }
+        // STRATA_GDN_TC_ANY_SMS=1 (opt-in) skips the SM-count test for the split scan: on a card under 48 SMs its 48
+        // blocks run in several waves (measured on a 26-SM RTX 5060 Laptop, gdn_harness: the split scan 1.6x the pipe
+        // kernel a layer); the architecture and shared-memory tests stay, the single-block form keeps its SM test
+        static const bool any_sms_env = [] { const char* v = std::getenv("STRATA_GDN_TC_ANY_SMS"); return v != nullptr && std::atoi(v) != 0; }();
         const GdnProbe* pr = gdn_probe_get();   // tests only: fewer SMs than value heads run the 48 blocks in several waves
-        const bool any_sms = pr != nullptr && pr->any_sms;
+        const bool any_sms = (split && any_sms_env) || (pr != nullptr && pr->any_sms);
         if (strata::cc_major_of(major) < 8 || (!any_sms && sms < HV) ||
             (size_t) strata::smem_optin_of(smem) < (split ? (nm ? kTcScanSmemSplitNorm : kTcScanSmemSplit) : kTcScanSmem<false>))
             return cudaErrorNotSupported;
+        static bool announced = false;   // the server log shows the key at work once
+        if (split && any_sms_env && sms < HV && !announced) {
+            announced = true;
+            std::fprintf(stderr, "strata ab: STRATA_GDN_TC_ANY_SMS active=1 (split scan, %d SMs < %d value heads)\n", sms, HV);
+        }
     }
     const GtcScratch sc = gdn_tc_scratch();
     if (sc.ti == nullptr) return cudaErrorMemoryAllocation;

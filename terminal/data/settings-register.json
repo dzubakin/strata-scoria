@@ -11351,7 +11351,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3150,
+     "line": 3159,
      "backend": "cuda",
      "fn": "getenv"
     },
@@ -11406,13 +11406,13 @@
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 1903,
+     "line": 1912,
      "backend": "hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3193,
+     "line": 3202,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -11483,7 +11483,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 1907,
+     "line": 1916,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -11596,7 +11596,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3058,
+     "line": 3067,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -11673,7 +11673,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3054,
+     "line": 3063,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -11714,7 +11714,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 2247,
+     "line": 2256,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -11748,13 +11748,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3291,
+     "line": 3300,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3311,
+     "line": 3320,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -11860,7 +11860,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3131,
+     "line": 3140,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -11957,7 +11957,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3188,
+     "line": 3197,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -11999,7 +11999,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3124,
+     "line": 3133,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -12063,19 +12063,19 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3087,
+     "line": 3096,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3292,
+     "line": 3301,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3312,
+     "line": 3321,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -12122,7 +12122,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3161,
+     "line": 3170,
      "backend": "cuda",
      "fn": "getenv"
     }
@@ -12252,7 +12252,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3197,
+     "line": 3206,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -12301,6 +12301,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_GDN_TC_ANY_SMS",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/prefill/kernels.cu",
+     "line": 1388,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "",
+   "note": "[checked] the split GDN scan of the prompt path on a card under 48 SMs: the SM-count test is skipped, the 48 blocks run in waves (src/prefill/kernels.cu:1388).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_GDN_TC_FUSE",
    "backends": [
     "cuda-hip"
@@ -12308,7 +12341,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3207,
+     "line": 3216,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -12341,7 +12374,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3242,
+     "line": 3251,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -12440,13 +12473,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 2226,
+     "line": 2235,
      "backend": "hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 2272,
+     "line": 2281,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -12930,7 +12963,7 @@
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 1908,
+     "line": 1917,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -47788,11 +47821,11 @@
    "doc_mentions": [
     "docs/DETAILS.md:288"
    ],
-   "first_commit": null,
-   "first_date": null,
-   "since": null,
-   "last_commit": null,
-   "last_date": null,
+   "first_commit": "7ab0d923c2",
+   "first_date": "2026-11-25",
+   "since": "v0.2.22",
+   "last_commit": "2aed34d4e6",
+   "last_date": "2026-11-25",
    "status": "rollback",
    "owner": "core",
    "note": "#7089 (PR #7091 by @svonolfen): how much of the layer split's prompt-path lend regions the RAM budget reserves before it fills the expert complement. 0 = none (the complement first, as before #6583), 1..99 = that percent, unset or full or 100 = all (the default, #6583, unchanged). 0 gives up to +9% decode on a RAM-tight 2-card split and costs 5 to 17% of cold 18K prompt reading.",
