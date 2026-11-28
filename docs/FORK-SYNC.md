@@ -8,14 +8,14 @@ users.
 The fork is published as a fork of upstream. A rebase rewrites the published commits and breaks every clone. A merge
 keeps them, and the merge commit records how each conflict was resolved.
 
-Cadence: each upstream release tag that touches `src/`, at least monthly. A release with only app or packaging
-changes waits for the next one.
+Cadence: each upstream release tag that touches `engine/src/`, at least monthly. A release with only app or
+packaging changes waits for the next one.
 
 ## 2. Merge on a scratch branch
 
 ```sh
 git fetch upstream --tags
-git switch -c sync/vX.Y.Z fork/v0.2.22
+git switch -c sync/vX.Y.Z fork/v0.2.22   # one engine branch: a sync line continues the last one
 git merge --no-edit vX.Y.Z
 git diff --name-only --diff-filter=U
 ```
@@ -37,6 +37,11 @@ v0.2.13) had conflicts in ten files. Each kind has a rule:
 
 A small script can apply these rules to one merge. Read each hunk first: let the script stop on a hunk of another
 shape, not guess.
+
+The merge of v0.2.22 (upstream b28ca95e3, 40 commits past v0.2.21.1) had one conflict: the generated register
+`terminal/data/settings-register.json`. Take upstream's side. The fork's 48 own keys copy from the fork side, with
+their hand fields; upstream's hand fields win where both sides set one, none differed. Then regenerate with
+`--docs`. `STRATA_VRAM_ONLY_MIB` gets status `opt-in`.
 
 Then regenerate the register and the settings page on the merged history:
 

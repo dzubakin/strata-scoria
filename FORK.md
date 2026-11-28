@@ -1,6 +1,6 @@
 # Strata float-tier fork
 
-This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.15 release. It adds a
+This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.22 release. It adds a
 "float tier" of MoE experts: the engine keeps a fixed base set of experts a layer and swaps a few more in and out by
 demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes.
 
@@ -12,13 +12,14 @@ It is not an official Strata release. Use the upstream project unless you need o
 - Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux.
 - Model: Qwen3.8-Flash-Next UD-IQ2_XS, 512 experts a layer. The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
-- The base is v0.2.15. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
+- The base is v0.2.22. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 
 Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md).
 
 ## What the fork changes
 
-Each feature is off until you set its knob, except the rows marked "always on".
+Each feature is off until you set its knob, except the rows marked "always on". With no fork knob set, the engine
+behaves as upstream v0.2.22.
 
 | Feature | Knob | Default | Scope |
 | --- | --- | --- | --- |
@@ -35,14 +36,20 @@ Each feature is off until you set its knob, except the rows marked "always on".
 | `--prefill-head-alias` with DFlash2, the drafter's experts lent to the alias layout | `STRATA_ALIAS_DRAFT_ROOM`, `STRATA_ALIAS_MARGIN_MIB` | off | 8 GB cards |
 | DFlash2 draft head: `=runs` reads the head's long id runs in place; the draft graphs and the slot drafters follow a moved head | `STRATA_DF2_HEAD`, `STRATA_BATCH_DF2` | `runs` off; the fixes always on | DFlash2 |
 | A rows-aware PCIe pick for the missed experts | `STRATA_PCIE_ROWS` | off | CUDA, HIP |
+| The split GDN scan runs on a card under 48 SMs | `STRATA_GDN_TC_ANY_SMS` | off | CUDA, prompt prefill |
+| IQ3/IQ2 gate-up rows load a block at once | `STRATA_IQ_FAST` | off | CPU expert runs; needs AVX-512 |
+| Picks that mix or continue across scripts are banned | `STRATA_SCRIPT_LOCK` | off; served configs set it | any model |
+| The draft head loads beside the first answer tokens' refill | `STRATA_HEAD_BESIDE_REFILL` | off | head-alias |
+| Hyper-connection rows read as Q4_0, a lossy requantization | `STRATA_HC_Q4` | off | fused GR runs |
+| Arena pages go to the hottest cached experts around the predicted pick | `STRATA_VRAM_ONLY_MIB=<mib>` | off | CUDA |
 | Draft traces | `STRATA_SPEC_TRACE`, `STRATA_SPEC_SHADOW_MTP` | off | debugging |
 | `lm_run` takes the pack's expert count | — | always on (bug fix) | any pruned pack |
 | Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close | — | always on | any model |
 | The fit keeps a `--kv-resident` set by hand | — | always on | `strata_control` |
 | `tools/make_masks.py`: masks and language tables from routing traces | — | tool | float tier |
 
-The register `data/settings-register.json` lists every engine setting, ours included; [docs/SETTINGS.md](docs/SETTINGS.md)
-lists the switches meant for people.
+The register `terminal/data/settings-register.json` lists every engine setting, ours included;
+[docs/SETTINGS.md](docs/SETTINGS.md) lists the switches meant for people.
 
 ### Serve settings
 
@@ -100,6 +107,7 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 | The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | not proven: on the form of 17.11 the box runs +1.73 %, [+0.39, +3.06], 6 pairs, without it (decode, the prompt read flat); an earlier form measured +5.4 / +5.5 %. Off since 18.11: the box serves without it | [2026-11-17-fs-ring-rtx5060](docs/bench-results/2026-11-17-fs-ring-rtx5060/README.md) |
 | No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](docs/bench-results/2026-11-17-rope-table-skip-rtx5060/README.md) |
 | `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](docs/bench-results/2026-11-17-short-read-32-rtx5060/README.md) |
+| `STRATA_GDN_TC_ANY_SMS=1` | prompt prefill +2.78 %, 3 pairs at ~89K; served | proof pending |
 | Float tier, base 256 + 44 extras | kept mass on IQ2_XS | proof pending |
 
 ## Not in this fork
