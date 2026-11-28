@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 159 folders and 3 loose files, 2293 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 162 folders and 3 loose files, 2302 files in all.
 
 
 ## 2026-09
@@ -172,6 +172,8 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-17-fs-ring-rtx5060](2026-11-17-fs-ring-rtx5060/) | The foresight ring on an RTX 5060 Laptop: not proven; the box runs 1.7 % faster without it at ~90K | 7 |
 | [2026-11-17-rope-table-skip-rtx5060](2026-11-17-rope-table-skip-rtx5060/) | No RoPE table on an RTX 5060 Laptop: prompt reads +8.67 % at ~90K | 3 |
 | [2026-11-17-short-read-32-rtx5060](2026-11-17-short-read-32-rtx5060/) | --short-read 32 on an RTX 5060 Laptop: a follow-up read of 7 tokens takes 87 ms instead of 520 ms at ~90K | 3 |
+| [2026-11-18-script-lock-universal-rtx5060](2026-11-18-script-lock-universal-rtx5060/) | The universal script lock on an RTX 5060 Laptop: a parity run and a quality gate | 3 |
+| [2026-11-20-hc-q4-rtx5060](2026-11-20-hc-q4-rtx5060/) | STRATA_HC_Q4 on an RTX 5060 Laptop: decode +3.09 % at ~90K, a lossy switch | 3 |
 | [2026-11-20-q36-kv-precision](2026-11-20-q36-kv-precision/) | q36 --kv fp32/fp16/fp8/fp4 — memory width for the K/V cache | 1 |
 | [2026-11-20-standard-rtx-3090-7c2c22d0](2026-11-20-standard-rtx-3090-7c2c22d0/) | Strata standard benchmark: NVIDIA GeForce RTX 3090 | 7 |
 | [2026-11-22-community-rtx-4090-qwen3-8-flash-next-unsloth-ud-iq3-xxs](2026-11-22-community-rtx-4090-qwen3-8-flash-next-unsloth-ud-iq3-xxs/) | Community benchmark on NVIDIA GeForce RTX 4090 | 3 |
@@ -180,6 +182,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-23-standard-rx-9070-xt-3900x-0e6041d3](2026-11-23-standard-rx-9070-xt-3900x-0e6041d3/) | Strata standard benchmark: AMD Radeon | 8 |
 | [2026-11-23-standard-rx-9070-xt-3900x-1e463ce6](2026-11-23-standard-rx-9070-xt-3900x-1e463ce6/) | Strata standard benchmark: AMD Radeon | 8 |
 | [2026-11-23-standard-rx-9070-xt-3900x-bbb73d60](2026-11-23-standard-rx-9070-xt-3900x-bbb73d60/) | Strata standard benchmark: AMD Radeon | 8 |
+| [2026-11-26-gdn-tc-any-sms-rtx5060](2026-11-26-gdn-tc-any-sms-rtx5060/) | Tensor-core split GDN scan on an RTX 5060 Laptop: prompt prefill +2.78 % at ~90K | 3 |
 
 ## Loose files
 
