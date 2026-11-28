@@ -8478,7 +8478,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
     const cudaStream_t cs = (cudaStream_t) m.cs;
     Impl::LmBufs& lb = m.lm;
     const int64_t L = g.n_layers;
-    // the pack's experts per layer, over the file-scope NE (the full model's 512): a pruned pack (e293kt: 293) has
+    // the pack's experts per layer, over the file-scope NE (the full model's 512): a pruned pack (293 experts a layer) has
     // fewer, and its sources and host_res tables are sized and strided by this count - a prefetch to 512 asked the
     // source for experts it does not hold (the failure: «could not copy experts 308.. of layer 28», then std::abort)
     const int32_t NE = (int32_t) g.n_expert;

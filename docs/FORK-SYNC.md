@@ -15,7 +15,7 @@ changes waits for the next one.
 
 ```sh
 git fetch upstream --tags
-git switch -c sync/vX.Y.Z live/v0.2.15
+git switch -c sync/vX.Y.Z fork/v0.2.22
 git merge --no-edit vX.Y.Z
 git diff --name-only --diff-filter=U
 ```

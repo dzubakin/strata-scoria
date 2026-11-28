@@ -149,7 +149,7 @@ class TestDimensionValidation(TuningCase):
                           'no usable flag list stays None, even with wanted flags')
 
     def test_flag_inventory_uses_the_run_configs_lib_dirs(self):
-        """, the PC half: an engine outside its package folder needs the run config's `lib_dirs` first on the
+        """The PC half: an engine outside its package folder needs the run config's `lib_dirs` first on the
         library path, to print `--help` at all. `serve` prepends the same list when it boots the engine
         (`serve/server.py`, the config's env loop right beside it); the tuner must ask the same way. Without
         them the inventory reads a loader error instead of a usage text and reports None: nothing skipped, but

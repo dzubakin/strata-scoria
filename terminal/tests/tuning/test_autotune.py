@@ -473,7 +473,7 @@ class TunerTest(unittest.TestCase):
 
 
 class PerRequestAlreadyCurrent(unittest.TestCase):
-    """a per-request value equal to what the engine uses today is another A/A pair: two runs wasted, a
+    """A per-request value equal to what the engine uses today is another A/A pair: two runs wasted, a
     false win possible. The planner knows the current value from the base flags; for `aux_cpus` also from the
     absence of both `--aux-cpus` and `STRATA_AUX_CPUS` (the engine then starts with 0 spare cores)."""
 

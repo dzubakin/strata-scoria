@@ -184,14 +184,14 @@ add("qwen-prose-names-the-format", "Calls are written as <tool_call> blocks.", c
 DOUBLED = "</parameter>\n</parameter>"
 XML_TAIL = '<parameter name="limit">\n10\n</parameter>'
 add("qwen-doubled-close-on-the-last-parameter", qwen("bash", command="ls -la").replace("</parameter>", DOUBLED),
-    [("bash", {"command": "ls -la"})], source="local Swift-Coder turns: 28 tool inputs ended with a stray close")
+    [("bash", {"command": "ls -la"})], source="Swift-Coder turns: 28 tool inputs ended with a stray close")
 add("qwen-doubled-close-on-a-middle-parameter",
     qwen("write_file", path="out.txt", content="hello").replace("</parameter>", DOUBLED, 1),
     [("write_file", {"path": "out.txt", "content": "hello"})], source="the same slip before the next parameter")
 add("qwen-doubled-close-on-a-typed-parameter",
     qwen("run_command", command="make", timeout="30").replace("30\n</parameter>", "30\n" + DOUBLED),
     [("run_command", {"command": "make", "timeout": 30})],
-    source="local Swift-Coder turns: Bash timeout and Read limit failed the client's type check (x7)")
+    source="Swift-Coder turns: Bash timeout and Read limit failed the client's type check (x7)")
 add("qwen-doubled-close-in-the-thinking", "Plan.\n\n" + qwen("read", path="a.txt").replace("</parameter>", DOUBLED),
     [("read", {"path": "a.txt"})], thinking=True, reasoning="Plan.\n\n", source="the same slip in a call that ends the thinking")
 TAGS_DOC = "Close a call with:\n</parameter>\n</function>\n</tool_call>\nThen stop."

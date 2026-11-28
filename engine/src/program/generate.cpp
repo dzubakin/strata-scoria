@@ -3880,12 +3880,12 @@ struct FloatTier {
     std::vector<uint8_t> aim_rd;
     int64_t aim_q = 0, aim_left = 0, aim_landed = 0, aim_round = 0;
     uint64_t aim_t0 = 0, aim_end = 0;
-    // C1: on, its parameters, kbar (< 0 before the first decode round), the burst rounds left, the bursts so far
+    // burst_on: on, its parameters, kbar (< 0 before the first decode round), the burst rounds left, the bursts so far
     bool burst_on = false;
     double b_delta = 0.06, b_half = 32.0, b_capx = 4.0, b_khalf = 512.0, kbar = -1.0, b_guard = 0.0;
     int64_t b_rounds = 8, b_pairs = 16, b_left = 0, bursts = 0;
     std::vector<float> Ds;
-    // C2: on, its parameters, Dd and P (L x NE)
+    // reserve_on: on, its parameters, Dd and P (L x NE)
     bool reserve_on = false;
     double r_kappa = 0.5, r_half = 16384.0;
     int64_t r_n = 16;
@@ -4115,7 +4115,7 @@ struct FloatTier {
         }
         const float dec = (float) std::pow(0.5, (double) rows / half);
         for (size_t i = 0; i < D.size(); ++i) D[i] = D[i] * dec + dem[i];
-        bool burst = false;   // C1: this round pairs by Ds
+        bool burst = false;   // burst: this round pairs by Ds
         if (burst_on) {
             const float decs = (float) std::pow(0.5, (double) rows / b_half);
             for (size_t i = 0; i < Ds.size(); ++i) Ds[i] = Ds[i] * decs + dem[i];
@@ -4135,7 +4135,7 @@ struct FloatTier {
                 --b_left;
             }
         }
-        if (reserve_on && rows > 0 && rows <= 4 * kRound) {   // C2: a prompt read moves neither Dd nor P
+        if (reserve_on && rows > 0 && rows <= 4 * kRound) {   // reserve: a prompt read moves neither Dd nor P
             const float decp = (float) std::pow(0.5, (double) rows / r_half);
             for (size_t i = 0; i < Dd.size(); ++i) {
                 Dd[i] = Dd[i] * dec + dem[i];
@@ -4230,7 +4230,7 @@ struct FloatTier {
         if (budget > 0.0 && !aimed) {
             const double bud = burst ? budget * b_capx : budget;
             credit = std::min(credit + bud * (double) rows / 1000.0, std::max(1.0, 4.0 * bud * (double) kRound / 1000.0));
-            // C1: a burst round pairs by Ds at D's scale (an EMA's steady state is its rate x half / ln 2)
+            // burst: a burst round pairs by Ds at D's scale (an EMA's steady state is its rate x half / ln 2)
             const float* dt = burst ? Ds.data() : D.data();
             const float sc = burst ? (float) (half / b_half) : 1.0f;
             double extra = ra > 0.0 && rows > 4 * kRound ? ra : 0.0;   // the read aim: this round only
@@ -4244,7 +4244,7 @@ struct FloatTier {
             struct Pair { float gain; int32_t layer, in, out, slot; };
             std::vector<Pair> pairs;
             std::vector<std::pair<float, int32_t>> cin, cout;   // (demand, expert), (demand, slot); an empty slot -1
-            std::vector<std::pair<float, int32_t>> rk;          // C2: (P, index into cout)
+            std::vector<std::pair<float, int32_t>> rk;          // reserve: (P, index into cout)
             for (int64_t l = 0; l < L; ++l) {
                 const float* d = dt + l * NE;
                 cin.clear();
@@ -4260,12 +4260,12 @@ struct FloatTier {
                     const size_t i = (size_t) (l * NE + x);
                     if (base[i] || (res != nullptr && res[i] >= 0) || (!vb.empty() && vb[i])) continue;
                     float so = d[x] * sc;
-                    if (burst && b_guard > 0.0) so = std::max(so, (float) b_guard * D[i]);   // C1 guard
+                    if (burst && b_guard > 0.0) so = std::max(so, (float) b_guard * D[i]);   // burst guard
                     if (bp > 0.0 && boot[i]) so = std::max(so, (float) bp);                  // the boot prior
                     if (prior.on()) so = strata::core::float_out_score(prior, so, Dl[i], half, rows > 4 * kRound);
                     cout.emplace_back(so, (int32_t) sl);
                 }
-                // C2: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P), in its scope
+                // reserve: the R candidates of most lift score kappa P (idle ones: an active one has D ~ P), in its scope
                 if (reserve_on && r_n > 0 && strata::core::float_reserve_holds(r_scope, req, tables.count(req) > 0)) {
                     rk.clear();
                     for (size_t j = 0; j < cout.size(); ++j) {
@@ -4293,7 +4293,7 @@ struct FloatTier {
             for (const Pair& pr : pairs) {
                 if (credit + extra < 1.0) break;
                 if (pr.out >= 0) {
-                    if (burst) {   // C1: the slow D keeps the new extra once the burst ends
+                    if (burst) {   // burst: the slow D keeps the new extra once the burst ends
                         float& di = D[(size_t) (pr.layer * NE + pr.in)];
                         di = std::max(di, D[(size_t) (pr.layer * NE + pr.out)]);
                     }

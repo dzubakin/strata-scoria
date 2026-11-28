@@ -123,8 +123,8 @@ class Names(unittest.TestCase):
             self.assertIn("installed model", str(cm.exception))
 
 
-class LoqInsideLineHelp(unittest.TestCase):
-    """the twin binary names `--adapt-every`, `--adapt-swaps` and `--adapt-decay` inside a `--help` line,
+class TwinInsideLineHelp(unittest.TestCase):
+    """The twin binary names `--adapt-every`, `--adapt-swaps` and `--adapt-decay` inside a `--help` line,
     never at its start. The line-start parse missed all three, so `plan_arms` left out both adapt arms with "this
     engine does not accept ...". The inventory now asks the binary itself about every wanted flag the help text
     misses; this case locks the whole chain from that help text to the plan."""
@@ -149,7 +149,7 @@ class LoqInsideLineHelp(unittest.TestCase):
 
 
 class EnvArmAlreadyCurrent(unittest.TestCase):
-    """the "already the current setting" guard looked at command-line flags only, so an arm that only
+    """The "already the current setting" guard looked at command-line flags only, so an arm that only
     sets an environment variable was always planned. A base whose config already exports STRATA_FUSE_CONVAB=1
     measured `fuse_convab` as an A/A pair: two runs wasted, a false win possible."""
 
