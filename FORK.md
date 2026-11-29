@@ -41,7 +41,7 @@ behaves as upstream v0.2.22.
 | Picks that mix or continue across scripts are banned | `STRATA_SCRIPT_LOCK` | off; served configs set it | any model |
 | The draft head loads beside the first answer tokens' refill | `STRATA_HEAD_BESIDE_REFILL` | off | head-alias |
 | Hyper-connection rows read as Q4_0, a lossy requantization | `STRATA_HC_Q4` | off | fused GR runs |
-| Arena pages go to the hottest cached experts around the predicted pick | `STRATA_VRAM_ONLY_MIB=<mib>` | off | CUDA |
+| Arena pages go to the hottest cached experts around the predicted pick | `STRATA_VRAM_ONLY_MIB=<mib>` | off | Linux, with `--serve`, CUDA and HIP |
 | Draft traces | `STRATA_SPEC_TRACE`, `STRATA_SPEC_SHADOW_MTP` | off | debugging |
 | `lm_run` takes the pack's expert count | — | always on (bug fix) | any pruned pack |
 | Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close | — | always on | any model |
@@ -107,8 +107,10 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 | The ring: `STRATA_FS_RING=64`, `_AHEAD=2`, `STRATA_LOOKAHEAD_K=6`, `STRATA_FS_RING_INFLIGHT=2`, `--vram-reserve-mib 1095` | not proven: on the form of 17.11 the box runs +1.73 %, [+0.39, +3.06], 6 pairs, without it (decode, the prompt read flat); an earlier form measured +5.4 / +5.5 %. Off since 18.11: the box serves without it | [2026-11-17-fs-ring-rtx5060](docs/bench-results/2026-11-17-fs-ring-rtx5060/README.md) |
 | No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](docs/bench-results/2026-11-17-rope-table-skip-rtx5060/README.md) |
 | `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](docs/bench-results/2026-11-17-short-read-32-rtx5060/README.md) |
-| `STRATA_GDN_TC_ANY_SMS=1` | prompt prefill +2.78 %, 3 pairs at ~89K; served | proof pending |
+| `STRATA_GDN_TC_ANY_SMS=1` | prompt prefill +2.78 %, 3 pairs at ~89K (95 % interval above the +1.8 % bar, quality gate PASS); served | [2026-11-26-gdn-tc-any-sms-rtx5060](docs/bench-results/2026-11-26-gdn-tc-any-sms-rtx5060/README.md) |
 | Float tier, base 256 + 44 extras | kept mass on IQ2_XS | proof pending |
+| `STRATA_HC_Q4=1` | decode +3.09 %, [+0.34, +5.83], 6 pairs at ~90K; a lossy switch: sampled text changes | [2026-11-20-hc-q4-rtx5060](docs/bench-results/2026-11-20-hc-q4-rtx5060/README.md) |
+| The universal script lock (`STRATA_SCRIPT_LOCK=1`) | parity PASS, no speed claim; the quality gate PASS | [2026-11-18-script-lock-universal-rtx5060](docs/bench-results/2026-11-18-script-lock-universal-rtx5060/README.md) |
 
 ## Not in this fork
 

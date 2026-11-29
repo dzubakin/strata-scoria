@@ -8,7 +8,7 @@ These steps add to the upstream guides: [SOURCE_INSTALL.md](SOURCE_INSTALL.md) a
 ```sh
 git clone <this fork's URL> strata-fork
 cd strata-fork
-git checkout fork/v0.2.22
+git checkout sync/v0.2.23-rc
 ```
 
 ## 2. Build the engine

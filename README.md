@@ -6,6 +6,8 @@
 </p>
 
 <h3 align="center">Run powerful AI on your own computer.</h3>
+<p align="center"><sub><b>This tree is a float-tier fork.</b> Upstream: <a href="https://github.com/Niko1221/Strata">Niko1221/Strata</a>. What it adds: <a href="FORK.md">FORK.md</a>. Its build steps: <a href="docs/BUILD-FORK.md">docs/BUILD-FORK.md</a>.</sub></p>
+
 <p align="center">Chat, code and work with images, locally.</p>
 
 <p align="center">
