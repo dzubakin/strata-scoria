@@ -6,7 +6,8 @@ the missed experts on the CPU (here ~20 % of the lookups), a 20 ms spin keeps ev
 gap between two layers.
 
 Box: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux, the platform power profile on «performance» (power
-limit 50 W) for the whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer), CPU expert offload.
+limit 50 W) for the whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer), its
+[dense projections at Q6_K](../../../FORK.md#the-laptops-dense-projections-at-q6_k), CPU expert offload.
 Engine: the fork line at `f6f616e9c` (upstream v0.2.23 merged), the same binary for every row.
 
 ## Reference and arm

@@ -3,7 +3,8 @@
 How much of the full 512-expert model's routing weight the float tier serves, in the laptop's served form.
 
 Box: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux, 48 GB of RAM, the platform power profile on
-«performance». Model: the full 512-expert Qwen3.8-Flash-Next UD-IQ2_XS GGUF.
+«performance». Model: the full 512-expert Qwen3.8-Flash-Next UD-IQ2_XS GGUF with its
+[dense projections at Q6_K](../../../FORK.md#the-laptops-dense-projections-at-q6_k).
 
 ## Arms
 

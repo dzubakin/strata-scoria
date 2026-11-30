@@ -58,8 +58,8 @@
   "env": {
     "GPU_PINNED_MIN_XFER_SIZE": "1048576",
     "STRATA_EOS_MIN": "0.9,8",
-    "STRATA_EXPERT_MASK": "/path/to/boot-sc256-n22.mask",
-    "STRATA_FLOAT_BASE": "/path/to/base-sc256.mask",
+    "STRATA_EXPERT_MASK": "/path/to/strata-scoria/masks/boot-sc256-n22.mask",
+    "STRATA_FLOAT_BASE": "/path/to/strata-scoria/masks/base-sc256.mask",
     "STRATA_FLOAT_BURST": "0.06,4,32,2,16",
     "STRATA_FLOAT_BURST_GUARD": "1",
     "STRATA_FS_RING": "64",

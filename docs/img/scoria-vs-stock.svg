@@ -9,7 +9,7 @@
 <rect class="b" x="250" y="102" width="361.0" height="22" rx="3"/>
 <text class="v" x="619.0" y="118">×7.6  one pair, no interval</text>
 <text class="t" x="16" y="151">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="167">full 512-expert UD-IQ2_XS</text>
+<text class="s" x="16" y="167">full 512-expert UD-IQ2_XS, dense Q6_K</text>
 <rect class="b" x="250" y="142" width="209.0" height="22" rx="3"/>
 <text class="v" x="467.0" y="158">×4.4  3 pairs, 95 % interval</text>
 <text class="t" x="16" y="191">Laptop, RTX 5060 8 GB</text>
@@ -29,7 +29,7 @@
 <rect class="r" x="444.8" y="320" width="66.5" height="22" rx="3"/>
 <text class="v" x="519.2" y="336">×4.1-5.5  one pair, no interval</text>
 <text class="t" x="16" y="369">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="385">full 512-expert UD-IQ2_XS</text>
+<text class="s" x="16" y="385">full 512-expert UD-IQ2_XS, dense Q6_K</text>
 <rect class="b" x="250" y="360" width="56.5" height="22" rx="3"/>
 <text class="v" x="314.5" y="376">×1.19  3 pairs, 95 % interval</text>
 <text class="t" x="16" y="409">Laptop, RTX 5060 8 GB</text>

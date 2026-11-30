@@ -59,7 +59,8 @@ the run config to `build-hip/strata` or `build-cuda/strata`.
 
 ## 5. Make the expert masks
 
-The fork ships no masks: a good mask depends on your workload. Both mask files use one format:
+The fork ships the masks of its two test boxes in [masks/](../masks/README.md), and a good mask depends on your
+workload. Both mask files use one format:
 
 ```text
 # comment

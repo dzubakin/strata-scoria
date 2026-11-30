@@ -2,7 +2,7 @@
 <style>.h1{font:600 17px sans-serif;fill:rgb(31,35,40)}.h{font:600 14px sans-serif;fill:rgb(31,35,40)}.t{font:12.5px sans-serif;fill:rgb(31,35,40)}.s{font:11px sans-serif;fill:rgb(89,99,110)}.n{font:600 12.5px sans-serif;fill:rgb(31,35,40)}.base{fill:rgb(217,72,15)}.fl{fill:rgb(9,105,218)}.ssd{fill:rgb(209,217,224)}.box{fill:none;stroke:rgb(209,217,224);stroke-width:1}.ar{stroke:rgb(89,99,110);stroke-width:1.5;fill:none}.arh{fill:rgb(89,99,110)}.bg{fill:rgb(255,255,255);stroke:rgb(209,217,224)}.lane{fill:rgb(89,99,110);fill-opacity:.12}@media (prefers-color-scheme: dark){.h1,.h,.t,.n{fill:rgb(230,237,243)}.s{fill:rgb(145,152,161)}.base{fill:rgb(255,140,66)}.fl{fill:rgb(68,147,248)}.ssd{fill:rgb(61,68,77)}.box{stroke:rgb(61,68,77)}.ar{stroke:rgb(145,152,161)}.arh{fill:rgb(145,152,161)}.bg{fill:rgb(13,17,23);stroke:rgb(61,68,77)}.lane{fill:rgb(145,152,161);fill-opacity:.15}}</style>
 <rect class="bg" x="0.5" y="0.5" width="899" height="557" rx="6"/>
 <text class="h1" x="16.0" y="28.0">The float tier: the full 512-expert model with 300 experts a layer in RAM</text>
-<text class="s" x="16.0" y="48.0">The laptop form: a 256-expert base plus 44 floating slots a layer, UD-IQ2_XS, 48 layers.</text>
+<text class="s" x="16.0" y="48.0">The laptop form: a 256-expert base plus 44 floating slots a layer, UD-IQ2_XS with dense Q6_K, 48 layers.</text>
 <text class="s" x="16.0" y="63.0">The desktop runs the same base with 22 floating slots.</text>
 <text class="h" x="16.0" y="94.0">One layer of the model: 512 experts</text>
 <rect class="base" x="16" y="108" width="10" height="10" rx="1.5"/>

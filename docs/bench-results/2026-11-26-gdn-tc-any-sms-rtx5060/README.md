@@ -5,7 +5,8 @@ The auto path probes the one-block `tc` form first; it keeps its own SM test and
 probe refuses both tensor-core forms and the scan runs its plain piped variant. The key lets the split variant stand.
 
 Box: GeForce RTX 5060 Laptop GPU 8 GB (sm_120, 26 SMs), CUDA 13, Linux, the platform power profile on
-«performance» for the whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer). Engine: the served
+«performance» for the whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer), its
+[dense projections at Q6_K](../../../FORK.md#the-laptops-dense-projections-at-q6_k). Engine: the served
 line at `f452d5be8`; the arm engine is that tree's `gdn_rec_tc` (engine/src/prefill/kernels.cu) with the one change
 applied as an object swap, the rest of the objects and the link the same.
 

@@ -15,9 +15,10 @@ prompt. It is the combined effect of every row of "What the fork changes" and of
 | Box | Stock v0.2.23 | Fork (served configuration) | Gain |
 | --- | --- | --- | --- |
 | Desktop, RX 7800 XT 16 GB, 32 GB RAM, HIP; full 512-expert UD-IQ3_XXS, ~90K prompt | loads only with `--resident-budget-gib 15`, swaps 8.5 GiB by the third answer; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, no swap growth | prefill ≈ 7.6×, decode 4.1-5.5×; one pair, no interval: stock cannot finish a row ([proof](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md)) |
-| Laptop, RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS, ~90K prompt | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | decode +19 % (stock −16.13 %, [−27.24, −5.01]), prefill ~4.4× (stock −77.47 %, [−79.61, −75.32]); 3 pairs ([proof](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md)) |
+| Laptop, RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS with dense projections at Q6_K ([reproduce](#reproduce-the-served-forms)), ~90K prompt | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | decode +19 % (stock −16.13 %, [−27.24, −5.01]), prefill ~4.4× (stock −77.47 %, [−79.61, −75.32]); 3 pairs ([proof](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md)) |
 
-Install, configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
+Both arms of each row read the same weights ([Same weights in both arms](#same-weights-in-both-arms)). Install,
+configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
 
 ## The float tier: the full model on a 32 GB RAM box
 
@@ -34,7 +35,7 @@ token, so the routable set follows the text: code, prose, another language.
 | | Desktop | Laptop |
 | --- | --- | --- |
 | RAM | 32 GB | 48 GB |
-| Model | UD-IQ3_XXS, 83.6 GB on disk | UD-IQ2_XS, 75.8 GB on disk |
+| Model | UD-IQ3_XXS, 83.6 GB on disk | UD-IQ2_XS with dense projections at Q6_K, 75.8 GB on disk |
 | Resident experts a layer | 256 + 22 of 512 | 256 + 44 of 512 |
 | Engine resident memory, serving | 25.2 GiB, 4.5 GiB of RAM left available | 26.0 GiB |
 
@@ -89,8 +90,8 @@ model, one prompt set, no interval, no proof directory; the desktop's 278-slot f
 
 The resident set can follow your own work more closely. Record routing traces of your typical prompts: a one-shot
 run with `--dump-routing FILE`, without `STRATA_EXPERT_MASK` ([docs/BUILD-FORK.md](docs/BUILD-FORK.md#5-make-the-expert-masks),
-step 5). Then build the masks with `tools/make_masks.py`. `--base FILE` keeps a base you already have, such as the
-Coder set as a mask file. The traces then rank only the extras. There are three ways to serve more of the model:
+step 5). Then build the masks with `tools/make_masks.py`. `--base FILE` keeps a base you already have, such as
+[masks/base-sc256.mask](masks/README.md), the Coder set. The traces then rank only the extras. There are three ways to serve more of the model:
 
 | Way | How | What backs it |
 | --- | --- | --- |
@@ -123,11 +124,87 @@ every fork prefill run is above 1125 tok/s, every stock run below 575 tok/s). On
 stock reads nothing from the SSD there; the fork's gain on the desktop is memory, 3.6 GiB less peak RSS. The large
 gaps in the headline table come from stock streaming the full 512-expert model from the SSD.
 
+## Reproduce the served forms
+
+The measured rows ran these files and settings. Everything below is public: the model files from Hugging Face, the
+masks in [masks/](masks/README.md), the run configs in [docs/fork-configs/](docs/FORK-GUIDE.md#4-the-reference-configurations).
+
+### The model files
+
+Both boxes run Unsloth's Dynamic v3.1 GGUF of Qwen3.8-Flash-Next from
+[unsloth/Qwen3.8-Flash-Next-GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF), revision
+`d96201194f103c906994f283f504209dc8d2a10c`. The upstream setup knows both sizes, downloads them at that revision,
+checks each file's size and SHA-256 and prepares the pack, the tokenizer and the expert profile:
+
+```sh
+./setup.sh --build --no-start --family unsloth --model UD-IQ2_XS    # the laptop; UD-IQ3_XXS for the desktop
+```
+
+The desktop serves the file as it is. The laptop serves it with one more step, below.
+
+| Shard of UD-IQ3_XXS (desktop) | Bytes | SHA-256 |
+| --- | --- | --- |
+| `Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf` | 10,946,618 | `9d5644b371ffac921427c8021cc7242dab8e3ba37d7b48d1e79fe3770fbf9915` |
+| `Qwen3.8-Flash-Next-UD-IQ3_XXS-00002-of-00004.gguf` | 49,946,027,488 | `aacaff3bdb9032c2c3be428167930809735f65d3cfb204eba07d85e421e7ddf4` |
+| `Qwen3.8-Flash-Next-UD-IQ3_XXS-00003-of-00004.gguf` | 4,869,325,888 | `ef8f14e790ab471b363f146d5e8664eefbaf03e5776f317a1fb96a2bc7707b07` |
+| `Qwen3.8-Flash-Next-UD-IQ3_XXS-00004-of-00004.gguf` | 28,800,138,432 | `5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36` |
+
+| Shard of UD-IQ2_XS (laptop) | Bytes | SHA-256 as downloaded | SHA-256 as served |
+| --- | --- | --- | --- |
+| `Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf` | 10,946,618 | `91e8dc8f1428ce25d48fd1f711e4bf1f42215c5bac0f32eeb5608e6ec7ae91e9` | the same |
+| `Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf` | 47,021,008,288 | `11a67c82f54a9edf683d6b708062de78d803921a18a6cb2bf1dd55949b4ef9bd` | `dc17e2a6a4a7b3311e94506a1ca81e765386a45689d0b1e854a1e43fffda4ce4` |
+| `Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf` | 28,800,138,432 | `05716382c280d999b81afff92b2d527fadbfd926ac225ffdc273f2d1d13331c6` | the same |
+
+### The laptop's dense projections at Q6_K
+
+The laptop file is not the download as it is. Its 168 dense projections that the download stores as Q8_0
+(`attn_qkv`, `ssm_out`, the shared expert's `ffn_gate_shexp` and `ffn_up_shexp`) are requantized to Q6_K: 1771.4 MB
+become 1367.7 MB, which leaves the 8 GB card room for more cached experts. The routed experts do not change. This is a
+lossy step. On the laptop it gave decode +4.88 % [+3.49, +6.27] and prefill −3.22 % over the plain file (6 pairs at
+~90K) and passed our task-quality gate; a KL screen against the full model put it lowest of the 7 smaller forms we
+tried, 0.0249 (neither is measured in a proof record). [tools/dense_q6k/](tools/dense_q6k/dense_q6k.py) rebuilds it:
+
+```sh
+gcc -O2 -o q8to6 tools/dense_q6k/q8to6.c build-cuda/ggml/src/libggml-base.a -lstdc++ -lm -lpthread
+mkdir dense-q6k && cd dense-q6k
+ln -s <download dir>/Qwen3.8-Flash-Next-UD-IQ2_XS-00001-of-00003.gguf .
+ln -s <download dir>/Qwen3.8-Flash-Next-UD-IQ2_XS-00003-of-00003.gguf .
+cp <download dir>/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf .
+python3 ../tools/dense_q6k/dense_q6k.py <download dir>/Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf \
+    Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf ../q8to6
+sha256sum Qwen3.8-Flash-Next-UD-IQ2_XS-00002-of-00003.gguf    # dc17e2a6…fda4ce4
+```
+
+The step keeps every offset and the file size, so the pack that setup prepared from the plain file serves the
+converted one: point `--native` at the new directory's first shard. The rounding is ggml's reference Q6_K quantizer
+with no importance matrix, so any host writes the same bytes.
+
+### Same weights in both arms
+
+The headline multipliers compare the fork and stock v0.2.23 on the same weights: both arms read the same GGUF (the
+laptop's dense-Q6_K file, the desktop's plain one), keep `--kv int8` (an 8-bit K/V cache) and the upstream
+`STRATA_HC_Q8=1` (8-bit hyper-connection weights) and `STRATA_ROUTE_TAIL_SKIP=5`. The `CMP` lines of each proof's
+`rows.log` list everything the stock arm changes, and no change touches a weight format. A lower quant is a fit
+choice: it moves both arms alike.
+
+### Masks and settings
+
+- Masks: [masks/](masks/README.md) holds the base `base-sc256.mask` and the boot masks `boot-sc256-n44.mask`
+  (laptop) and `boot-sc256-n22.mask` (desktop), the files the boxes serve.
+- Settings: the run configs [laptop-8gb-cuda.json](docs/fork-configs/laptop-8gb-cuda.json) and
+  [desktop-16gb-hip.json](docs/fork-configs/desktop-16gb-hip.json) are the served `args` and `env` with the paths
+  replaced. Fill in the paths and start as [BUILD-FORK.md](docs/BUILD-FORK.md) shows.
+- Drafters: the desktop's stock DFlash2 `q4_0` pack and the laptop's tuned `strata1.q4_0-selq4` pack both come from
+  the upstream drafter feed ([2026-11-30-dflash2-tuned-pack-rtx5060](docs/bench-results/2026-11-30-dflash2-tuned-pack-rtx5060/README.md)).
+- The desktop's `STRATA_HIPBLASLT_TUNING` names a hipBLASLt tuning file made on that card; it is optional, and
+  `terminal/tools/hip/` holds the upstream files of other cards.
+
 ## Status
 
 - Desktop: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
 - Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux.
-- Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS (laptop), 512 experts a layer. The expert mask code runs only for a 512-expert model.
+- Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS with dense projections at Q6_K (laptop), 512
+  experts a layer ([Reproduce the served forms](#reproduce-the-served-forms)). The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
 - The base is v0.2.23. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 

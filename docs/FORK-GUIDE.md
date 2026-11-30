@@ -66,7 +66,7 @@ parts are out: the disk tier knobs (inert on our boxes), the logs and the servic
 | --- | --- | --- |
 | File | [fork-configs/desktop-16gb-hip.json](fork-configs/desktop-16gb-hip.json) | [fork-configs/laptop-8gb-cuda.json](fork-configs/laptop-8gb-cuda.json) |
 | Card | Radeon RX 7800 XT 16 GB, HIP | GeForce RTX 5060 Laptop GPU 8 GB, CUDA 13 |
-| Model | Qwen3.8-Flash-Next UD-IQ3_XXS | Qwen3.8-Flash-Next UD-IQ2_XS |
+| Model | Qwen3.8-Flash-Next UD-IQ3_XXS | Qwen3.8-Flash-Next UD-IQ2_XS, dense projections at Q6_K ([how](../FORK.md#the-laptops-dense-projections-at-q6_k)) |
 | Float tier | base 256 + 22 extras | base 256 + 44 extras |
 | Drafter | DFlash2 stock `q4_0` pack, `--spec 5`, `--draft-conf 0.5` | DFlash2 tuned `strata1.q4_0-selq4` pack, `--spec 6`, `--draft-conf 0.7` |
 | Memory layout | `--kv-resident 32768`, `STRATA_VRAM_ONLY_MIB=2300` | `--prefill-head-alias`, `--short-read 32`, the CPU runs the experts the cache misses |

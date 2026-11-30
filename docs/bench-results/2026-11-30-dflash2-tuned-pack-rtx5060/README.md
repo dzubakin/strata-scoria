@@ -5,7 +5,8 @@ Upstream setting, no fork code: the DFlash2 drafter pack `qwen3.8-flash-next-dfl
 stock pack `qwen3.8-flash-next-dflash2.q4_0.pack` at `--draft-conf 0.8`.
 
 Box: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux, the platform power profile on «performance» for the
-whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer). Engine: the fork line at `f6f616e9c`
+whole chain. Model: Qwen3.8-Flash-Next UD-IQ2_XS (512 experts a layer), its
+[dense projections at Q6_K](../../../FORK.md#the-laptops-dense-projections-at-q6_k). Engine: the fork line at `f6f616e9c`
 (upstream v0.2.23 merged), the same binary for every row.
 
 ## Reference and arm

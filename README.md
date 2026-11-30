@@ -57,7 +57,7 @@ test boxes:
 | | Desktop | Laptop |
 | --- | --- | --- |
 | RAM | 32 GB | 48 GB |
-| Model on disk | UD-IQ3_XXS, 83.6 GB | UD-IQ2_XS, 75.8 GB |
+| Model on disk | UD-IQ3_XXS, 83.6 GB | UD-IQ2_XS with dense projections at Q6_K, 75.8 GB |
 | Resident experts a layer | 256 + 22 of 512 | 256 + 44 of 512 |
 | Engine resident memory, serving | 25.2 GiB, 4.5 GiB of RAM left available | 26.0 GiB |
 
@@ -90,7 +90,7 @@ together. Each proof directory holds the rows, the scorer and the method.
 | Box and model | Stock v0.2.23 | Scoria | Gain | Proof |
 | --- | --- | --- | --- | --- |
 | RX 7800 XT 16 GB, 32 GB RAM, HIP; full 512-expert UD-IQ3_XXS | loads only with `--resident-budget-gib 15`, swaps 8.5 GiB by the third answer; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, no swap growth | prefill ≈ 7.6×, decode 4.1-5.5×; one pair, no interval: stock cannot finish a row | [fork-vs-stock-gfx1101](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md) |
-| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | prefill ~4.4×, decode +19 % (stock −16.13 %, 95 % interval [−27.24, −5.01]); 3 pairs | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS, dense projections at Q6_K | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | prefill ~4.4×, decode +19 % (stock −16.13 %, 95 % interval [−27.24, −5.01]); 3 pairs | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
 | RTX 5060 Laptop 8 GB; 256-expert coder (IQ1_M), `--float-extras 0` | decode 50.0-50.3 tok/s, prefill 566-573 tok/s | decode 57.0-59.0 tok/s, prefill 1126-1135 tok/s | decode ×1.15 (paired +11.7 %, [+1.9, +21.4]), prefill ×1.99; 3 runs an arm | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
 | RX 7800 XT 16 GB; 256-expert coder (IQ1_M), `--float-extras 0` | decode 62.9-66.0 tok/s, prefill 1949-1951 tok/s, 28.5 GiB peak RSS | decode 65.4-66.5 tok/s, prefill 1911-1927 tok/s, 24.9 GiB peak RSS | speed matches (decode +3.0 %, [−3.3, +9.3], not proven); 3.6 GiB less peak RSS | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
 
@@ -100,6 +100,10 @@ The large gaps of the first two rows come from stock streaming the 512-expert mo
 fits in RAM, and there the fork's gain is the laptop's prompt read and the desktop's memory. Each kept change on its
 own, with its pairs and interval: [FORK.md](FORK.md#measured-on-the-test-boxes). Changes that measured neutral or
 worse are listed there as such.
+
+Both arms of a row read the same weights: the same GGUF, the same 8-bit K/V cache; a lower quant is a fit choice and
+moves both alike. The exact files with their SHA-256, the laptop's dense-Q6_K step, the masks and the served
+settings: [Reproduce the served forms](FORK.md#reproduce-the-served-forms).
 
 ## Quick start
 
@@ -158,7 +162,7 @@ Every change with its knob, its value on each test box and its proof: [FORK.md](
 
 Strata is by Niko1221 and the Strata contributors; Scoria keeps its MIT license ([LICENSE](LICENSE)) and takes each
 upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)). The fork's own work is
-[110 commits over v0.2.23](https://github.com/dzubakin/strata-scoria/compare/v0.2.23...main). GitHub's contributor
+[its commits over v0.2.23](https://github.com/dzubakin/strata-scoria/compare/v0.2.23...main). GitHub's contributor
 list shows the upstream authors first: the fork keeps the whole upstream history, so each upstream release merges
 cleanly.
 
