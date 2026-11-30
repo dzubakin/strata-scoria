@@ -1,52 +1,186 @@
-# Strata float-tier fork
+# Strata Scoria
 
-This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.22 release. It adds a
+This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.23 release. It adds a
 "float tier" of MoE experts: the engine keeps a fixed base set of experts a layer and swaps a few more in and out by
 demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes.
 
 It is not an official Strata release. Use the upstream project unless you need one of the features below.
 
+## Headline: the fork against stock Strata v0.2.23
+
+The end-to-end gain of each box's served fork configuration over stock upstream v0.2.23 on the same box, model and
+prompt. It is the combined effect of every row of "What the fork changes" and of the tuned upstream settings of
+"Measured on the test boxes"; those rows measure one change each.
+
+| Box | Stock v0.2.23 | Fork (served configuration) | Gain |
+| --- | --- | --- | --- |
+| Desktop, RX 7800 XT 16 GB, 32 GB RAM, HIP; full 512-expert UD-IQ3_XXS, ~90K prompt | loads only with `--resident-budget-gib 15`, swaps 8.5 GiB by the third answer; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, no swap growth | prefill ≈ 7.6×, decode 4.1-5.5×; one pair, no interval: stock cannot finish a row ([proof](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md)) |
+| Laptop, RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS, ~90K prompt | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | decode +19 % (stock −16.13 %, [−27.24, −5.01]), prefill ~4.4× (stock −77.47 %, [−79.61, −75.32]); 3 pairs ([proof](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md)) |
+
+Install, configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
+
+## The float tier: the full model on a 32 GB RAM box
+
+Qwen3.8-Flash-Next has 512 experts a layer. Its GGUF is 83.6 GB at UD-IQ3_XXS and 75.8 GB at UD-IQ2_XS: the
+model does not fit in 32 GB of RAM, nor in 48. Before the float tier, our desktop (32 GB RAM) ran a pruned pack: 256
+experts a layer, the other 256 cut out, so the router never saw them.
+
+The float tier runs the full model instead. A base of 256 experts a layer stays resident; 22 (desktop) or 44
+(laptop) more slots a layer take the experts the conversation asks for, read from the SSD by demand. A shadow
+router scores all 512 experts on every token, so the routable set follows the text: code, prose, another language.
+
+| | Desktop | Laptop |
+| --- | --- | --- |
+| RAM | 32 GB | 48 GB |
+| Model | UD-IQ3_XXS, 83.6 GB on disk | UD-IQ2_XS, 75.8 GB on disk |
+| Resident experts a layer | 256 + 22 of 512 | 256 + 44 of 512 |
+| Engine resident memory, serving | 25.2 GiB, 4.5 GiB of RAM left available | 26.0 GiB |
+
+The memory row is a read of the serving engines (`VmRSS`), not a bench. Measured before the proof form, with no
+proof record yet: the kept routing mass rose from 0.83-0.87 (a static mask) to 0.89-0.91 at the same decode speed
+(see "How the float tier works"); a smaller base of 224 experts failed our task quality gate; a static mask with no
+extras failed our Russian-language gate (both not measured in a proof record). The decode cost against the pruned
+256 pack has no paired measurement yet. Stock Strata v0.2.23 on the same desktop and GGUF swaps during load with its automatic RAM copy; it loads with
+`--resident-budget-gib 15`, then reads the GGUF from the SSD on every prompt and swaps 8.5 GiB within three answers
+(the headline table above).
+
+### One knob for any RAM size
+
+`--float-extras N` sets the floating slots a layer, so the resident set grows or shrinks with the RAM the box has.
+One slot a layer costs about 94 MiB at UD-IQ3_XXS: 48 layers × 1.95 MiB an expert, computed from the 46.8 GiB of
+expert weights the engine reports for 512 experts a layer. 22 extras are ~2.0 GiB, 44 are ~4.1 GiB. Pick N so the
+serving engine leaves a few GiB of RAM available; the memory row above shows two working points.
+
+### How often the resident set hits the full model
+
+A trace replay of the full 512-expert UD-IQ2_XS routing on 20 prompts (11 Russian chats, 9 work tasks; decode
+picks only) gives the share of routed picks that a resident expert serves:
+
+| Experts a layer | Form | Hit, cold start | Hit, warm |
+| --- | --- | --- | --- |
+| 256 | the best fixed set of 256 (pick share) | 0.747 | 0.747 |
+| 285 | the best fixed set of 285 (pick share) | 0.844 | 0.844 |
+| 300 | 256 base + 44 float extras (the laptop's form) | 0.807 | 0.854 |
+| 311 | 256 base + 55 float extras | 0.828 | 0.876 |
+| 311 | the best fixed set of 311 (pick share) | 0.873 | 0.873 |
+
+A miss does not drop the token's expert choice silently: the router only routes to resident experts, so a miss is
+routing weight the model cannot use until a later round swaps the expert in. This is a replay, not a bench: one
+model, one prompt set, no interval, no proof directory; the desktop's 278-slot form is not replayed.
+
+### Minimum hardware for the 256-expert base
+
+| Host | VRAM | RAM | Status |
+| --- | --- | --- | --- |
+| Desktop, fork at `--float-extras 0` | 16 GB card (the auto expert cache fills the free VRAM: 15.3 GiB used) | 25.2 GiB peak RSS, no swap, on a 32 GB host | measured: 90K prompt, 2 runs, decode 66-73 tok/s, prefill 1909-1941 tok/s |
+| Laptop, fork at `--float-extras 0` | 8 GB card (7.5 GiB used, the same auto cache) | 24.7 GiB peak RSS on a 48 GB host | measured: 89K prompt, 2 runs, decode 66.3-69.1 tok/s, prefill ~1130 tok/s |
+| Laptop, stock v0.2.23 with the mask only | 8 GB card (7.3 GiB used) | 26.4 GiB peak RSS | measured: 2 runs, decode 61.1-62.0 tok/s, prefill 585-591 tok/s |
+| Desktop, stock v0.2.23 with the mask only | 16 GB card (the same auto cache fills it) | 28.7 GiB peak RSS, 1.1 GiB of RAM left available | measured: 90K prompt, 2 runs, decode 68.7-73.5 tok/s, prefill 1943-1949 tok/s |
+
+The VRAM column is what the automatic expert cache took, not a floor: the cache fills the free VRAM on both cards.
+On the laptop's 256 base the fork is ×1.09 at decode and ×1.92 at prefill, with stock as the base (2 runs an arm,
+each between two serving-form reference runs; against those references stock is −5.2 % [−17.8, +7.5] and the fork
++3.5 % [−2.1, +9.1], so the decode ratio is not proven). On the desktop's 256 base the two match (decode ×0.97,
+prefill ×0.99, 2 runs an arm, not proven either way): with a 256 base that fits in RAM, stock reads nothing from the
+SSD, and the fork's gain on this base is memory, 3.5 GiB less peak RSS. The large gaps in the headline table come
+from stock streaming the full 512-expert model from the SSD. Stock here is v0.2.23 plus the expert mask and the fix
+that makes prefill take the pack's expert count; the float code it brings stays off.
+
 ## Status
 
 - Desktop: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
 - Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Linux.
-- Model: Qwen3.8-Flash-Next UD-IQ2_XS, 512 experts a layer. The expert mask code runs only for a 512-expert model.
+- Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS (laptop), 512 experts a layer. The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
-- The base is v0.2.22. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
+- The base is v0.2.23. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 
-Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md).
+Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configuration and recommendations:
+[docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
 
 ## What the fork changes
 
-Each feature is off until you set its knob, except the rows marked "always on". With no fork knob set, the engine
-behaves as upstream v0.2.22.
+Every row below is a change of the fork's own code, from all its commits over upstream v0.2.23. Each is off until
+you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.23.
+"Desktop / laptop" shows the knob in the served configuration of each test box ([docs/FORK-GUIDE.md](docs/FORK-GUIDE.md)
+§4). "Proof" links the proof directory of a measured row; "no separate measurement" means the change has none, and
+the fork claims no gain for it. The headline table above measures all rows together.
 
-| Feature | Knob | Default | Scope |
+### Speed levers
+
+| Change | Knob | Desktop / laptop | Proof |
 | --- | --- | --- | --- |
-| Float tier: a routing mask, base experts, demand-swapped extras | `STRATA_EXPERT_MASK`, `STRATA_FLOAT_BASE`, `--float-extras N` | off | 512-expert models |
-| Float tier tuning: burst lane, reserve, boot prior, read aim, session prior | `STRATA_FLOAT_BURST`, `STRATA_FLOAT_RESERVE`, `STRATA_FLOAT_RESERVE_SCOPE`, `STRATA_FLOAT_BOOT_PRIOR`, `STRATA_FLOAT_READ_AIM`, `STRATA_FLOAT_PRIOR` | off | float tier |
-| Language tables: a request's language aims the extras before the prompt read | `STRATA_FLOAT_TABLES` | off | float tier; the server sends the language only to an engine with `--float-extras` |
-| The float arena fits the room left under a cgroup memory limit | `STRATA_ROOM_CACHE_DIV`, `STRATA_ARENA_AFTER_GIB`, `STRATA_ARENA_LIMIT_HEADROOM_GIB` | always on; the knobs tune it | Linux |
-| Foresight swap ring: one shared slot ring a card for the predicted experts | `STRATA_FS_RING`, `STRATA_FS_RING_AHEAD`, `STRATA_FS_RING_INFLIGHT` | off | CUDA, HIP |
-| Lazy K/V host copy and its shrink | `STRATA_KV_HOST_LAZY`, `STRATA_KV_HOST_SHRINK` | off; not on Windows | `--kv-resident` |
-| No RoPE table when native rope and the native indexer compute the angles | — | always on | CUDA, HIP |
-| End-token floor | `STRATA_EOS_MIN` | off | any model |
-| Conversation disk tier: parked conversations as session files | `STRATA_CONV_DISK_DIR` and its `STRATA_CONV_DISK_*` knobs | off | Linux |
-| No park for a prompt that continues the live conversation | `STRATA_PARK_CONTINUE` | off | conversation cache |
-| `--prefill-head-alias` with DFlash2, the drafter's experts lent to the alias layout | `STRATA_ALIAS_DRAFT_ROOM`, `STRATA_ALIAS_MARGIN_MIB` | off | 8 GB cards |
-| DFlash2 draft head: `=runs` reads the head's long id runs in place; the draft graphs and the slot drafters follow a moved head | `STRATA_DF2_HEAD`, `STRATA_BATCH_DF2` | `runs` off; the fixes always on | DFlash2 |
-| A rows-aware PCIe pick for the missed experts | `STRATA_PCIE_ROWS` | off | CUDA, HIP |
-| The split GDN scan runs on a card under 48 SMs | `STRATA_GDN_TC_ANY_SMS` | off | CUDA, prompt prefill |
-| IQ3/IQ2 gate-up rows load a block at once | `STRATA_IQ_FAST` | off | CPU expert runs; needs AVX-512 |
-| Picks that mix or continue across scripts are banned | `STRATA_SCRIPT_LOCK` | off; served configs set it | any model |
-| The draft head loads beside the first answer tokens' refill | `STRATA_HEAD_BESIDE_REFILL` | off | head-alias |
-| Hyper-connection rows read as Q4_0, a lossy requantization | `STRATA_HC_Q4` | off | fused GR runs |
-| Arena pages go to the hottest cached experts around the predicted pick | `STRATA_VRAM_ONLY_MIB=<mib>` | off | Linux, with `--serve`, CUDA and HIP |
-| Draft traces | `STRATA_SPEC_TRACE`, `STRATA_SPEC_SHADOW_MTP` | off | debugging |
-| `lm_run` takes the pack's expert count | — | always on (bug fix) | any pruned pack |
-| Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close | — | always on | any model |
-| The fit keeps a `--kv-resident` set by hand | — | always on | `strata_control` |
-| `tools/make_masks.py`: masks and language tables from routing traces | — | tool | float tier |
+| The split GDN scan of the prompt read runs on a card under 48 SMs | `STRATA_GDN_TC_ANY_SMS=1` | off / on | [2026-11-26-gdn-tc-any-sms-rtx5060](docs/bench-results/2026-11-26-gdn-tc-any-sms-rtx5060/README.md) |
+| No RoPE table when native rope and the native indexer compute the angles | — | always on (CUDA, HIP) | [2026-11-17-rope-table-skip-rtx5060](docs/bench-results/2026-11-17-rope-table-skip-rtx5060/README.md) |
+| The draft head loads beside the refill of the lent expert slots after a `--prefill-head-alias` read | `STRATA_HEAD_BESIDE_REFILL=1` | off / on | [2026-11-17-head-beside-refill-rtx5060](docs/bench-results/2026-11-17-head-beside-refill-rtx5060/README.md) |
+| IQ3_XXS, IQ3_S and IQ2_S gate-up rows of a CPU expert run load a block at once, with in-register grid lookups | `STRATA_IQ_FAST=1` | off / on | no separate measurement; needs AVX-512 |
+| Hyper-connection down and up rows read as Q4_0: a lossy requantization, sampled text changes | `STRATA_HC_Q4=1` | off / off | [2026-11-20-hc-q4-rtx5060](docs/bench-results/2026-11-20-hc-q4-rtx5060/README.md) |
+| Foresight ring: one shared slot ring a card copies the predicted experts ahead of their layer | `STRATA_FS_RING`, `STRATA_FS_RING_AHEAD`, `STRATA_FS_RING_INFLIGHT` | on / off | laptop: a loss, [2026-11-17-fs-ring-rtx5060](docs/bench-results/2026-11-17-fs-ring-rtx5060/README.md); desktop: no separate measurement |
+| A rows-aware PCIe pick for the missed experts | `STRATA_PCIE_ROWS` | off / off | no separate measurement |
+| Verify: the CPU expert rows of a layer join before the next layer's FFN read; a stats counter | `STRATA_VERIFY_DEFER_CPU`, `STRATA_VERIFY_DEFER_CPU_STATS` | off / off | no separate measurement |
+| CPU pool workers wait by MONITORX/MWAITX (x86-64, GCC or Clang build) | `STRATA_POOL_UMWAIT`, `STRATA_POOL_UMWAIT_C02` | off / off | no separate measurement |
+
+### Memory and VRAM
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| Lazy K/V host copy: pins the streamed copy only as far as the requests reach; its shrink gives the steps back to a shorter conversation | `STRATA_KV_HOST_LAZY=1`, `STRATA_KV_HOST_SHRINK=1` | on / on; not on Windows | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| The float arena fits the room left under a cgroup memory limit | `STRATA_ROOM_CACHE_DIV`, `STRATA_ARENA_AFTER_GIB`, `STRATA_ARENA_LIMIT_HEADROOM_GIB` | always on; the knobs tune it (Linux) | no separate measurement |
+| Arena pages of the hottest cached experts around the predicted pick stay in VRAM only; the rest go back | `STRATA_VRAM_ONLY_MIB=<mib>` | 2300 / off | no speed gain; it makes the IQ3_XXS model fit on 16 GB |
+| `--prefill-head-alias` works with DFlash2; the drafter's experts can be lent to the alias layout; a 2560 MiB margin rung | `STRATA_ALIAS_DRAFT_ROOM`, `STRATA_ALIAS_MARGIN_MIB` | off / flag on, knobs off | no separate measurement |
+| `--prefill-head-alias` keeps the head for a short follow-up read through the decode windows | — | always on with the flag | no separate measurement |
+
+### Drafter and DFlash2
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| The draft head's long id runs read in place | `STRATA_DF2_HEAD=runs` | off / off | no separate measurement |
+| The draft graphs, the native head and the slot drafters follow a head that `--prefill-head-alias` moved | `STRATA_DF2_HEAD=native`, `STRATA_BATCH_DF2` | the fixes always on | no separate measurement |
+| Draft traces: the main head's top-1 probability at the next anchor; the MTP drafter run beside each DFlash2 round | `STRATA_SPEC_TRACE`, `STRATA_SPEC_SHADOW_MTP` | off / off | debugging |
+
+### Float tier
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| A routing mask, a fixed base set of experts a layer, N extras swapped in by demand every 16 tokens | `STRATA_EXPERT_MASK`, `STRATA_FLOAT_BASE`, `--float-extras N`, `STRATA_TRACE_FLOAT` | 22 extras / 44 extras | no separate measurement (see "How the float tier works") |
+| A burst lane for a sudden demand, with its guard | `STRATA_FLOAT_BURST`, `STRATA_FLOAT_BURST_GUARD` | on / on | no separate measurement |
+| A reserve, a boot prior, a read aim and a session usage prior that keeps the extras a session needs in short recurring stretches | `STRATA_FLOAT_RESERVE`, `STRATA_FLOAT_BOOT_PRIOR`, `STRATA_FLOAT_READ_AIM`, `STRATA_FLOAT_PRIOR` | off / off | no separate measurement |
+| Language tables: the request's language aims the extras before the prompt read; any declared language keys its own table; the server takes the language from the client's Language section and sends it only to an engine with `--float-extras` | `STRATA_FLOAT_TABLES`, `STRATA_FLOAT_RESERVE_SCOPE` | off / off | no separate measurement |
+| `tools/make_masks.py` builds the masks and the language table from routing traces | — | tool | — |
+
+### Hardware support and build
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| The serve stop bound runs on every backend, not only HIP (an upstream fix taken early) | — | always on | no separate measurement |
+| `STRATA_IQ_FAST` fills its tables behind the CPU feature check, not in a static initialiser | — | always on | — |
+| The K/V shrink maps the dropped pages afresh, so the RAM comes back under HIP | — | always on | — |
+| The conversation disk tier's environment reads link in every build | — | always on | — |
+
+### Fixes and parity
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| `lm_run` takes the pack's expert count, not a fixed 512 | — | always on | — |
+| `--prefill-head-alias` restores the output head at one reserved address | — | always on | — |
+| The fit keeps a `--kv-resident` set by hand after setup wrote the config | — | always on | — |
+| The lazy K/V host copy stops at each registered range | — | always on | — |
+| The ring: an unread prediction frees its slot after its layer; a copy that cannot land in time is dropped; the copy stream syncs every 1024 copies | — | with the ring | — |
+| `verify_parity` checks the deferred CPU verify kernels | — | test tool | — |
+
+### Serve and config
+
+| Change | Knob | Desktop / laptop | Proof |
+| --- | --- | --- | --- |
+| End-token floor: an end token below `tau` is replaced by the best other token, at most `k` times a request | `STRATA_EOS_MIN=<tau>[,<k>]` | `0.9,8` / `0.9,8` | no separate measurement |
+| Picks that mix two scripts in a word or continue a word in another script are banned | `STRATA_SCRIPT_LOCK=1` | on / on | [2026-11-18-script-lock-universal-rtx5060](docs/bench-results/2026-11-18-script-lock-universal-rtx5060/README.md) (parity and quality, no speed claim) |
+| Conversation disk tier: a parked conversation goes to a session file, a second tier of the RAM cache; an index finds the copy that covers a conversation; a write guard (no park of a continued conversation, a kept copy, the SSD write counter); parks across engine runs and on a service stop; only long replies; no `--mtp` needed | `STRATA_CONV_DISK_DIR`, `STRATA_CONV_DISK_KEEP`, `STRATA_CONV_DISK_MIN_REPLY`, `STRATA_CONV_DISK_BENCH` | off / off | no separate measurement |
+| No park for a prompt that continues the live conversation | `STRATA_PARK_CONTINUE` | 50 / off | no separate measurement |
+| The serve settings below: a CJK ban, the main client first, an eager restart, the extras key, `logit_bias` for the end-token floor | see "Serve settings" | see the configs | no separate measurement |
+| Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close; the STOP of a request that ends early never raises | — | always on | — |
+| Diagnostics: each CPU-expert run runs again over warm caches, cold and hot ms a request | `STRATA_POOL_HOT_PROBE` | off / off | debugging |
+| The tuner (`strata_control/tune_knobs.py`): arms for the fork levers on the cards they were measured on; arms for short follow-up reads judged on the follow-up metric; fixes of its RAM guard, its quick budget, its engine count, its base settings and its lib dirs | — | tool | — |
+
+Besides these rows: 24 commits of tests, docs, proof records and neutral renames (`git log --no-merges v0.2.23..main`).
 
 The register `terminal/data/settings-register.json` lists every engine setting, ours included;
 [docs/SETTINGS.md](docs/SETTINGS.md) lists the switches meant for people.
@@ -75,17 +209,18 @@ environment). They are outside the engine register, which scans the engine sourc
 
 "Kept mass" is the share of the full model's routing weight that the routable experts serve. On the earlier
 IQ3_XXS model, with a 256-expert base and 37 extras, it rose from 0.83-0.87 (static mask) to 0.89-0.91 at the same
-decode speed. The boxes now run 256 base experts with 55 extras (desktop) or 44 (laptop) on IQ2_XS; that kept mass
-has no proof record yet.
+decode speed. These numbers were measured before the proof form and have no proof record. The boxes
+now run 256 base experts with 22 extras on IQ3_XXS (desktop) and 44 on IQ2_XS (laptop); their kept mass is not
+measured, the laptop form has a hit replay ("How often the resident set hits the full model").
 
 The end-token floor: `STRATA_EOS_MIN=<tau>[,<k>]`. The model sometimes stops mid-text with an end token of
-probability 0.25-0.89, while a clean end has 0.999 (median). The floor replaces an end token below `tau` with the best
-other token, at most `k` times a request. The desktop runs `0.9,8`.
+probability 0.25-0.89, while a clean end has 0.999 (median; not measured in a proof record). The floor replaces an
+end token below `tau` with the best other token, at most `k` times a request. The desktop runs `0.9,8`.
 
 ## Measured on the test boxes
 
 Each row is a kept change of a box's served configuration. The proof directories hold the rows, the scorer and the
-method. A row marked "proof pending" was measured before the current proof form; its run is planned.
+method. A change without a proof record makes no claim here.
 
 Desktop (RX 7800 XT 16 GB, HIP):
 
@@ -94,9 +229,6 @@ Desktop (RX 7800 XT 16 GB, HIP):
 | `STRATA_FUSE_CONVAB=1` (upstream setting) | +4.44 %, 95 % interval [+0.61, +8.26], 4 pairs at ~90K; served | [2026-11-16-fuse-convab-gfx1101](docs/bench-results/2026-11-16-fuse-convab-gfx1101/README.md) |
 | `STRATA_ROUTE_TAIL_SKIP` 5 against 7 (upstream setting) | +5.13 %, [+0.90, +9.36], 4 pairs; the quality check holds | [2026-11-16-route-tail-skip-5-gfx1101](docs/bench-results/2026-11-16-route-tail-skip-5-gfx1101/README.md) |
 | `STRATA_KV_HOST_LAZY=1` + `STRATA_KV_HOST_SHRINK=1` | 200K → 20K conversation: RssAnon −2.12 GiB; served | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
-| `STRATA_FS_RING=64` + `STRATA_FS_RING_AHEAD=2` | as an 8 GB card: +14.4 %; at 16 GB inside the noise; served | proof pending |
-| `--short-read 32` with `--prefill-head-alias` (upstream) | as an 8 GB card: a follow-up read 896 → 261 ms | proof pending |
-| Float tier, base 256 + 55 extras | kept mass on IQ2_XS | proof pending |
 
 Laptop (RTX 5060 Laptop 8 GB, CUDA):
 
@@ -108,8 +240,10 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 | No RoPE table | prefill +8.67 %, [+4.11, +13.23], 3 pairs; decode +1.23 %; served. On the desktop (HIP): no gain | [2026-11-17-rope-table-skip-rtx5060](docs/bench-results/2026-11-17-rope-table-skip-rtx5060/README.md) |
 | `--short-read 32` (upstream) | a follow-up read −83 % (87 ms against ~520 ms at ~90K), 3 pairs; served | [2026-11-17-short-read-32-rtx5060](docs/bench-results/2026-11-17-short-read-32-rtx5060/README.md) |
 | `STRATA_GDN_TC_ANY_SMS=1` | prompt prefill +2.78 %, 3 pairs at ~89K (95 % interval above the +1.8 % bar, quality gate PASS); served | [2026-11-26-gdn-tc-any-sms-rtx5060](docs/bench-results/2026-11-26-gdn-tc-any-sms-rtx5060/README.md) |
-| Float tier, base 256 + 44 extras | kept mass on IQ2_XS | proof pending |
 | `STRATA_HC_Q4=1` | decode +3.09 %, [+0.34, +5.83], 6 pairs at ~90K; a lossy switch: sampled text changes | [2026-11-20-hc-q4-rtx5060](docs/bench-results/2026-11-20-hc-q4-rtx5060/README.md) |
+| `STRATA_HEAD_BESIDE_REFILL=1` with `--prefill-head-alias` | the prompt tail (refill and head back) 7.60 % shorter, 95 % interval of the cut [+0.66, +14.53], 6 pairs; served | [2026-11-17-head-beside-refill-rtx5060](docs/bench-results/2026-11-17-head-beside-refill-rtx5060/README.md) |
+| The tuned DFlash2 drafter pack `strata1.q4_0-selq4` at `--draft-conf 0.7` against the stock pack at 0.8 (upstream packs) | decode +2.76 %, [+1.29, +4.23], 5 pairs at ~90K (the sequential stop read +2.44 %, [+1.16, +3.73]); served | [2026-11-30-dflash2-tuned-pack-rtx5060](docs/bench-results/2026-11-30-dflash2-tuned-pack-rtx5060/README.md) |
+| `STRATA_POOL_SPIN_US=200` (upstream setting) | engine CPU a token −43.63 %, [−46.22, −41.04], 3 pairs at ~90K; decode held; served | [2026-11-30-pool-spin-200-rtx5060](docs/bench-results/2026-11-30-pool-spin-200-rtx5060/README.md) |
 | The universal script lock (`STRATA_SCRIPT_LOCK=1`) | parity PASS, no speed claim; the quality gate PASS | [2026-11-18-script-lock-universal-rtx5060](docs/bench-results/2026-11-18-script-lock-universal-rtx5060/README.md) |
 
 ## Not in this fork
@@ -118,6 +252,14 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 - Expert masks and language tables: a good mask depends on your workload. `tools/make_masks.py` builds them from a
   routing trace of your own (docs/BUILD-FORK.md, step 5).
 - Levers that measured neutral or worse on the test boxes.
+
+## Support the fork
+
+The fork is a one-person project tested on two home machines. Support pays for test hardware and runs.
+
+Donations: coming soon.
+
+Strata itself is by Niko1221: support upstream at https://github.com/sponsors/Niko1221.
 
 ## License and credits
 

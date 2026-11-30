@@ -3,3 +3,6 @@ contact_links:
   - name: Troubleshooting and known issues
     url: https://github.com/Niko1221/Strata/blob/main/docs/TROUBLESHOOTING.md
     about: Symptom-to-fix table for crashes, out of memory, hangs, and port problems.
+  - name: An engine bug that also happens on upstream Strata
+    url: https://github.com/Niko1221/Strata/issues
+    about: This repository is the Strata Scoria fork. Report a bug that stock Strata shows too to upstream.

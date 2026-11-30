@@ -15,7 +15,7 @@ packaging changes waits for the next one.
 
 ```sh
 git fetch upstream --tags
-git switch -c sync/vX.Y.Z fork/v0.2.22   # one engine branch: a sync line continues the last one
+git switch -c sync/vX.Y.Z main           # the published line; merge the branch back into main when green
 git merge --no-edit vX.Y.Z
 git diff --name-only --diff-filter=U
 ```

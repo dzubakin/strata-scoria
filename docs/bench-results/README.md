@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 162 folders and 3 loose files, 2302 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 167 folders and 3 loose files, 2317 files in all.
 
 
 ## 2026-09
@@ -170,6 +170,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-16-route-tail-skip-5-gfx1101](2026-11-16-route-tail-skip-5-gfx1101/) | STRATA_ROUTE_TAIL_SKIP=5 against 7 on gfx1101: +5.13 % at ~90K | 3 |
 | [2026-11-16-route-tail-skip-5-rtx5060](2026-11-16-route-tail-skip-5-rtx5060/) | STRATA_ROUTE_TAIL_SKIP=5 against 6 on an RTX 5060 Laptop: +3.14 % at ~90K | 3 |
 | [2026-11-17-fs-ring-rtx5060](2026-11-17-fs-ring-rtx5060/) | The foresight ring on an RTX 5060 Laptop: not proven; the box runs 1.7 % faster without it at ~90K | 7 |
+| [2026-11-17-head-beside-refill-rtx5060](2026-11-17-head-beside-refill-rtx5060/) | The draft head loads beside the refill on an RTX 5060 Laptop: the prompt tail 7.6 % shorter | 3 |
 | [2026-11-17-rope-table-skip-rtx5060](2026-11-17-rope-table-skip-rtx5060/) | No RoPE table on an RTX 5060 Laptop: prompt reads +8.67 % at ~90K | 3 |
 | [2026-11-17-short-read-32-rtx5060](2026-11-17-short-read-32-rtx5060/) | --short-read 32 on an RTX 5060 Laptop: a follow-up read of 7 tokens takes 87 ms instead of 520 ms at ~90K | 3 |
 | [2026-11-18-script-lock-universal-rtx5060](2026-11-18-script-lock-universal-rtx5060/) | The universal script lock on an RTX 5060 Laptop: a parity run and a quality gate | 3 |
@@ -183,6 +184,10 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-23-standard-rx-9070-xt-3900x-1e463ce6](2026-11-23-standard-rx-9070-xt-3900x-1e463ce6/) | Strata standard benchmark: AMD Radeon | 8 |
 | [2026-11-23-standard-rx-9070-xt-3900x-bbb73d60](2026-11-23-standard-rx-9070-xt-3900x-bbb73d60/) | Strata standard benchmark: AMD Radeon | 8 |
 | [2026-11-26-gdn-tc-any-sms-rtx5060](2026-11-26-gdn-tc-any-sms-rtx5060/) | Tensor-core split GDN scan on an RTX 5060 Laptop: prompt prefill +2.78 % at ~90K | 3 |
+| [2026-11-30-dflash2-tuned-pack-rtx5060](2026-11-30-dflash2-tuned-pack-rtx5060/) | The tuned DFlash2 drafter pack on an RTX 5060 Laptop: decode +2.76 % at ~90K | 3 |
+| [2026-11-30-fork-vs-stock-gfx1101](2026-11-30-fork-vs-stock-gfx1101/) | Fork vs stock v0.2.23 on a 16 GB Radeon in a 32 GB box: the full 512-expert model at ~90K | 2 |
+| [2026-11-30-fork-vs-stock-rtx5060](2026-11-30-fork-vs-stock-rtx5060/) | Fork vs stock v0.2.23 on an RTX 5060 Laptop: decode −16 %, prefill −77 % for stock at ~90K | 3 |
+| [2026-11-30-pool-spin-200-rtx5060](2026-11-30-pool-spin-200-rtx5060/) | CPU pool spin of 200 µs on an RTX 5060 Laptop: engine CPU a token −43.6 % at held decode, ~90K | 4 |
 
 ## Loose files
 

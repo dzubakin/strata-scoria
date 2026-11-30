@@ -1,0 +1,1072 @@
+2026-11-17 01:09:19 BENCH START t1r forms r1:n11 a1:t1x r2:n11 a2:t1x r3:n11 a3:t1x r4:n11, T '--first 6000 --turns 12', LIVEPROF balanced
+2026-11-17 01:09:20 LANE free: tabs none, conns 0
+2026-11-17 01:10:13 r1 up (n11): ARM UP r1 01:10:13 after 40 s
+2026-11-17 01:10:35 T {"label": "r1", "turn": 0, "ms": 21116.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:10:39 T {"label": "r1", "turn": 1, "ms": 3501.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:10:45 T {"label": "r1", "turn": 2, "ms": 5822.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:10:54 T {"label": "r1", "turn": 3, "ms": 9282.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:10:58 T {"label": "r1", "turn": 4, "ms": 3645.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:03 T {"label": "r1", "turn": 5, "ms": 5824.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:13 T {"label": "r1", "turn": 6, "ms": 9444.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:16 T {"label": "r1", "turn": 7, "ms": 3543.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:23 T {"label": "r1", "turn": 8, "ms": 6103.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:32 T {"label": "r1", "turn": 9, "ms": 9559.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:36 T {"label": "r1", "turn": 10, "ms": 3365.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:42 T {"label": "r1", "turn": 11, "ms": 6176.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:51 T {"label": "r1", "turn": 12, "ms": 9649.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:11:51 E r1 [strata] 2026-11-17 01:09:39 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:11:51 E r1 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:11:51 E r1 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:11:51 E r1 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:11:51 E r1 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:11:51 E r1 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:11:51 E r1 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:11:51 E r1 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:11:51 E r1 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:11:51 E r1 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:11:51 E r1 strata serve: DFlash2 drafter on (<path>, graphs captured in 3 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:11:51 E r1 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:11:51 E r1 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:11:51 E r1 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:11:51 E r1 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:11:51 E r1 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:11:51 E r1 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 203.7 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 228.1 ms, 299.7 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19734 ms (1060.8 tok/s), 48 generated in 1280 ms (37.5 tok/s), drafts accepted 22 of 33, 2 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:11:51 E r1 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:11:51 E r1 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 91.0 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 114.9 ms, 186.5 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:11:51 E r1 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2404 ms (682.9 tok/s), 48 generated in 1083 ms (44.3 tok/s), drafts accepted 23 of 28, 3 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 94.9 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 118.2 ms, 189.9 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4741 ms (849.1 tok/s), 48 generated in 1064 ms (45.1 tok/s), drafts accepted 22 of 25, 4 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 97.3 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 123.5 ms, 195.1 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8322 ms (960.2 tok/s), 48 generated in 927 ms (51.8 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 170.7 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 198.4 ms, 270.1 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2479 ms (630.8 tok/s), 48 generated in 1149 ms (41.8 tok/s), drafts accepted 25 of 25, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 93.4 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.7 ms, head back 121.9 ms, 193.6 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4778 ms (835.4 tok/s), 48 generated in 1021 ms (47.0 tok/s), drafts accepted 23 of 27, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 94.9 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 123.0 ms, 194.6 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8487 ms (953.7 tok/s), 48 generated in 931 ms (51.6 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 91.8 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.7 ms, head back 115.3 ms, 187.0 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2479 ms (655.1 tok/s), 48 generated in 1043 ms (46.0 tok/s), drafts accepted 27 of 37, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 91.1 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 115.8 ms, 187.4 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5159 ms (796.4 tok/s), 48 generated in 920 ms (52.2 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 112.5 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 139.0 ms, 210.6 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8592 ms (929.5 tok/s), 48 generated in 937 ms (51.2 tok/s), drafts accepted 27 of 33, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 90.6 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 113.5 ms, 185.1 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2427 ms (644.9 tok/s), 48 generated in 915 ms (52.4 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 208.8 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.7 ms, head back 238.3 ms, 310.0 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 5138 ms (796.9 tok/s), 48 generated in 1005 ms (47.7 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:11:51 E r1 strata serve: --prefill-head-alias: output head restored in 118.3 ms before decode (at its reserved address)
+2026-11-17 01:11:51 E r1 strata serve: prompt tail: refill 71.6 ms, head back 145.7 ms, 217.3 ms in all (serial)
+2026-11-17 01:11:51 E r1 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8641 ms (932.6 tok/s), 48 generated in 967 ms (49.6 tok/s), drafts accepted 27 of 34, 6 checkpoints
+2026-11-17 01:11:52 LANE free: tabs none, conns 0
+2026-11-17 01:12:36 a1 up (t1x): ARM UP a1 01:12:36 after 30 s
+2026-11-17 01:12:58 T {"label": "a1", "turn": 0, "ms": 20976.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:01 T {"label": "a1", "turn": 1, "ms": 3347.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:07 T {"label": "a1", "turn": 2, "ms": 5719.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:17 T {"label": "a1", "turn": 3, "ms": 9543.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:20 T {"label": "a1", "turn": 4, "ms": 3406.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:26 T {"label": "a1", "turn": 5, "ms": 5837.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:35 T {"label": "a1", "turn": 6, "ms": 9325.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:39 T {"label": "a1", "turn": 7, "ms": 3506.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:45 T {"label": "a1", "turn": 8, "ms": 6020.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:54 T {"label": "a1", "turn": 9, "ms": 9597.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:13:58 T {"label": "a1", "turn": 10, "ms": 3376.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:14:04 T {"label": "a1", "turn": 11, "ms": 5955.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:14:13 T {"label": "a1", "turn": 12, "ms": 9696.4, "in": 1, "out": 38, "stop": "end_turn"}
+2026-11-17 01:14:13 E a1 [strata] 2026-11-17 01:12:12 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:14:13 E a1 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:14:13 E a1 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:14:13 E a1 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:14:13 E a1 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:14:13 E a1 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:14:13 E a1 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:14:13 E a1 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:14:13 E a1 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:14:13 E a1 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:14:13 E a1 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:14:13 E a1 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:14:13 E a1 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:14:13 E a1 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:14:13 E a1 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:14:13 E a1 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:14:13 E a1 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 195.3 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 241.9 ms, head back 241.8 ms, 241.9 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19599 ms (1068.1 tok/s), 48 generated in 1267 ms (37.9 tok/s), drafts accepted 22 of 34, 2 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:14:13 E a1 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:14:13 E a1 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 148.4 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 173.8 ms, head back 173.7 ms, 173.8 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:14:13 E a1 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2397 ms (685.2 tok/s), 48 generated in 936 ms (51.3 tok/s), drafts accepted 26 of 28, 3 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 146.1 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 172.1 ms, head back 172.0 ms, 172.1 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4708 ms (854.9 tok/s), 48 generated in 986 ms (48.7 tok/s), drafts accepted 24 of 25, 4 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 220.4 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 253.6 ms, head back 253.6 ms, 253.6 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8423 ms (948.7 tok/s), 48 generated in 1094 ms (43.9 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 152.4 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 176.9 ms, head back 176.8 ms, 176.9 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2314 ms (675.8 tok/s), 48 generated in 1075 ms (44.6 tok/s), drafts accepted 21 of 22, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 185.2 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 212.2 ms, head back 212.1 ms, 212.2 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4689 ms (851.3 tok/s), 48 generated in 1126 ms (42.6 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 149.6 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 178.2 ms, head back 178.2 ms, 178.2 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8374 ms (966.5 tok/s), 48 generated in 923 ms (52.0 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 145.8 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 174.1 ms, head back 174.1 ms, 174.1 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2423 ms (670.4 tok/s), 48 generated in 1062 ms (45.2 tok/s), drafts accepted 27 of 39, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 145.7 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 173.8 ms, head back 173.7 ms, 173.8 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5085 ms (808.1 tok/s), 48 generated in 911 ms (52.7 tok/s), drafts accepted 29 of 32, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 146.6 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 189.1 ms, head back 189.1 ms, 189.1 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8624 ms (926.0 tok/s), 48 generated in 943 ms (50.9 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 146.0 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 172.0 ms, head back 171.9 ms, 172.0 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2399 ms (652.4 tok/s), 48 generated in 955 ms (50.3 tok/s), drafts accepted 28 of 34, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 146.6 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 177.1 ms, head back 177.0 ms, 177.1 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4982 ms (821.9 tok/s), 48 generated in 944 ms (50.8 tok/s), drafts accepted 28 of 34, 6 checkpoints
+2026-11-17 01:14:13 E a1 strata serve: --prefill-head-alias: output head restored in 205.9 ms before decode (at its reserved address)
+2026-11-17 01:14:13 E a1 strata serve: prompt tail: refill 244.9 ms, head back 244.8 ms, 244.9 ms in all (beside)
+2026-11-17 01:14:13 E a1 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8797 ms (916.1 tok/s), 38 generated in 861 ms (44.1 tok/s), drafts accepted 22 of 24, 6 checkpoints
+2026-11-17 01:14:14 LANE free: tabs none, conns 0
+2026-11-17 01:14:57 r2 up (n11): ARM UP r2 01:14:57 after 30 s
+2026-11-17 01:15:19 T {"label": "r2", "turn": 0, "ms": 21132.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:23 T {"label": "r2", "turn": 1, "ms": 3439.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:29 T {"label": "r2", "turn": 2, "ms": 5795.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:38 T {"label": "r2", "turn": 3, "ms": 9519.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:41 T {"label": "r2", "turn": 4, "ms": 3302.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:47 T {"label": "r2", "turn": 5, "ms": 5878.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:15:57 T {"label": "r2", "turn": 6, "ms": 9483.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:00 T {"label": "r2", "turn": 7, "ms": 3571.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:07 T {"label": "r2", "turn": 8, "ms": 6438.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:16 T {"label": "r2", "turn": 9, "ms": 9634.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:20 T {"label": "r2", "turn": 10, "ms": 3400.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:26 T {"label": "r2", "turn": 11, "ms": 5913.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:16:35 T {"label": "r2", "turn": 12, "ms": 9540.0, "in": 1, "out": 34, "stop": "end_turn"}
+2026-11-17 01:16:35 E r2 [strata] 2026-11-17 01:14:33 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:16:35 E r2 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:16:35 E r2 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:16:35 E r2 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:16:35 E r2 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:16:35 E r2 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:16:35 E r2 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:16:35 E r2 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:16:35 E r2 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:16:35 E r2 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:16:35 E r2 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:16:35 E r2 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:16:35 E r2 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:16:35 E r2 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:16:35 E r2 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:16:35 E r2 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:16:35 E r2 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 345.5 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 378.8 ms, 450.4 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 4-token window (112 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata verify: capturing the 5-token window (108 MiB of VRAM free)
+2026-11-17 01:16:35 E r2 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19752 ms (1059.8 tok/s), 48 generated in 1275 ms (37.6 tok/s), drafts accepted 24 of 32, 2 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: M1 request 2: 102 MiB of VRAM free at its start
+2026-11-17 01:16:35 E r2 strata serve: M1 request 2: 80 MiB of VRAM free with the prompt layout
+2026-11-17 01:16:35 E r2 strata serve: M1 request 2: 600 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 91.6 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: M1 request 2: 102 MiB of VRAM free with the head back
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 114.7 ms, 186.3 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2399 ms (684.4 tok/s), 48 generated in 1026 ms (46.8 tok/s), drafts accepted 23 of 26, 3 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 91.6 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 115.8 ms, 187.5 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4670 ms (862.0 tok/s), 48 generated in 1107 ms (43.4 tok/s), drafts accepted 21 of 30, 4 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 188.9 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 219.7 ms, 291.4 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8450 ms (945.7 tok/s), 48 generated in 1023 ms (46.9 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 91.0 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.8 ms, head back 113.8 ms, 185.5 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2347 ms (666.5 tok/s), 48 generated in 939 ms (51.1 tok/s), drafts accepted 26 of 27, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 191.9 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 218.7 ms, 290.4 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4834 ms (825.9 tok/s), 48 generated in 1024 ms (46.9 tok/s), drafts accepted 25 of 25, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 92.5 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 120.7 ms, 192.3 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8514 ms (950.7 tok/s), 48 generated in 942 ms (50.9 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 91.1 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 114.6 ms, 186.2 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2482 ms (654.2 tok/s), 48 generated in 1065 ms (45.1 tok/s), drafts accepted 27 of 38, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 172.8 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.7 ms, head back 204.5 ms, 276.2 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5323 ms (771.9 tok/s), 48 generated in 1090 ms (44.0 tok/s), drafts accepted 29 of 36, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 190.8 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 218.3 ms, 289.9 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8643 ms (923.9 tok/s), 48 generated in 957 ms (50.1 tok/s), drafts accepted 28 of 30, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 91.2 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 114.9 ms, 186.6 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2443 ms (640.5 tok/s), 48 generated in 934 ms (51.4 tok/s), drafts accepted 28 of 32, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 92.5 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.7 ms, head back 118.7 ms, 190.3 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 5003 ms (818.5 tok/s), 48 generated in 882 ms (54.4 tok/s), drafts accepted 29 of 32, 6 checkpoints
+2026-11-17 01:16:35 E r2 strata serve: --prefill-head-alias: output head restored in 145.3 ms before decode (at its reserved address)
+2026-11-17 01:16:35 E r2 strata serve: prompt tail: refill 71.6 ms, head back 180.3 ms, 251.9 ms in all (serial)
+2026-11-17 01:16:35 E r2 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8816 ms (914.1 tok/s), 34 generated in 690 ms (49.3 tok/s), drafts accepted 21 of 22, 6 checkpoints
+2026-11-17 01:16:36 LANE free: tabs none, conns 0
+2026-11-17 01:17:25 a2 up (t1x): ARM UP a2 01:17:25 after 35 s
+2026-11-17 01:17:47 T {"label": "a2", "turn": 0, "ms": 20823.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:17:50 T {"label": "a2", "turn": 1, "ms": 3693.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:17:56 T {"label": "a2", "turn": 2, "ms": 5678.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:05 T {"label": "a2", "turn": 3, "ms": 9220.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:09 T {"label": "a2", "turn": 4, "ms": 3433.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:14 T {"label": "a2", "turn": 5, "ms": 5717.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:24 T {"label": "a2", "turn": 6, "ms": 9456.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:27 T {"label": "a2", "turn": 7, "ms": 3482.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:33 T {"label": "a2", "turn": 8, "ms": 6046.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:43 T {"label": "a2", "turn": 9, "ms": 9425.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:46 T {"label": "a2", "turn": 10, "ms": 3341.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:18:52 T {"label": "a2", "turn": 11, "ms": 5925.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:19:02 T {"label": "a2", "turn": 12, "ms": 9583.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:19:02 E a2 [strata] 2026-11-17 01:16:56 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:19:02 E a2 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:19:02 E a2 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:19:02 E a2 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:19:02 E a2 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:19:02 E a2 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:19:02 E a2 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:19:02 E a2 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:19:02 E a2 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:19:02 E a2 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:19:02 E a2 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:19:02 E a2 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:19:02 E a2 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:19:02 E a2 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:19:02 E a2 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:19:02 E a2 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:19:02 E a2 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 269.4 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 299.2 ms, head back 299.1 ms, 299.2 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19421 ms (1077.9 tok/s), 48 generated in 1289 ms (37.2 tok/s), drafts accepted 22 of 35, 2 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:19:02 E a2 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:19:02 E a2 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 210.9 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 242.6 ms, head back 242.6 ms, 242.6 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:19:02 E a2 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2527 ms (649.7 tok/s), 48 generated in 1152 ms (41.7 tok/s), drafts accepted 27 of 30, 3 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.9 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 171.6 ms, head back 171.5 ms, 171.6 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4685 ms (859.2 tok/s), 48 generated in 976 ms (49.2 tok/s), drafts accepted 24 of 25, 4 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 152.4 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 180.4 ms, head back 180.4 ms, 180.4 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8270 ms (966.3 tok/s), 48 generated in 924 ms (51.9 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.5 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 171.4 ms, head back 171.3 ms, 171.4 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2308 ms (677.6 tok/s), 48 generated in 1108 ms (43.3 tok/s), drafts accepted 19 of 20, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.9 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 172.0 ms, head back 171.9 ms, 172.0 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4699 ms (849.6 tok/s), 48 generated in 998 ms (48.1 tok/s), drafts accepted 24 of 29, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 152.9 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 183.8 ms, head back 183.7 ms, 183.8 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8476 ms (954.9 tok/s), 48 generated in 951 ms (50.5 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.3 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 175.8 ms, head back 175.8 ms, 175.8 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2458 ms (660.8 tok/s), 48 generated in 1004 ms (47.8 tok/s), drafts accepted 28 of 36, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.3 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 175.2 ms, head back 175.2 ms, 175.2 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5138 ms (799.7 tok/s), 48 generated in 883 ms (54.4 tok/s), drafts accepted 29 of 32, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 149.5 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 178.4 ms, head back 178.4 ms, 178.4 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8503 ms (939.2 tok/s), 48 generated in 890 ms (53.9 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.7 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 171.9 ms, head back 171.9 ms, 171.9 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2415 ms (648.1 tok/s), 48 generated in 904 ms (53.1 tok/s), drafts accepted 29 of 33, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 146.9 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 175.9 ms, head back 175.9 ms, 175.9 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4959 ms (825.8 tok/s), 48 generated in 938 ms (51.2 tok/s), drafts accepted 28 of 34, 6 checkpoints
+2026-11-17 01:19:02 E a2 strata serve: --prefill-head-alias: output head restored in 151.4 ms before decode (at its reserved address)
+2026-11-17 01:19:02 E a2 strata serve: prompt tail: refill 179.0 ms, head back 178.9 ms, 179.0 ms in all (beside)
+2026-11-17 01:19:02 E a2 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8653 ms (931.3 tok/s), 48 generated in 896 ms (53.6 tok/s), drafts accepted 29 of 33, 6 checkpoints
+2026-11-17 01:19:03 LANE free: tabs none, conns 0
+2026-11-17 01:19:46 r3 up (n11): ARM UP r3 01:19:46 after 30 s
+2026-11-17 01:20:08 T {"label": "r3", "turn": 0, "ms": 20882.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:11 T {"label": "r3", "turn": 1, "ms": 3503.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:17 T {"label": "r3", "turn": 2, "ms": 5766.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:27 T {"label": "r3", "turn": 3, "ms": 9540.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:30 T {"label": "r3", "turn": 4, "ms": 3473.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:36 T {"label": "r3", "turn": 5, "ms": 5787.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:45 T {"label": "r3", "turn": 6, "ms": 9384.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:49 T {"label": "r3", "turn": 7, "ms": 3488.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:20:55 T {"label": "r3", "turn": 8, "ms": 6450.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:21:05 T {"label": "r3", "turn": 9, "ms": 9724.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:21:08 T {"label": "r3", "turn": 10, "ms": 3441.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:21:14 T {"label": "r3", "turn": 11, "ms": 5884.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:21:24 T {"label": "r3", "turn": 12, "ms": 9765.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:21:24 E r3 [strata] 2026-11-17 01:19:22 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:21:24 E r3 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:21:24 E r3 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:21:24 E r3 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:21:24 E r3 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:21:24 E r3 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:21:24 E r3 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:21:24 E r3 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:21:24 E r3 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:21:24 E r3 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:21:24 E r3 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:21:24 E r3 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:21:24 E r3 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:21:24 E r3 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:21:24 E r3 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:21:24 E r3 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:21:24 E r3 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 203.0 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 227.9 ms, 299.5 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19598 ms (1068.2 tok/s), 48 generated in 1181 ms (40.6 tok/s), drafts accepted 24 of 32, 2 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:21:24 E r3 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:21:24 E r3 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 93.2 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.7 ms, head back 116.6 ms, 188.2 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:21:24 E r3 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2419 ms (678.9 tok/s), 48 generated in 1070 ms (44.9 tok/s), drafts accepted 23 of 29, 3 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 90.4 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 113.7 ms, 185.4 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4690 ms (858.2 tok/s), 48 generated in 1050 ms (45.7 tok/s), drafts accepted 23 of 29, 4 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 178.8 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 219.3 ms, 291.0 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8548 ms (934.9 tok/s), 48 generated in 966 ms (49.7 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 90.0 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 112.6 ms, 184.2 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2349 ms (665.8 tok/s), 48 generated in 1106 ms (43.4 tok/s), drafts accepted 21 of 28, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 90.1 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.7 ms, head back 114.4 ms, 186.1 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4714 ms (846.9 tok/s), 48 generated in 1052 ms (45.6 tok/s), drafts accepted 23 of 28, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 93.9 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 120.7 ms, 192.3 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8379 ms (966.0 tok/s), 48 generated in 978 ms (49.1 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 90.0 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 113.5 ms, 185.2 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2440 ms (665.5 tok/s), 48 generated in 1024 ms (46.9 tok/s), drafts accepted 28 of 38, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 175.7 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 205.0 ms, 276.6 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5407 ms (759.9 tok/s), 48 generated in 1018 ms (47.1 tok/s), drafts accepted 28 of 33, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 224.6 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.7 ms, head back 255.8 ms, 327.4 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8749 ms (912.8 tok/s), 48 generated in 942 ms (50.9 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 89.9 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 113.6 ms, 185.2 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2431 ms (643.7 tok/s), 48 generated in 986 ms (48.7 tok/s), drafts accepted 27 of 33, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 92.4 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 116.5 ms, 188.1 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4957 ms (826.1 tok/s), 48 generated in 900 ms (53.3 tok/s), drafts accepted 29 of 34, 6 checkpoints
+2026-11-17 01:21:24 E r3 strata serve: --prefill-head-alias: output head restored in 91.8 ms before decode (at its reserved address)
+2026-11-17 01:21:24 E r3 strata serve: prompt tail: refill 71.6 ms, head back 116.8 ms, 188.4 ms in all (serial)
+2026-11-17 01:21:24 E r3 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8791 ms (916.7 tok/s), 48 generated in 933 ms (51.5 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:21:25 LANE free: tabs none, conns 0
+2026-11-17 01:22:09 a3 up (t1x): ARM UP a3 01:22:09 after 30 s
+2026-11-17 01:22:31 T {"label": "a3", "turn": 0, "ms": 21016.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:22:34 T {"label": "a3", "turn": 1, "ms": 3462.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:22:40 T {"label": "a3", "turn": 2, "ms": 5742.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:22:49 T {"label": "a3", "turn": 3, "ms": 9300.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:22:52 T {"label": "a3", "turn": 4, "ms": 3291.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:22:58 T {"label": "a3", "turn": 5, "ms": 5872.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:08 T {"label": "a3", "turn": 6, "ms": 9426.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:11 T {"label": "a3", "turn": 7, "ms": 3530.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:18 T {"label": "a3", "turn": 8, "ms": 6449.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:28 T {"label": "a3", "turn": 9, "ms": 9759.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:31 T {"label": "a3", "turn": 10, "ms": 3356.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:37 T {"label": "a3", "turn": 11, "ms": 5915.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:23:47 T {"label": "a3", "turn": 12, "ms": 9725.7, "in": 1, "out": 38, "stop": "end_turn"}
+2026-11-17 01:23:47 E a3 [strata] 2026-11-17 01:21:45 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:23:47 E a3 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:23:47 E a3 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:23:47 E a3 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:23:47 E a3 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:23:47 E a3 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:23:47 E a3 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:23:47 E a3 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:23:47 E a3 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:23:47 E a3 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:23:47 E a3 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:23:47 E a3 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:23:47 E a3 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:23:47 E a3 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:23:47 E a3 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:23:47 E a3 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:23:47 E a3 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 241.6 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 319.3 ms, head back 319.3 ms, 319.3 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19715 ms (1061.8 tok/s), 48 generated in 1199 ms (40.0 tok/s), drafts accepted 24 of 33, 2 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:23:47 E a3 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:23:47 E a3 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 145.2 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 170.8 ms, head back 170.7 ms, 170.8 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:23:47 E a3 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2405 ms (682.8 tok/s), 48 generated in 1043 ms (46.0 tok/s), drafts accepted 23 of 28, 3 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 147.7 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 174.6 ms, head back 174.6 ms, 174.6 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4704 ms (855.6 tok/s), 48 generated in 1020 ms (47.1 tok/s), drafts accepted 25 of 27, 4 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 191.6 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 230.4 ms, head back 230.3 ms, 230.4 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8350 ms (957.0 tok/s), 48 generated in 916 ms (52.4 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 144.9 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 170.2 ms, head back 170.1 ms, 170.2 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2322 ms (673.6 tok/s), 48 generated in 952 ms (50.4 tok/s), drafts accepted 26 of 27, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 226.6 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 257.4 ms, head back 257.3 ms, 257.4 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4798 ms (831.9 tok/s), 48 generated in 1050 ms (45.7 tok/s), drafts accepted 24 of 27, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 146.8 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 173.8 ms, head back 173.8 ms, 173.8 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8449 ms (958.0 tok/s), 48 generated in 948 ms (50.6 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 145.3 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 170.5 ms, head back 170.5 ms, 170.5 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2489 ms (652.4 tok/s), 48 generated in 1021 ms (47.0 tok/s), drafts accepted 28 of 39, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 214.7 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 248.2 ms, head back 248.2 ms, 248.2 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5364 ms (766.0 tok/s), 48 generated in 1050 ms (45.7 tok/s), drafts accepted 29 of 36, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 229.8 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 263.4 ms, head back 263.3 ms, 263.4 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8743 ms (913.4 tok/s), 48 generated in 976 ms (49.2 tok/s), drafts accepted 27 of 33, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 145.0 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 170.3 ms, head back 170.2 ms, 170.3 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2405 ms (650.8 tok/s), 48 generated in 927 ms (51.8 tok/s), drafts accepted 29 of 35, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 145.3 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 171.3 ms, head back 171.3 ms, 171.3 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4926 ms (831.3 tok/s), 48 generated in 959 ms (50.0 tok/s), drafts accepted 28 of 35, 6 checkpoints
+2026-11-17 01:23:47 E a3 strata serve: --prefill-head-alias: output head restored in 217.0 ms before decode (at its reserved address)
+2026-11-17 01:23:47 E a3 strata serve: prompt tail: refill 253.3 ms, head back 253.2 ms, 253.3 ms in all (beside)
+2026-11-17 01:23:47 E a3 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8783 ms (917.5 tok/s), 38 generated in 905 ms (42.0 tok/s), drafts accepted 21 of 23, 6 checkpoints
+2026-11-17 01:23:47 LANE free: tabs none, conns 0
+2026-11-17 01:24:36 r4 up (n11): ARM UP r4 01:24:36 after 35 s
+2026-11-17 01:24:58 T {"label": "r4", "turn": 0, "ms": 20995.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:01 T {"label": "r4", "turn": 1, "ms": 3510.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:07 T {"label": "r4", "turn": 2, "ms": 5813.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:16 T {"label": "r4", "turn": 3, "ms": 9226.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:20 T {"label": "r4", "turn": 4, "ms": 3526.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:26 T {"label": "r4", "turn": 5, "ms": 5884.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:35 T {"label": "r4", "turn": 6, "ms": 9475.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:39 T {"label": "r4", "turn": 7, "ms": 3548.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:45 T {"label": "r4", "turn": 8, "ms": 6339.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:54 T {"label": "r4", "turn": 9, "ms": 9428.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:25:58 T {"label": "r4", "turn": 10, "ms": 3478.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:26:04 T {"label": "r4", "turn": 11, "ms": 5921.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:26:14 T {"label": "r4", "turn": 12, "ms": 9749.4, "in": 1, "out": 48, "stop": "end_turn"}
+2026-11-17 01:26:14 E r4 [strata] 2026-11-17 01:24:07 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:26:14 E r4 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:26:14 E r4 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:26:14 E r4 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:26:14 E r4 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:26:14 E r4 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:26:14 E r4 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:26:14 E r4 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:26:14 E r4 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:26:14 E r4 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:26:14 E r4 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:26:14 E r4 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:26:14 E r4 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:26:14 E r4 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:26:14 E r4 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:26:14 E r4 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:26:14 E r4 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 207.7 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 235.2 ms, 306.8 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19588 ms (1068.7 tok/s), 48 generated in 1291 ms (37.2 tok/s), drafts accepted 22 of 32, 2 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:26:14 E r4 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:26:14 E r4 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 90.6 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 114.1 ms, 185.7 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:26:14 E r4 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2415 ms (680.0 tok/s), 48 generated in 1081 ms (44.4 tok/s), drafts accepted 22 of 28, 3 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 89.7 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.7 ms, head back 112.8 ms, 184.4 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4801 ms (838.3 tok/s), 48 generated in 987 ms (48.7 tok/s), drafts accepted 24 of 25, 4 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 93.3 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.7 ms, head back 118.4 ms, 190.1 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8282 ms (964.8 tok/s), 48 generated in 918 ms (52.3 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 89.9 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 112.6 ms, 184.2 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2332 ms (670.7 tok/s), 48 generated in 1179 ms (40.7 tok/s), drafts accepted 18 of 24, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 91.5 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 72.2 ms, head back 114.6 ms, 186.8 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4747 ms (840.9 tok/s), 48 generated in 1115 ms (43.0 tok/s), drafts accepted 21 of 28, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 93.6 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 118.6 ms, 190.2 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8490 ms (953.4 tok/s), 48 generated in 958 ms (50.1 tok/s), drafts accepted 25 of 25, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 89.2 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 115.6 ms, 187.1 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2442 ms (664.9 tok/s), 48 generated in 1086 ms (44.2 tok/s), drafts accepted 28 of 43, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 95.8 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 125.4 ms, 197.0 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5324 ms (771.7 tok/s), 48 generated in 992 ms (48.4 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 97.8 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 127.0 ms, 198.6 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8457 ms (944.3 tok/s), 48 generated in 940 ms (51.1 tok/s), drafts accepted 27 of 33, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 89.5 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 115.0 ms, 186.6 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2419 ms (647.1 tok/s), 48 generated in 1038 ms (46.2 tok/s), drafts accepted 26 of 36, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 89.6 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 113.2 ms, 184.7 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4965 ms (824.7 tok/s), 48 generated in 928 ms (51.7 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:26:14 E r4 strata serve: --prefill-head-alias: output head restored in 91.3 ms before decode (at its reserved address)
+2026-11-17 01:26:14 E r4 strata serve: prompt tail: refill 71.6 ms, head back 119.9 ms, 191.5 ms in all (serial)
+2026-11-17 01:26:14 E r4 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8835 ms (912.2 tok/s), 48 generated in 882 ms (54.4 tok/s), drafts accepted 29 of 29, 6 checkpoints
+2026-11-17 01:26:54 BACK: 01:24:36 GATE up r4 (n11): ARM UP r4 01:24:36 after 35 s | inhibitor active, acpi balanced pmf balanced gamezone balanced PPT 30/40/50 W, EPP balance_performance, CPU max 5134 MHz, fan target 0/0, GPU limit 80.00 W, fans 2313/2685 rpm|01:26:51 SERVE health 200, exe <path>, config serve-newform.json, profile acpi balanced pmf balanced gamezone balanced PPT 30/40/50 W, EPP balance_performance, CPU max 5134 MHz, fan target 0/0, GPU limit 80.00 W, fans 2489/2898 rpm
+2026-11-17 01:26:54 BENCH-DONE t1r ok
+2026-11-17 01:27:22 BENCH START t1r forms a4:t1x r5:n11 a5:t1x r6:n11 a6:t1x r7:n11, T '--first 6000 --turns 12', LIVEPROF balanced
+2026-11-17 01:27:23 LANE free: tabs none, conns 0
+2026-11-17 01:28:11 a4 up (t1x): ARM UP a4 01:28:11 after 35 s
+2026-11-17 01:28:33 T {"label": "a4", "turn": 0, "ms": 20912.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:28:37 T {"label": "a4", "turn": 1, "ms": 3475.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:28:43 T {"label": "a4", "turn": 2, "ms": 6018.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:28:52 T {"label": "a4", "turn": 3, "ms": 9234.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:28:55 T {"label": "a4", "turn": 4, "ms": 3320.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:01 T {"label": "a4", "turn": 5, "ms": 6049.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:11 T {"label": "a4", "turn": 6, "ms": 9434.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:14 T {"label": "a4", "turn": 7, "ms": 3490.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:20 T {"label": "a4", "turn": 8, "ms": 6083.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:30 T {"label": "a4", "turn": 9, "ms": 9510.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:33 T {"label": "a4", "turn": 10, "ms": 3378.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:39 T {"label": "a4", "turn": 11, "ms": 6080.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:49 T {"label": "a4", "turn": 12, "ms": 9545.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:29:49 E a4 [strata] 2026-11-17 01:27:42 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:29:49 E a4 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:29:49 E a4 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:29:49 E a4 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:29:49 E a4 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:29:49 E a4 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:29:49 E a4 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:29:49 E a4 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:29:49 E a4 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:29:49 E a4 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:29:49 E a4 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:29:49 E a4 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:29:49 E a4 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:29:49 E a4 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:29:49 E a4 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:29:49 E a4 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:29:49 E a4 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 269.6 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 299.6 ms, head back 299.5 ms, 299.6 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19571 ms (1069.7 tok/s), 48 generated in 1239 ms (38.8 tok/s), drafts accepted 22 of 32, 2 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:29:49 E a4 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:29:49 E a4 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 148.2 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 175.4 ms, head back 175.4 ms, 175.4 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:29:49 E a4 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2393 ms (686.2 tok/s), 48 generated in 1067 ms (45.0 tok/s), drafts accepted 23 of 29, 3 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 148.7 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 183.9 ms, head back 183.9 ms, 183.9 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4916 ms (818.7 tok/s), 48 generated in 1075 ms (44.6 tok/s), drafts accepted 22 of 29, 4 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 152.9 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 180.8 ms, head back 180.8 ms, 180.8 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8296 ms (963.3 tok/s), 48 generated in 915 ms (52.5 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 145.8 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 174.0 ms, head back 173.9 ms, 174.0 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2331 ms (670.9 tok/s), 48 generated in 973 ms (49.3 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 187.2 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 219.1 ms, head back 219.1 ms, 219.1 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4782 ms (834.9 tok/s), 48 generated in 1244 ms (38.6 tok/s), drafts accepted 23 of 27, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 150.5 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 179.6 ms, head back 179.6 ms, 179.6 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8456 ms (957.1 tok/s), 48 generated in 950 ms (50.6 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 145.8 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 173.1 ms, head back 173.0 ms, 173.1 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2446 ms (663.9 tok/s), 48 generated in 1025 ms (46.8 tok/s), drafts accepted 28 of 39, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 146.0 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 171.6 ms, head back 171.5 ms, 171.6 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5140 ms (799.4 tok/s), 48 generated in 920 ms (52.2 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 151.7 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 179.9 ms, head back 179.8 ms, 179.9 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8488 ms (940.8 tok/s), 48 generated in 991 ms (48.4 tok/s), drafts accepted 26 of 34, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 146.9 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 171.5 ms, head back 171.4 ms, 171.5 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2408 ms (649.8 tok/s), 48 generated in 944 ms (50.8 tok/s), drafts accepted 28 of 33, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 239.5 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 268.9 ms, head back 268.9 ms, 268.9 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 5082 ms (805.8 tok/s), 48 generated in 966 ms (49.7 tok/s), drafts accepted 29 of 35, 6 checkpoints
+2026-11-17 01:29:49 E a4 strata serve: --prefill-head-alias: output head restored in 149.8 ms before decode (at its reserved address)
+2026-11-17 01:29:49 E a4 strata serve: prompt tail: refill 178.1 ms, head back 178.0 ms, 178.1 ms in all (beside)
+2026-11-17 01:29:49 E a4 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8587 ms (938.5 tok/s), 48 generated in 924 ms (51.9 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:29:50 LANE free: tabs none, conns 0
+2026-11-17 01:30:34 r5 up (n11): ARM UP r5 01:30:33 after 30 s
+2026-11-17 01:30:56 T {"label": "r5", "turn": 0, "ms": 21206.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:30:59 T {"label": "r5", "turn": 1, "ms": 3526.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:05 T {"label": "r5", "turn": 2, "ms": 5934.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:14 T {"label": "r5", "turn": 3, "ms": 9343.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:18 T {"label": "r5", "turn": 4, "ms": 3563.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:24 T {"label": "r5", "turn": 5, "ms": 5726.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:33 T {"label": "r5", "turn": 6, "ms": 9723.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:37 T {"label": "r5", "turn": 7, "ms": 3562.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:43 T {"label": "r5", "turn": 8, "ms": 6214.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:53 T {"label": "r5", "turn": 9, "ms": 9698.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:31:56 T {"label": "r5", "turn": 10, "ms": 3452.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:32:03 T {"label": "r5", "turn": 11, "ms": 6191.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:32:12 T {"label": "r5", "turn": 12, "ms": 9593.2, "in": 1, "out": 44, "stop": "end_turn"}
+2026-11-17 01:32:12 E r5 [strata] 2026-11-17 01:30:09 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:32:12 E r5 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:32:12 E r5 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:32:12 E r5 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:32:12 E r5 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:32:12 E r5 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:32:12 E r5 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:32:12 E r5 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:32:12 E r5 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:32:12 E r5 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:32:12 E r5 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:32:12 E r5 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:32:12 E r5 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:32:12 E r5 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:32:12 E r5 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:32:12 E r5 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:32:12 E r5 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 175.5 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 205.7 ms, 277.3 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19795 ms (1057.6 tok/s), 48 generated in 1298 ms (37.0 tok/s), drafts accepted 22 of 31, 2 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:32:12 E r5 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:32:12 E r5 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 87.5 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 111.3 ms, 182.9 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:32:12 E r5 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2444 ms (671.8 tok/s), 48 generated in 1065 ms (45.1 tok/s), drafts accepted 22 of 26, 3 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 100.4 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.9 ms, head back 134.9 ms, 206.7 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4913 ms (819.3 tok/s), 48 generated in 1003 ms (47.8 tok/s), drafts accepted 24 of 26, 4 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 131.5 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.7 ms, head back 155.7 ms, 227.4 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8399 ms (951.4 tok/s), 48 generated in 919 ms (52.2 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 115.1 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.7 ms, head back 136.0 ms, 207.6 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2398 ms (652.1 tok/s), 48 generated in 1139 ms (42.1 tok/s), drafts accepted 20 of 28, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 108.6 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 132.4 ms, 204.0 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4745 ms (841.3 tok/s), 48 generated in 957 ms (50.2 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 95.1 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.7 ms, head back 130.4 ms, 202.1 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8715 ms (928.7 tok/s), 48 generated in 979 ms (49.0 tok/s), drafts accepted 23 of 24, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 91.3 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 114.8 ms, 186.4 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2515 ms (645.8 tok/s), 48 generated in 1025 ms (46.8 tok/s), drafts accepted 28 of 37, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 88.6 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 112.7 ms, 184.4 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5189 ms (791.9 tok/s), 48 generated in 1001 ms (48.0 tok/s), drafts accepted 28 of 37, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 91.0 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 124.0 ms, 195.7 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8698 ms (918.1 tok/s), 48 generated in 970 ms (49.5 tok/s), drafts accepted 26 of 31, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 88.5 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 112.6 ms, 184.2 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2461 ms (635.8 tok/s), 48 generated in 969 ms (49.5 tok/s), drafts accepted 28 of 34, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 185.9 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.7 ms, head back 215.4 ms, 287.1 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 5139 ms (796.8 tok/s), 48 generated in 1020 ms (47.1 tok/s), drafts accepted 29 of 35, 6 checkpoints
+2026-11-17 01:32:12 E r5 strata serve: --prefill-head-alias: output head restored in 91.6 ms before decode (at its reserved address)
+2026-11-17 01:32:12 E r5 strata serve: prompt tail: refill 71.6 ms, head back 117.7 ms, 189.3 ms in all (serial)
+2026-11-17 01:32:12 E r5 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8740 ms (922.0 tok/s), 44 generated in 820 ms (53.7 tok/s), drafts accepted 25 of 26, 6 checkpoints
+2026-11-17 01:32:13 LANE free: tabs none, conns 0
+2026-11-17 01:33:01 a5 up (t1x): ARM UP a5 01:33:01 after 35 s
+2026-11-17 01:33:24 T {"label": "a5", "turn": 0, "ms": 21131.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:33:27 T {"label": "a5", "turn": 1, "ms": 3376.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:33:33 T {"label": "a5", "turn": 2, "ms": 5812.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:33:42 T {"label": "a5", "turn": 3, "ms": 9401.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:33:45 T {"label": "a5", "turn": 4, "ms": 3289.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:33:51 T {"label": "a5", "turn": 5, "ms": 5955.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:01 T {"label": "a5", "turn": 6, "ms": 9455.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:04 T {"label": "a5", "turn": 7, "ms": 3554.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:11 T {"label": "a5", "turn": 8, "ms": 6132.5, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:20 T {"label": "a5", "turn": 9, "ms": 9570.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:24 T {"label": "a5", "turn": 10, "ms": 3364.7, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:29 T {"label": "a5", "turn": 11, "ms": 5881.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:39 T {"label": "a5", "turn": 12, "ms": 10009.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:34:39 E a5 [strata] 2026-11-17 01:32:32 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:34:39 E a5 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:34:39 E a5 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:34:39 E a5 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:34:39 E a5 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:34:39 E a5 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:34:39 E a5 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:34:39 E a5 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:34:39 E a5 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:34:39 E a5 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:34:39 E a5 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:34:39 E a5 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:34:39 E a5 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:34:39 E a5 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:34:39 E a5 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:34:39 E a5 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:34:39 E a5 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 209.5 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 237.1 ms, head back 237.0 ms, 237.1 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19744 ms (1060.3 tok/s), 48 generated in 1276 ms (37.6 tok/s), drafts accepted 22 of 33, 2 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:34:39 E a5 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:34:39 E a5 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 143.6 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 167.6 ms, head back 167.5 ms, 167.6 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2379 ms (690.1 tok/s), 48 generated in 982 ms (48.9 tok/s), drafts accepted 24 of 25, 3 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 143.9 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 168.1 ms, head back 168.1 ms, 168.1 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:34:39 E a5 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4711 ms (854.4 tok/s), 48 generated in 1075 ms (44.7 tok/s), drafts accepted 22 of 27, 4 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 208.1 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 245.4 ms, head back 245.3 ms, 245.4 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8409 ms (950.3 tok/s), 48 generated in 944 ms (50.8 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 143.6 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 169.3 ms, head back 169.2 ms, 169.3 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2348 ms (666.0 tok/s), 48 generated in 924 ms (51.9 tok/s), drafts accepted 26 of 26, 6 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 223.0 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 253.6 ms, head back 253.6 ms, 253.6 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4795 ms (832.5 tok/s), 48 generated in 1135 ms (42.3 tok/s), drafts accepted 21 of 25, 6 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 146.7 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 173.5 ms, head back 173.5 ms, 173.5 ms in all (beside)
+2026-11-17 01:34:39 E a5 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8445 ms (958.4 tok/s), 48 generated in 983 ms (48.9 tok/s), drafts accepted 23 of 24, 6 checkpoints
+2026-11-17 01:34:39 E a5 strata serve: --prefill-head-alias: output head restored in 145.9 ms before decode (at its reserved address)
+2026-11-17 01:34:39 E a5 strata serve: prompt tail: refill 170.5 ms, head back 170.4 ms, 170.5 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2469 ms (657.7 tok/s), 48 generated in 1065 ms (45.1 tok/s), drafts accepted 27 of 40, 6 checkpoints
+2026-11-17 01:34:40 E a5 strata serve: --prefill-head-alias: output head restored in 144.4 ms before decode (at its reserved address)
+2026-11-17 01:34:40 E a5 strata serve: prompt tail: refill 170.6 ms, head back 170.6 ms, 170.6 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5159 ms (796.5 tok/s), 48 generated in 950 ms (50.5 tok/s), drafts accepted 28 of 33, 6 checkpoints
+2026-11-17 01:34:40 E a5 strata serve: --prefill-head-alias: output head restored in 146.3 ms before decode (at its reserved address)
+2026-11-17 01:34:40 E a5 strata serve: prompt tail: refill 181.4 ms, head back 181.4 ms, 181.4 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8579 ms (930.8 tok/s), 48 generated in 959 ms (50.1 tok/s), drafts accepted 26 of 31, 6 checkpoints
+2026-11-17 01:34:40 E a5 strata serve: --prefill-head-alias: output head restored in 143.6 ms before decode (at its reserved address)
+2026-11-17 01:34:40 E a5 strata serve: prompt tail: refill 170.3 ms, head back 170.3 ms, 170.3 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2395 ms (653.6 tok/s), 48 generated in 948 ms (50.7 tok/s), drafts accepted 27 of 30, 6 checkpoints
+2026-11-17 01:34:40 E a5 strata serve: --prefill-head-alias: output head restored in 143.8 ms before decode (at its reserved address)
+2026-11-17 01:34:40 E a5 strata serve: prompt tail: refill 168.8 ms, head back 168.8 ms, 168.8 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4950 ms (827.3 tok/s), 48 generated in 904 ms (53.1 tok/s), drafts accepted 29 of 35, 6 checkpoints
+2026-11-17 01:34:40 E a5 strata serve: --prefill-head-alias: output head restored in 203.4 ms before decode (at its reserved address)
+2026-11-17 01:34:40 E a5 strata serve: prompt tail: refill 239.6 ms, head back 239.5 ms, 239.6 ms in all (beside)
+2026-11-17 01:34:40 E a5 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8813 ms (914.5 tok/s), 48 generated in 1161 ms (41.3 tok/s), drafts accepted 26 of 31, 6 checkpoints
+2026-11-17 01:34:40 LANE free: tabs none, conns 0
+2026-11-17 01:35:19 r6 up (n11): ARM UP r6 01:35:19 after 25 s
+2026-11-17 01:35:41 T {"label": "r6", "turn": 0, "ms": 21027.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:35:44 T {"label": "r6", "turn": 1, "ms": 3466.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:35:50 T {"label": "r6", "turn": 2, "ms": 5843.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:35:59 T {"label": "r6", "turn": 3, "ms": 9303.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:03 T {"label": "r6", "turn": 4, "ms": 3271.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:08 T {"label": "r6", "turn": 5, "ms": 5907.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:18 T {"label": "r6", "turn": 6, "ms": 9433.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:22 T {"label": "r6", "turn": 7, "ms": 3587.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:28 T {"label": "r6", "turn": 8, "ms": 6460.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:38 T {"label": "r6", "turn": 9, "ms": 9679.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:41 T {"label": "r6", "turn": 10, "ms": 3386.1, "in": 1, "out": 45, "stop": "end_turn"}
+2026-11-17 01:36:47 T {"label": "r6", "turn": 11, "ms": 5880.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:36:56 T {"label": "r6", "turn": 12, "ms": 9410.6, "in": 1, "out": 40, "stop": "end_turn"}
+2026-11-17 01:36:56 E r6 [strata] 2026-11-17 01:35:00 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:36:56 E r6 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:36:56 E r6 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:36:56 E r6 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:36:56 E r6 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:36:56 E r6 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:36:56 E r6 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:36:56 E r6 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:36:56 E r6 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:36:56 E r6 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:36:56 E r6 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:36:56 E r6 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:36:56 E r6 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:36:56 E r6 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:36:56 E r6 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:36:56 E r6 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:36:56 E r6 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 158.7 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.9 ms, head back 198.2 ms, 270.2 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19643 ms (1065.7 tok/s), 48 generated in 1275 ms (37.7 tok/s), drafts accepted 22 of 34, 2 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:36:56 E r6 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:36:56 E r6 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 88.2 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 110.6 ms, 182.2 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:36:56 E r6 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2396 ms (685.3 tok/s), 48 generated in 1054 ms (45.5 tok/s), drafts accepted 23 of 27, 3 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 88.6 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 117.0 ms, 188.7 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4687 ms (858.7 tok/s), 48 generated in 1137 ms (42.2 tok/s), drafts accepted 21 of 30, 4 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 92.6 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 118.1 ms, 189.7 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8307 ms (962.0 tok/s), 48 generated in 970 ms (49.5 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 88.6 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 111.2 ms, 182.8 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2331 ms (670.9 tok/s), 48 generated in 923 ms (52.0 tok/s), drafts accepted 26 of 26, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 91.4 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.7 ms, head back 129.2 ms, 200.9 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4851 ms (822.9 tok/s), 48 generated in 1034 ms (46.4 tok/s), drafts accepted 24 of 29, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 92.7 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 118.3 ms, 189.9 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8466 ms (956.0 tok/s), 48 generated in 938 ms (51.2 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 88.5 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 111.0 ms, 182.7 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2454 ms (661.9 tok/s), 48 generated in 1105 ms (43.4 tok/s), drafts accepted 27 of 42, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 180.5 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.7 ms, head back 212.2 ms, 283.9 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5369 ms (765.4 tok/s), 48 generated in 1065 ms (45.1 tok/s), drafts accepted 29 of 32, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 177.2 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 206.6 ms, 278.2 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8658 ms (922.4 tok/s), 48 generated in 988 ms (48.6 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 88.6 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 111.7 ms, 183.3 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2417 ms (647.5 tok/s), 45 generated in 944 ms (47.7 tok/s), drafts accepted 22 of 24, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 90.1 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 113.5 ms, 185.1 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4936 ms (829.7 tok/s), 48 generated in 916 ms (52.4 tok/s), drafts accepted 28 of 33, 6 checkpoints
+2026-11-17 01:36:56 E r6 strata serve: --prefill-head-alias: output head restored in 92.1 ms before decode (at its reserved address)
+2026-11-17 01:36:56 E r6 strata serve: prompt tail: refill 71.6 ms, head back 117.6 ms, 189.2 ms in all (serial)
+2026-11-17 01:36:56 E r6 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8618 ms (935.1 tok/s), 40 generated in 758 ms (52.7 tok/s), drafts accepted 23 of 24, 6 checkpoints
+2026-11-17 01:36:57 LANE free: tabs none, conns 0
+2026-11-17 01:37:41 a6 up (t1x): ARM UP a6 01:37:40 after 30 s
+2026-11-17 01:38:02 T {"label": "a6", "turn": 0, "ms": 20797.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:06 T {"label": "a6", "turn": 1, "ms": 3460.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:12 T {"label": "a6", "turn": 2, "ms": 5934.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:21 T {"label": "a6", "turn": 3, "ms": 9356.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:25 T {"label": "a6", "turn": 4, "ms": 3489.8, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:30 T {"label": "a6", "turn": 5, "ms": 5672.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:40 T {"label": "a6", "turn": 6, "ms": 9389.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:43 T {"label": "a6", "turn": 7, "ms": 3470.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:49 T {"label": "a6", "turn": 8, "ms": 6095.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:38:59 T {"label": "a6", "turn": 9, "ms": 9375.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:39:02 T {"label": "a6", "turn": 10, "ms": 3344.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:39:08 T {"label": "a6", "turn": 11, "ms": 5977.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:39:18 T {"label": "a6", "turn": 12, "ms": 9898.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:39:18 E a6 [strata] 2026-11-17 01:37:16 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:39:18 E a6 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:39:18 E a6 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:39:18 E a6 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:39:18 E a6 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:39:18 E a6 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:39:18 E a6 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:39:18 E a6 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:39:18 E a6 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:39:18 E a6 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:39:18 E a6 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:39:18 E a6 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:39:18 E a6 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:39:18 E a6 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:39:18 E a6 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:39:18 E a6 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:39:18 E a6 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 154.3 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 182.5 ms, head back 182.5 ms, 182.5 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 5-token window (112 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19386 ms (1079.9 tok/s), 48 generated in 1307 ms (36.7 tok/s), drafts accepted 22 of 35, 2 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: M1 request 2: 108 MiB of VRAM free at its start
+2026-11-17 01:39:18 E a6 strata serve: M1 request 2: 86 MiB of VRAM free with the prompt layout
+2026-11-17 01:39:18 E a6 strata serve: M1 request 2: 606 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 146.0 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: M1 request 2: 108 MiB of VRAM free with the head back
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 170.6 ms, head back 170.6 ms, 170.6 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata verify: capturing the 4-token window (108 MiB of VRAM free)
+2026-11-17 01:39:18 E a6 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2379 ms (690.3 tok/s), 48 generated in 1066 ms (45.0 tok/s), drafts accepted 22 of 26, 3 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 208.7 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 239.9 ms, head back 239.9 ms, 239.9 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4833 ms (832.8 tok/s), 48 generated in 1061 ms (45.2 tok/s), drafts accepted 24 of 26, 4 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 223.7 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 253.0 ms, head back 252.9 ms, 253.0 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8348 ms (957.3 tok/s), 48 generated in 980 ms (49.0 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 146.7 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 170.9 ms, head back 170.8 ms, 170.9 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2315 ms (675.6 tok/s), 48 generated in 1157 ms (41.5 tok/s), drafts accepted 19 of 26, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 145.4 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 174.2 ms, head back 174.2 ms, 174.2 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4660 ms (856.6 tok/s), 48 generated in 991 ms (48.5 tok/s), drafts accepted 24 of 29, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 147.5 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 175.4 ms, head back 175.3 ms, 175.4 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8407 ms (962.8 tok/s), 48 generated in 953 ms (50.4 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 145.4 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 170.5 ms, head back 170.4 ms, 170.5 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2444 ms (664.5 tok/s), 48 generated in 1005 ms (47.8 tok/s), drafts accepted 27 of 33, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 146.7 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 172.5 ms, head back 172.5 ms, 172.5 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5126 ms (801.6 tok/s), 48 generated in 944 ms (50.8 tok/s), drafts accepted 29 of 37, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 149.7 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 177.7 ms, head back 177.6 ms, 177.7 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8476 ms (942.2 tok/s), 48 generated in 867 ms (55.4 tok/s), drafts accepted 28 of 30, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 147.4 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 172.0 ms, head back 171.9 ms, 172.0 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2391 ms (654.7 tok/s), 48 generated in 929 ms (51.7 tok/s), drafts accepted 28 of 32, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 147.5 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 177.4 ms, head back 177.4 ms, 177.4 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 5052 ms (810.5 tok/s), 48 generated in 897 ms (53.5 tok/s), drafts accepted 28 of 31, 6 checkpoints
+2026-11-17 01:39:18 E a6 strata serve: --prefill-head-alias: output head restored in 218.2 ms before decode (at its reserved address)
+2026-11-17 01:39:18 E a6 strata serve: prompt tail: refill 248.4 ms, head back 248.3 ms, 248.4 ms in all (beside)
+2026-11-17 01:39:18 E a6 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8845 ms (911.2 tok/s), 48 generated in 1016 ms (47.3 tok/s), drafts accepted 27 of 34, 6 checkpoints
+2026-11-17 01:39:19 LANE free: tabs none, conns 0
+2026-11-17 01:40:02 r7 up (n11): ARM UP r7 01:40:02 after 30 s
+2026-11-17 01:40:24 T {"label": "r7", "turn": 0, "ms": 20665.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:40:27 T {"label": "r7", "turn": 1, "ms": 3368.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:40:33 T {"label": "r7", "turn": 2, "ms": 5855.6, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:40:42 T {"label": "r7", "turn": 3, "ms": 9194.2, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:40:46 T {"label": "r7", "turn": 4, "ms": 3521.9, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:40:52 T {"label": "r7", "turn": 5, "ms": 6020.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:01 T {"label": "r7", "turn": 6, "ms": 9687.4, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:05 T {"label": "r7", "turn": 7, "ms": 3553.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:11 T {"label": "r7", "turn": 8, "ms": 6035.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:21 T {"label": "r7", "turn": 9, "ms": 9703.3, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:24 T {"label": "r7", "turn": 10, "ms": 3444.1, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:30 T {"label": "r7", "turn": 11, "ms": 5950.0, "in": 1, "out": 48, "stop": "max_tokens"}
+2026-11-17 01:41:39 T {"label": "r7", "turn": 12, "ms": 9458.9, "in": 1, "out": 38, "stop": "end_turn"}
+2026-11-17 01:41:40 E r7 [strata] 2026-11-17 01:39:38 engine started: <path> --serve --pack <path> --native <path> --expert-profile
+2026-11-17 01:41:40 E r7 strata generate: --draft dflash2: windows capped at 6 tokens (the width measured best on this card; --draft-cap N changes it)
+2026-11-17 01:41:40 E r7 strata generate: --draft dflash2: on a 12 GB NVIDIA card the MTP drafter was faster in most measurements (code prompts at a window of 6 gained 3%); continuing as asked
+2026-11-17 01:41:40 E r7 strata generate: expert cache auto: 2.13 GiB free, 1095 MiB reserved (+112 MiB for the draft head) -> 469 slots
+2026-11-17 01:41:40 E r7 strata generate: expert cache 590 slots, 0.95 GiB of VRAM; policy is
+2026-11-17 01:41:40 E r7 strata serve: VRAM free after the expert cache: 1208 MiB
+2026-11-17 01:41:40 E r7 strata serve: prompt chunk head alias: 2048 tokens with 970 MiB borrowed and 1208 MiB free
+2026-11-17 01:41:40 E r7 strata serve: the prompt path borrows 589 CUDA0 cache slots (0.95 GiB)
+2026-11-17 01:41:40 E r7 strata serve: VRAM free with the prompt layout: 1208 MiB
+2026-11-17 01:41:40 E r7 strata serve: VRAM free before the drafter's graphs and prompt staging: 388 MiB
+2026-11-17 01:41:40 E r7 strata serve: DFlash2 drafter on (<path>, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+2026-11-17 01:41:40 E r7 strata serve: foresight ring: 64 slots of 2.08 MiB on one card (132 MiB), the router look-ahead only (2 layers ahead), unlimited copies per pool call, reuse after 2 pool calls, 2 copies in flight
+2026-11-17 01:41:40 E r7 strata serve: 152 MiB of VRAM free with everything loaded - LOW: requests may stall; add --vram-reserve-mib 1455 to the config's args (or lower --max-context)
+2026-11-17 01:41:40 E r7 strata serve: WARNING: only 152 MiB of VRAM free at the start of this request (below 512 MiB): when the card is this full the driver can page GPU memory to system RAM, decode falls to a few tok/s and a window may never finish (#2065). Add --vram-reserve-mib 14
+2026-11-17 01:41:40 E r7 strata serve: M1 request 1: 152 MiB of VRAM free at its start
+2026-11-17 01:41:40 E r7 strata serve: M1 request 1: 152 MiB of VRAM free with the prompt layout
+2026-11-17 01:41:40 E r7 strata serve: M1 request 1: 634 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 98.2 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: M1 request 1: 136 MiB of VRAM free with the head back
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 123.9 ms, 195.5 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 1-token window (136 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 3-token window (130 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 2-token window (124 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 6-token window (120 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 4-token window (112 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata verify: capturing the 5-token window (108 MiB of VRAM free)
+2026-11-17 01:41:40 E r7 strata serve: prompt 20934 tokens = 0 reused + 20934 read in 19343 ms (1082.3 tok/s), 48 generated in 1211 ms (39.7 tok/s), drafts accepted 24 of 33, 2 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: M1 request 2: 102 MiB of VRAM free at its start
+2026-11-17 01:41:40 E r7 strata serve: M1 request 2: 80 MiB of VRAM free with the prompt layout
+2026-11-17 01:41:40 E r7 strata serve: M1 request 2: 600 MiB of VRAM free after the prompt layout's release
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 89.9 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: M1 request 2: 102 MiB of VRAM free with the head back
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.7 ms, head back 112.6 ms, 184.2 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 22571 tokens = 20929 reused + 1642 read in 2444 ms (671.8 tok/s), 48 generated in 906 ms (53.0 tok/s), drafts accepted 28 of 31, 3 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 89.9 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 112.6 ms, 184.2 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 26591 tokens = 22566 reused + 4025 read in 4685 ms (859.2 tok/s), 48 generated in 1153 ms (41.6 tok/s), drafts accepted 24 of 26, 4 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 98.1 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 123.6 ms, 195.2 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 34577 tokens = 26586 reused + 7991 read in 8239 ms (969.9 tok/s), 48 generated in 931 ms (51.6 tok/s), drafts accepted 25 of 26, 5 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 89.1 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 111.3 ms, 183.0 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 36136 tokens = 34572 reused + 1564 read in 2343 ms (667.4 tok/s), 48 generated in 1162 ms (41.3 tok/s), drafts accepted 19 of 25, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 158.2 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 189.5 ms, 261.1 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 40123 tokens = 36131 reused + 3992 read in 4797 ms (832.2 tok/s), 48 generated in 1199 ms (40.0 tok/s), drafts accepted 24 of 26, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 157.0 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 186.0 ms, 257.7 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 48212 tokens = 40118 reused + 8094 read in 8592 ms (942.0 tok/s), 48 generated in 1061 ms (45.2 tok/s), drafts accepted 24 of 24, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 90.1 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 112.4 ms, 184.0 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 49831 tokens = 48207 reused + 1624 read in 2465 ms (658.9 tok/s), 48 generated in 1068 ms (44.9 tok/s), drafts accepted 27 of 38, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 89.4 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 113.0 ms, 184.6 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 53935 tokens = 49826 reused + 4109 read in 5112 ms (803.8 tok/s), 48 generated in 898 ms (53.4 tok/s), drafts accepted 29 of 32, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 120.0 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.7 ms, head back 153.6 ms, 225.3 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 61916 tokens = 53930 reused + 7986 read in 8618 ms (926.7 tok/s), 48 generated in 1054 ms (45.5 tok/s), drafts accepted 27 of 32, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 94.8 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 72.0 ms, head back 124.3 ms, 196.3 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 63476 tokens = 61911 reused + 1565 read in 2438 ms (641.8 tok/s), 48 generated in 984 ms (48.8 tok/s), drafts accepted 27 of 30, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 90.5 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 114.2 ms, 185.8 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 67566 tokens = 63471 reused + 4095 read in 4962 ms (825.3 tok/s), 48 generated in 960 ms (50.0 tok/s), drafts accepted 28 of 33, 6 checkpoints
+2026-11-17 01:41:40 E r7 strata serve: --prefill-head-alias: output head restored in 92.3 ms before decode (at its reserved address)
+2026-11-17 01:41:40 E r7 strata serve: prompt tail: refill 71.6 ms, head back 122.6 ms, 194.2 ms in all (serial)
+2026-11-17 01:41:40 E r7 strata serve: prompt 75620 tokens = 67561 reused + 8059 read in 8689 ms (927.4 tok/s), 38 generated in 736 ms (51.6 tok/s), drafts accepted 21 of 23, 6 checkpoints
+2026-11-17 01:42:20 BACK: 01:40:02 GATE up r7 (n11): ARM UP r7 01:40:02 after 30 s | inhibitor active, acpi balanced pmf balanced gamezone balanced PPT 30/40/50 W, EPP balance_performance, CPU max 5134 MHz, fan target 0/0, GPU limit 80.00 W, fans 2293/2681 rpm|01:42:17 SERVE health 200, exe <path>, config serve-newform.json, profile acpi balanced pmf balanced gamezone balanced PPT 30/40/50 W, EPP balance_performance, CPU max 5134 MHz, fan target 0/0, GPU limit 80.00 W, fans 2521/2909 rpm
+2026-11-17 01:42:20 BENCH-DONE t1r ok

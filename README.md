@@ -6,7 +6,26 @@
 </p>
 
 <h3 align="center">Run powerful AI on your own computer.</h3>
-<p align="center"><sub><b>This tree is a float-tier fork.</b> Upstream: <a href="https://github.com/Niko1221/Strata">Niko1221/Strata</a>. What it adds: <a href="FORK.md">FORK.md</a>. Its build steps: <a href="docs/BUILD-FORK.md">docs/BUILD-FORK.md</a>.</sub></p>
+<p align="center"><sub><b>This is Strata Scoria, a fork of <a href="https://github.com/Niko1221/Strata">Niko1221/Strata</a> v0.2.23. Not an official Strata release.</b></sub></p>
+
+> **Scoria: a lighter, faster Strata. Big MoE models on 8-16 GB cards with a float tier of experts; every speed gain measured.**
+>
+> Scoria adds a float tier of MoE experts (a fixed base set a layer plus extras swapped in by demand),
+> memory work for 8 and 16 GB cards and serve fixes. It is for running a big MoE model such as Qwen3.8-Flash-Next on
+> a consumer card with 8-16 GB of VRAM, on Linux. Every fork change is opt-in: with no fork knob set the engine
+> behaves as upstream v0.2.23.
+>
+> - The float tier runs the full 512-expert model (75.8-83.6 GB on disk) on a box with 32 GB of RAM: a base of 256
+>   experts a layer stays resident, a few more slots a layer follow the conversation from the SSD. The slot count
+>   (`--float-extras N`, ~94 MiB a slot at UD-IQ3_XXS) fits the resident set to the RAM of the box.
+>   [FORK.md](FORK.md#the-float-tier-the-full-model-on-a-32-gb-ram-box).
+> - Tested: Radeon RX 7800 XT 16 GB (ROCm HIP) and GeForce RTX 5060 Laptop GPU 8 GB (CUDA 13).
+> - Measured gains, each with its pairs, 95 % interval and proof directory: [FORK.md](FORK.md#measured-on-the-test-boxes).
+>   Changes that measured neutral or worse are listed as such.
+> - Build from source (the install lines below install upstream binaries): [docs/BUILD-FORK.md](docs/BUILD-FORK.md);
+>   install, configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
+> - Support the fork: [FORK.md](FORK.md#support-the-fork). The rest of this README is upstream's.
+
 
 <p align="center">Chat, code and work with images, locally.</p>
 

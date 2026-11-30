@@ -1,5 +1,13 @@
 # Security
 
+## This fork (Strata Scoria)
+
+A vulnerability in code that only this fork has goes to this repository's private vulnerability reporting: its
+**Security** tab, **Report a vulnerability**
+([direct link](https://github.com/dzubakin/strata-scoria/security/advisories/new)). Fork-only code is the float
+tier, `terminal/serve/main_first.py` and the other changes listed in [FORK.md](../FORK.md). Anything that also
+happens on stock Strata goes to upstream, as the section below says.
+
 ## Reporting a vulnerability
 
 Please report anything that should not be public until it is fixed **privately**, through GitHub's private

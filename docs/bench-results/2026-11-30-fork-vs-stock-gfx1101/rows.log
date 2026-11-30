@@ -1,0 +1,94 @@
+14:58:40 warmup START form prefill load 5.38 14.29 11.26 tokens | disk STRATA_CONV_DISK_DIR=<path>
+14:59:33 warmup ARM UP warmup 14:59:33: engine pid exe <path>/strata knobs none pcie-frac 0.75 drop-in yes float-extras 22 mask boot-sc256-n22.mask server <path>/server.py; tokens STRATA_CONV_DISK_DIR=<path>
+15:00:28 warmup form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 54.0 s [90K 1]
+15:00:34 warmup form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 2]
+15:00:41 warmup form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 5.9 s [90K 3]
+15:00:43 warmup ROW form prefill 90K prefill 1907.2 tok/s decode 56.6 tok/s / 63.4 tok/s / 68.4 tok/s | VmHWM: 27.0 GiB, VmRSS: 26.5 GiB, available 3232 MiB | wall 123 s | requests 4 | drafts 688/1200
+15:00:43 warmup IO120 answer 1 (prefill + decode) read 4521 MiB, majflt 36, landed 605, swap pages 1 | answers 2-3 (decode) read 1011 MiB, majflt 0, landed 401, swap pages 2 | available min 3163 MiB, after answer 1 3253 MiB | VRAM used max answer 1 15680 MiB, answers 2-3 15686 MiB
+15:00:43 rf90-01 START form prefill load 6.38 11.55 10.62 tokens | disk STRATA_CONV_DISK_DIR=<path>
+15:01:36 rf90-01 ARM UP rf90-01 15:01:36: engine pid exe <path>/strata knobs none pcie-frac 0.75 drop-in yes float-extras 22 mask boot-sc256-n22.mask server <path>/server.py; tokens STRATA_CONV_DISK_DIR=<path>
+15:02:31 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 54.2 s [90K 1]
+15:02:38 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.4 s [90K 2]
+15:02:44 rf90-01 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 6.5 s [90K 3]
+15:02:46 rf90-01 ROW form prefill 90K prefill 1873.4 tok/s decode 63.2 tok/s / 63.1 tok/s / 62.4 tok/s | VmHWM: 27.0 GiB, VmRSS: 26.5 GiB, available 3237 MiB | wall 123 s | requests 4 | drafts 699/1200
+15:02:46 rf90-01 IO120 answer 1 (prefill + decode) read 4444 MiB, majflt 33, landed 573, swap pages 1 | answers 2-3 (decode) read 981 MiB, majflt 0, landed 390, swap pages 0 | available min 3195 MiB, after answer 1 3231 MiB | VRAM used max answer 1 15681 MiB, answers 2-3 15687 MiB
+15:02:46 rf90-01 FORM exe <path>/strata float-extras 22 cut 0.5
+15:02:46 st_90-1 START form prefill load 8.08 10.19 10.21 tokens base=<path>/base-st.json srv=<path>/server.py add=--resident-budget-gib:15 | disk STRATA_CONV_DISK_DIR=<path>
+15:03:35 st_90-1 ARM UP st_90-1 15:03:35: engine pid exe <path>/strata knobs none pcie-frac 0.75 drop-in yes float-extras none mask none server <path>/server.py; tokens base=<path>/base-st.json srv=<path>/server.py add=--resident-budget-gib:15 STRATA_CONV_DISK_DIR=<path>
+15:10:16 st_90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 395.9 s [90K 1]
+15:10:43 st_90-1 form prefill PROBE 89542 prompt tokens, 400 output tokens; answer in 26.7 s [90K 2]
+15:12:00 END ARM RESTORED 15:12:00: engine pid exe <path>/strata knobs none pcie-frac 0.75 drop-in no float-extras 22 mask boot-sc256-n22.mask server <path>/server.py; model qwen3.8-flash-next-strata-float | health {"status": "ok", "max_context": 262144, "model": "qwen3.8-flash-next-strata-scoria", "family": null, "images": false, "api_key": true, "image_generation": false,
+--- stock engine log, run 1: automatic RAM copy, RAM guard swap limit 512 MiB (selected lines)
+[strata] 2026-11-30 14:35:51 engine started: <path>/strata --serve --pack <path>/qwen38-base-ud-iq3_xxs --native <path>/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf --expert-profile <path>/expert-profile-full512-train.bin --expert-cache auto --prefill auto --max-context 262144 --kv int8 --vram-reserve-mib 833 --conversation-cache-mib 0 --conversation-cache-slots 1 --conversation-cache-min-free-mib 1024 --pcie-frac 0.75 --adapt-every 1 --adapt-swaps 320 --adapt-decay 0.97 --kv-resident 32768 --conversation-cache-min-tokens 4096 --spec 5 --draft dflash2 --draft-model <path>/qwen3.8-flash-next-dflash2.q4_0.pack --draft-fallback none --mtp-draft-vocab <path>/draft_vocab.bin --draft-conf 0.5
+strata generate: the file tier reads through the file cache (25.6 GiB available, 21.6 GiB of it still to be taken by the RAM copy, 25.3 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 12% of the read set, direct reads 1.42 GB/s, cached-path reads 0.57 GB/s (2.47x): the file cache stays)
+strata: the automatic RAM copy of 21.58 GiB does not fit the available RAM (24.87 GiB minus 4 GiB headroom and a 0.25 GiB margin); using 20.62 GiB
+FileExpertSource: copied cache complement through layer 8/48 (4.29 GiB, 5 s)
+FileExpertSource: copied cache complement through layer 16/48 (7.18 GiB, 7 s)
+FileExpertSource: copied cache complement through layer 24/48 (11.43 GiB, 18 s)
+FileExpertSource: copied cache complement through layer 32/48 (15.44 GiB, 22 s)
+FileExpertSource: copied cache complement through layer 40/48 (18.35 GiB, 26 s)
+--- stock engine log, run 2: automatic RAM copy, RAM guard swap limit 4096 MiB (selected lines)
+[strata] 2026-11-30 14:42:38 engine started: <path>/strata --serve --pack <path>/qwen38-base-ud-iq3_xxs --native <path>/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf --expert-profile <path>/expert-profile-full512-train.bin --expert-cache auto --prefill auto --max-context 262144 --kv int8 --vram-reserve-mib 833 --conversation-cache-mib 0 --conversation-cache-slots 1 --conversation-cache-min-free-mib 1024 --pcie-frac 0.75 --adapt-every 1 --adapt-swaps 320 --adapt-decay 0.97 --kv-resident 32768 --conversation-cache-min-tokens 4096 --spec 5 --draft dflash2 --draft-model <path>/qwen3.8-flash-next-dflash2.q4_0.pack --draft-fallback none --mtp-draft-vocab <path>/draft_vocab.bin --draft-conf 0.5
+strata generate: the file tier reads through the file cache (25.6 GiB available, 21.6 GiB of it still to be taken by the RAM copy, 25.2 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 12% of the read set, direct reads 1.45 GB/s, cached-path reads 0.58 GB/s (2.49x): the file cache stays)
+strata: the automatic RAM copy of 21.61 GiB does not fit the available RAM (24.95 GiB minus 4 GiB headroom and a 0.25 GiB margin); using 20.70 GiB
+FileExpertSource: copied cache complement through layer 8/48 (4.48 GiB, 5 s)
+FileExpertSource: copied cache complement through layer 16/48 (7.23 GiB, 7 s)
+FileExpertSource: copied cache complement through layer 24/48 (11.18 GiB, 17 s)
+FileExpertSource: copied cache complement through layer 32/48 (15.23 GiB, 22 s)
+FileExpertSource: copied cache complement through layer 40/48 (17.85 GiB, 25 s)
+--- stock engine log, run 3: --resident-budget-gib 17, RAM guard swap limit 2048 MiB (selected lines)
+[strata] 2026-11-30 14:49:53 engine started: <path>/strata --serve --pack <path>/qwen38-base-ud-iq3_xxs --native <path>/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf --expert-profile <path>/expert-profile-full512-train.bin --expert-cache auto --prefill auto --max-context 262144 --kv int8 --vram-reserve-mib 833 --conversation-cache-mib 0 --conversation-cache-slots 1 --conversation-cache-min-free-mib 1024 --pcie-frac 0.75 --adapt-every 1 --adapt-swaps 320 --adapt-decay 0.97 --kv-resident 32768 --conversation-cache-min-tokens 4096 --resident-budget-gib 17 --spec 5 --draft dflash2 --draft-model <path>/qwen3.8-flash-next-dflash2.q4_0.pack --draft-fallback none --mtp-draft-vocab <path>/draft_vocab.bin --draft-conf 0.5
+strata generate: the file tier reads through the file cache (25.4 GiB available, 17.0 GiB of it still to be taken by the RAM copy, 29.8 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 25% of the read set, direct reads 1.41 GB/s, cached-path reads 0.58 GB/s (2.42x): the file cache stays)
+FileExpertSource: copied cache complement through layer 8/48 (3.93 GiB, 4 s)
+FileExpertSource: copied cache complement through layer 16/48 (6.22 GiB, 7 s)
+FileExpertSource: copied cache complement through layer 24/48 (9.73 GiB, 12 s)
+FileExpertSource: copied cache complement through layer 32/48 (12.93 GiB, 19 s)
+FileExpertSource: copied cache complement through layer 40/48 (15.34 GiB, 22 s)
+FileExpertSource: copied cache complement through layer 48/48 (17.00 GiB, 23 s)
+strata generate: WARNING: a prompt chunk of 8192 tokens lends 1725 cache slots to the prompt path, but only 0 of their experts fit in RAM: the others are read from the SSD on every chunk, and prompts can read ~3x slower than with --prefill auto (#669). A larger --resident-budget-gib (the lend region comes after the ranked experts), or a smaller --prefill, keeps them all in RAM
+strata generate: the file tier reads through the file cache (re-checked with the RAM copy built (17.00 GiB): 7.6 GiB available, 0.0 GiB of it still to be taken by the RAM copy, 29.8 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 22% of the read set, direct reads 1.41 GB/s, cached-path reads 0.58 GB/s (2.42x): the file cache stays)
+strata: prefill plan: chunk 8192, ring 96 kept: file set 25.4 GiB does not fit the page cache 6.5 GiB -> about 109.1 GB read from the drive per 32768-token prompt (4 chunks); no option does better (the set cannot fit: fewest passes win)
+strata: prefill plan inputs: 46.8 GiB experts, 8.1 GiB in the GPU caches, 17.0 GiB RAM copy (0 lend slots kept), file tier 21.8 GiB; 6.5 GiB available for the page cache; PCIe 12.0 GB/s; drive 2.50 GB/s (nvme0n1 is NVMe); a 32768-token prompt
+strata serve: prompt chunk auto: 8192 tokens, a 96-slot ring
+strata serve: 1002 MiB of VRAM free with everything loaded
+strata verify: capturing the 1-token window (1002 MiB of VRAM free)
+strata verify: capturing the 2-token window (962 MiB of VRAM free)
+strata verify: capturing the 3-token window (960 MiB of VRAM free)
+strata verify: capturing the 4-token window (958 MiB of VRAM free)
+strata verify: capturing the 5-token window (956 MiB of VRAM free)
+strata verify: capturing the 6-token window (954 MiB of VRAM free)
+strata verify: capturing the 7-token window (952 MiB of VRAM free)
+strata serve: prompt 26 tokens = 0 reused + 26 read in 2193 ms (11.9 tok/s), 16 generated in 3413 ms (4.7 tok/s), drafts accepted 12 of 12, 1 checkpoints
+strata serve: decode expert cache hit rate: 69.4% (4180 hits / 6024 lookups)
+strata serve: file tier I/O this request: the OS read 36931.4 MB from storage (8675 major faults) for 12282.9 MB of expert reads; page cache held 25929.3 MB at the read, not 4606.5 MB; io prefetch: 227 read ahead (3465.9 MB by pread), 91 used, 136 unused, 97 skipped (cached), 0 dropped; decode waited 5946.7 ms in 6876 fetches; decode gate: cache room 0.15 of the experts, read-ahead used 22%, page cache held 36% of the decode's reads (EWMA), closed, closed in 14 windows so far, 1 flips; read ahead 466.5 MB, 186.7 MB of it used; 0 late, 0 not admitted (confidence), 0 (budget 0 MB/window)
+--- stock engine log, run 4: --resident-budget-gib 15, RAM guard swap limit 6144 MiB (selected lines)
+[strata] 2026-11-30 15:02:51 engine started: <path>/strata --serve --pack <path>/qwen38-base-ud-iq3_xxs --native <path>/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf --expert-profile <path>/expert-profile-full512-train.bin --expert-cache auto --prefill auto --max-context 262144 --kv int8 --vram-reserve-mib 833 --conversation-cache-mib 0 --conversation-cache-slots 1 --conversation-cache-min-free-mib 1024 --pcie-frac 0.75 --adapt-every 1 --adapt-swaps 320 --adapt-decay 0.97 --kv-resident 32768 --conversation-cache-min-tokens 4096 --resident-budget-gib 15 --spec 5 --draft dflash2 --draft-model <path>/qwen3.8-flash-next-dflash2.q4_0.pack --draft-fallback none --mtp-draft-vocab <path>/draft_vocab.bin --draft-conf 0.5
+strata generate: the file tier reads through the file cache (25.3 GiB available, 15.0 GiB of it still to be taken by the RAM copy, 31.8 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 29% of the read set, direct reads 1.38 GB/s, cached-path reads 0.59 GB/s (2.34x): the file cache stays)
+FileExpertSource: copied cache complement through layer 8/48 (3.61 GiB, 4 s)
+FileExpertSource: copied cache complement through layer 16/48 (5.74 GiB, 6 s)
+FileExpertSource: copied cache complement through layer 24/48 (8.32 GiB, 9 s)
+FileExpertSource: copied cache complement through layer 32/48 (10.97 GiB, 15 s)
+FileExpertSource: copied cache complement through layer 40/48 (13.58 GiB, 19 s)
+FileExpertSource: copied cache complement through layer 48/48 (15.00 GiB, 20 s)
+strata generate: WARNING: a prompt chunk of 8192 tokens lends 1725 cache slots to the prompt path, but only 0 of their experts fit in RAM: the others are read from the SSD on every chunk, and prompts can read ~3x slower than with --prefill auto (#669). A larger --resident-budget-gib (the lend region comes after the ranked experts), or a smaller --prefill, keeps them all in RAM
+strata generate: the file tier reads through the file cache (re-checked with the RAM copy built (15.00 GiB): 9.7 GiB available, 0.0 GiB of it still to be taken by the RAM copy, 31.8 GiB of experts read from the files: the file cache can keep the ones that come back; the cache holds 27% of the read set, direct reads 1.38 GB/s, cached-path reads 0.59 GB/s (2.34x): the file cache stays)
+strata: prefill plan: chunk 8192, ring 96 kept: file set 27.4 GiB does not fit the page cache 8.5 GiB -> about 117.6 GB read from the drive per 32768-token prompt (4 chunks); no option does better (the set cannot fit: fewest passes win)
+strata: prefill plan inputs: 46.8 GiB experts, 8.1 GiB in the GPU caches, 15.0 GiB RAM copy (0 lend slots kept), file tier 23.8 GiB; 8.5 GiB available for the page cache; PCIe 12.0 GB/s; drive 2.50 GB/s (nvme0n1 is NVMe); a 32768-token prompt
+strata serve: prompt chunk auto: 8192 tokens, a 96-slot ring
+strata serve: 1002 MiB of VRAM free with everything loaded
+strata verify: capturing the 1-token window (1002 MiB of VRAM free)
+strata verify: capturing the 2-token window (962 MiB of VRAM free)
+strata verify: capturing the 3-token window (960 MiB of VRAM free)
+strata verify: capturing the 4-token window (958 MiB of VRAM free)
+strata verify: capturing the 5-token window (956 MiB of VRAM free)
+strata verify: capturing the 6-token window (954 MiB of VRAM free)
+strata verify: capturing the 7-token window (952 MiB of VRAM free)
+strata serve: prompt 26 tokens = 0 reused + 26 read in 2328 ms (11.2 tok/s), 16 generated in 2055 ms (7.8 tok/s), drafts accepted 12 of 12, 1 checkpoints
+strata serve: decode expert cache hit rate: 69.3% (4183 hits / 6034 lookups)
+strata serve: file tier I/O this request: the OS read 34645.7 MB from storage (9695 major faults) for 13084.9 MB of expert reads; page cache held 24697.9 MB at the read, not 4492.5 MB; io prefetch: 247 read ahead (3107.3 MB by pread), 92 used, 155 unused, 110 skipped (cached), 0 dropped; decode waited 6190.6 ms in 7150 fetches; decode gate: cache room 0.19 of the experts, read-ahead used 22%, page cache held 43% of the decode's reads (EWMA), closed, closed in 14 windows so far, 1 flips; read ahead 508.1 MB, 189.6 MB of it used; 0 late, 0 not admitted (confidence), 0 (budget 0 MB/window)
+strata serve: prompt 89542 tokens = 0 reused + 89542 read in 360853 ms (248.1 tok/s), 400 generated in 34969 ms (11.4 tok/s), drafts accepted 225 of 384, 5 checkpoints
+strata serve: decode expert cache hit rate: 86.0% (201144 hits / 233955 lookups)
+strata serve: file tier I/O this request: the OS read 313977.8 MB from storage (42772 major faults) for 334524.5 MB of expert reads; page cache held 30297.2 MB at the read, not 304227.3 MB; io prefetch: 0 read ahead (309769.4 MB by pread), 0 used, 0 unused, 0 skipped (cached), 0 dropped; decode waited 20042.4 ms in 10961 fetches; decode gate: cache room 0.18 of the experts, read-ahead used 22%, page cache held 69% of the decode's reads (EWMA), closed, closed in 190 windows so far, 1 flips; read ahead 0.0 MB, 0.0 MB of it used; 0 late, 0 not admitted (confidence), 0 (budget 0 MB/window)
+strata serve: prompt 89542 tokens = 89535 reused + 7 read in 394 ms (17.8 tok/s), 400 generated in 26307 ms (15.2 tok/s), drafts accepted 241 of 374, 5 checkpoints
+strata serve: decode expert cache hit rate: 87.5% (197055 hits / 225179 lookups)
+strata serve: file tier I/O this request: the OS read 7545.4 MB from storage (38134 major faults) for 13532.6 MB of expert reads; page cache held 9768.7 MB at the read, not 3763.9 MB; io prefetch: 0 read ahead (724.0 MB by pread), 0 used, 0 unused, 0 skipped (cached), 0 dropped; decode waited 10927.2 ms in 7987 fetches; decode gate: cache room 0.17 of the experts, read-ahead used 22%, page cache held 74% of the decode's reads (EWMA), closed, closed in 350 windows so far, 1 flips; read ahead 0.0 MB, 0.0 MB of it used; 0 late, 0 not admitted (confidence), 0 (budget 0 MB/window)

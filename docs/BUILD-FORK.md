@@ -1,4 +1,4 @@
-# Build and run the float-tier fork
+# Build and run Strata Scoria
 
 These steps add to the upstream guides: [SOURCE_INSTALL.md](SOURCE_INSTALL.md) and [AMD_HIP.md](AMD_HIP.md). Read
 [FORK.md](../FORK.md) first for what the fork changes.
@@ -8,7 +8,7 @@ These steps add to the upstream guides: [SOURCE_INSTALL.md](SOURCE_INSTALL.md) a
 ```sh
 git clone <this fork's URL> strata-fork
 cd strata-fork
-git checkout sync/v0.2.23-rc
+git checkout main
 ```
 
 ## 2. Build the engine
@@ -72,7 +72,7 @@ Each line names a layer and the expert ids (0-511) that the layer may route to. 
 512 experts.
 
 - The base mask (`STRATA_FLOAT_BASE`): the experts that never leave. We use 256 a layer. Fewer than 256 failed our
-  task tests.
+  task tests (not measured in a proof record).
 - The boot mask (`STRATA_EXPERT_MASK`): the base plus the first `N` extras of each layer, where `N` is the
   `--float-extras` value. The float tier swaps the extras from there.
 
@@ -118,33 +118,9 @@ substitutes. A language table brings them back. To build one:
 
 ## 6. Configure the server
 
-Add the knobs to the run config (the JSON that `serve/server.py --config` reads). An example for a 16 GB card with
-32 GB RAM; replace the paths:
-
-```json
-{
-  "exe": "build-hip/strata",
-  "args": ["--pack", "/path/to/pack", "--native", "/path/to/model-00001-of-00003.gguf",
-           "--expert-cache", "auto", "--spec", "5", "--draft", "dflash2", "--kv", "int8",
-           "--kv-resident", "32768", "--max-context", "262144", "--float-extras", "55"],
-  "env": {
-    "STRATA_EXPERT_MASK": "/path/to/boot-256-n55.mask",
-    "STRATA_FLOAT_BASE": "/path/to/base-256.mask",
-    "STRATA_FLOAT_BURST": "0.06,4,32,2,16",
-    "STRATA_FLOAT_BURST_GUARD": "1",
-    "STRATA_FS_RING": "64",
-    "STRATA_FS_RING_AHEAD": "2",
-    "STRATA_KV_HOST_LAZY": "1",
-    "STRATA_KV_HOST_SHRINK": "1",
-    "STRATA_EOS_MIN": "0.9,8",
-    "STRATA_SERVE_CJK_BAN": "1",
-    "STRATA_TRACE_FLOAT": "1"
-  }
-}
-```
-
-An 8 GB card adds `--prefill-head-alias` and `--short-read 32`, takes fewer extras (44) and sets the ring's
-`STRATA_LOOKAHEAD_K=6` and `STRATA_FS_RING_INFLIGHT=2` with `--vram-reserve-mib 1095`.
+Add the knobs to the run config (the JSON that `serve/server.py --config` reads). Start from the reference
+configurations of the two test boxes, a 16 GB HIP desktop and an 8 GB CUDA laptop:
+[FORK-GUIDE.md §4](FORK-GUIDE.md#4-the-reference-configurations). Replace the paths, then change one knob at a time.
 
 Start the server as upstream does: `.venv/bin/python serve/server.py --engine strata --config <file> --port 8080`.
 
