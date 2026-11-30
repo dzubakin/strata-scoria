@@ -1,30 +1,157 @@
+<h1 align="center">Strata Scoria</h1>
+
+<p align="center"><b>The full 512-expert Qwen3.8-Flash-Next on a 16 GB or 8 GB graphics card and a 32-48 GB box.</b><br>
+A float tier of MoE experts follows the conversation; every speed gain is measured with pairs and a 95 % interval.</p>
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="app/host/public/brand/strata-lockup-dark.svg">
-    <img src="app/host/public/brand/strata-lockup-light.svg" alt="Strata" width="340">
-  </picture>
+  <a href="https://github.com/dzubakin/strata-scoria/releases"><img src="https://img.shields.io/github/v/release/dzubakin/strata-scoria?include_prereleases&label=release&color=orange" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-Linux-informational" alt="Platform: Linux">
+  <img src="https://img.shields.io/badge/GPU-ROCm%20HIP%20%7C%20CUDA-informational" alt="GPU: ROCm HIP or CUDA">
+  <a href="https://github.com/Niko1221/Strata"><img src="https://img.shields.io/badge/fork%20of-Niko1221%2FStrata%20v0.2.23-lightgrey" alt="Fork of Niko1221/Strata v0.2.23"></a>
 </p>
 
-<h3 align="center">Run powerful AI on your own computer.</h3>
-<p align="center"><sub><b>This is Strata Scoria, a fork of <a href="https://github.com/Niko1221/Strata">Niko1221/Strata</a> v0.2.23. Not an official Strata release.</b></sub></p>
+<p align="center">
+  <a href="#the-float-tier">Float tier</a> · <a href="#measured-against-stock-strata">Measured</a> ·
+  <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
+  <a href="#tested-hardware">Hardware</a> · <a href="#credits-and-support">Credits</a>
+</p>
 
-> **Scoria: a lighter, faster Strata. Big MoE models on 8-16 GB cards with a float tier of experts; every speed gain measured.**
->
-> Scoria adds a float tier of MoE experts (a fixed base set a layer plus extras swapped in by demand),
-> memory work for 8 and 16 GB cards and serve fixes. It is for running a big MoE model such as Qwen3.8-Flash-Next on
-> a consumer card with 8-16 GB of VRAM, on Linux. Every fork change is opt-in: with no fork knob set the engine
-> behaves as upstream v0.2.23.
->
-> - The float tier runs the full 512-expert model (75.8-83.6 GB on disk) on a box with 32 GB of RAM: a base of 256
->   experts a layer stays resident, a few more slots a layer follow the conversation from the SSD. The slot count
->   (`--float-extras N`, ~94 MiB a slot at UD-IQ3_XXS) fits the resident set to the RAM of the box.
->   [FORK.md](FORK.md#the-float-tier-the-full-model-on-a-32-gb-ram-box).
-> - Tested: Radeon RX 7800 XT 16 GB (ROCm HIP) and GeForce RTX 5060 Laptop GPU 8 GB (CUDA 13).
-> - Measured gains, each with its pairs, 95 % interval and proof directory: [FORK.md](FORK.md#measured-on-the-test-boxes).
->   Changes that measured neutral or worse are listed as such.
-> - Build from source (the install lines below install upstream binaries): [docs/BUILD-FORK.md](docs/BUILD-FORK.md);
->   install, configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
-> - Support the fork: [FORK.md](FORK.md#support-the-fork). The rest of this README is upstream's.
+Strata Scoria is a fork of [Strata](https://github.com/Niko1221/Strata), a local LLM engine, on its v0.2.23 release.
+It is for one setup: a big mixture-of-experts model such as Qwen3.8-Flash-Next on a consumer card with 8-16 GB of
+VRAM, on Linux. Every fork change is opt-in: with no fork knob set, the engine behaves as upstream v0.2.23. It is not
+an official Strata release.
+
+## The float tier
+
+Qwen3.8-Flash-Next has 512 experts a layer. Its GGUF is 83.6 GB at UD-IQ3_XXS and 75.8 GB at UD-IQ2_XS: more than
+the RAM of a 32 or 48 GB box. Stock Strata reads what does not fit from the SSD on every prompt. A pruned 256-expert
+pack fits, but its router never sees the other half of the model.
+
+The float tier keeps the full model and makes its resident part follow the text:
+
+- **Base.** A fixed set of experts a layer (`STRATA_FLOAT_BASE`, 256 on the test boxes) stays resident and never
+  leaves.
+- **Extras.** `--float-extras N` adds N slots a layer for the experts the conversation asks for: code, prose,
+  another language.
+- **Shadow router.** It scores all 512 experts on every token and sums their routing weight into a demand table.
+- **Swap rounds.** Every 16 tokens a round swaps the extras of least demand for the outside experts of most demand.
+  An I/O thread reads the new expert from the SSD into a free slot, and a later round makes it routable. Decode never
+  waits on a read.
+
+**One knob for any RAM size.** One slot a layer costs about 94 MiB at UD-IQ3_XXS (48 layers × 1.95 MiB an expert),
+so 22 extras are ~2.0 GiB and 44 are ~4.1 GiB. Pick N so the serving engine leaves a few GiB of RAM available. The two
+test boxes:
+
+| | Desktop | Laptop |
+| --- | --- | --- |
+| RAM | 32 GB | 48 GB |
+| Model on disk | UD-IQ3_XXS, 83.6 GB | UD-IQ2_XS, 75.8 GB |
+| Resident experts a layer | 256 + 22 of 512 | 256 + 44 of 512 |
+| Engine resident memory, serving | 25.2 GiB, 4.5 GiB of RAM left available | 26.0 GiB |
+
+**How often the resident set serves a pick.** A trace replay of the full UD-IQ2_XS routing on 20 prompts: the
+laptop's 256 + 44 form serves 0.854 of the routed picks warm (0.807 from a cold start), against 0.747 for the best
+fixed set of 256. It is a replay, not a bench: one model, one prompt set, no interval.
+
+The masks and the language tables that aim the extras before the prompt read come from a routing trace of your own
+workload: `tools/make_masks.py` ([docs/BUILD-FORK.md](docs/BUILD-FORK.md#5-make-the-expert-masks), step 5).
+More: [the float tier in FORK.md](FORK.md#the-float-tier-the-full-model-on-a-32-gb-ram-box) and
+[how it works](FORK.md#how-the-float-tier-works).
+
+## Measured against stock Strata
+
+The base of every row is unmodified stock Strata v0.2.23 on the same box, model and prompt (~90K tokens). The fork
+side is the box's served configuration: the float tier, the fork's memory knobs and the tuned upstream settings
+together. Each proof directory holds the rows, the scorer and the method.
+
+| Box and model | Stock v0.2.23 | Scoria | Gain | Proof |
+| --- | --- | --- | --- | --- |
+| RX 7800 XT 16 GB, 32 GB RAM, HIP; full 512-expert UD-IQ3_XXS | loads only with `--resident-budget-gib 15`, swaps 8.5 GiB by the third answer; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, no swap growth | prefill ≈ 7.6×, decode 4.1-5.5×; one pair, no interval: stock cannot finish a row | [fork-vs-stock-gfx1101](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md) |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | prefill ~4.4×, decode +19 % (stock −16.13 %, 95 % interval [−27.24, −5.01]); 3 pairs | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| RTX 5060 Laptop 8 GB; 256-expert coder (IQ1_M), `--float-extras 0` | decode 50.0-50.3 tok/s, prefill 566-573 tok/s | decode 57.0-59.0 tok/s, prefill 1126-1135 tok/s | decode ×1.15 (paired +11.7 %, [+1.9, +21.4]), prefill ×1.99; 3 runs an arm | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
+| RX 7800 XT 16 GB; 256-expert coder (IQ1_M), `--float-extras 0` | decode 62.9-66.0 tok/s, prefill 1949-1951 tok/s, 28.5 GiB peak RSS | decode 65.4-66.5 tok/s, prefill 1911-1927 tok/s, 24.9 GiB peak RSS | speed matches (decode +3.0 %, [−3.3, +9.3], not proven); 3.6 GiB less peak RSS | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
+
+The large gaps of the first two rows come from stock streaming the 512-expert model from the SSD; a 256-expert model
+fits in RAM, and there the fork's gain is the laptop's prompt read and the desktop's memory. Each kept change on its
+own, with its pairs and interval: [FORK.md](FORK.md#measured-on-the-test-boxes). Changes that measured neutral or
+worse are listed there as such.
+
+## Quick start
+
+Scoria ships as source: the release has no binaries. Build the engine for your card
+([docs/BUILD-FORK.md](docs/BUILD-FORK.md) has the details and the checks):
+
+```sh
+git clone https://github.com/dzubakin/strata-scoria.git
+cd strata-scoria
+
+# AMD (tested on gfx1101): put your card's architecture in CMAKE_HIP_ARCHITECTURES
+cmake -S . -B build-hip -DCMAKE_BUILD_TYPE=Release \
+  -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DCMAKE_HIP_ARCHITECTURES=gfx1101 \
+  -DSTRATA_MMQ=ON -DSTRATA_PREFILL_MMQ=ON
+cmake --build build-hip --target strata -j4
+
+# NVIDIA (tested on sm_120, CUDA 13): put your card's compute capability in CMAKE_CUDA_ARCHITECTURES
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=120-real -DSTRATA_MMQ=ON
+cmake --build build-cuda --target strata -j8
+```
+
+Then:
+
+1. Prepare the model with the upstream setup and point the run config's `exe` at your build
+   ([BUILD-FORK.md §4](docs/BUILD-FORK.md#4-prepare-the-model)).
+2. Build the expert masks from a routing trace of your workload ([§5](docs/BUILD-FORK.md#5-make-the-expert-masks)).
+3. Start with the float tier off, then turn it on and size `--float-extras` to your RAM
+   ([docs/FORK-GUIDE.md](docs/FORK-GUIDE.md); the reference configurations of both test boxes are in its §4).
+
+The download buttons and install lines in the upstream part of this page install upstream Strata, not Scoria.
+
+## What else the fork changes
+
+- **Memory and VRAM for 8 and 16 GB cards.** A lazy K/V host copy that gives its pages back to a shorter
+  conversation (RssAnon −2.12 GiB after a 200K → 20K turn, [proof](docs/bench-results/2026-11-16-kv-host-shrink/README.md));
+  a float arena that fits the room under a cgroup memory limit; `STRATA_VRAM_ONLY_MIB`, which keeps the hottest
+  cached experts in VRAM so the IQ3_XXS model fits a 16 GB card (no speed claim).
+- **Speed levers.** No RoPE table when the native rope computes the angles (laptop prefill +8.67 %,
+  [+4.11, +13.23]); the split GDN scan of the prompt read on a card under 48 SMs (laptop prefill +2.78 %); the draft
+  head loaded beside the expert refill (the prompt tail 7.60 % shorter). Each has its proof directory.
+- **Serve.** An end-token floor against early stops (`STRATA_EOS_MIN`), a script lock against words that mix two
+  scripts (parity and quality pass), a conversation disk tier, a CJK ban, a main-client-first hold and an eager
+  restart.
+- **Fixes.** Among them: `lm_run` takes the pack's expert count, `--prefill-head-alias` works with DFlash2 and
+  restores the output head, and the serve stop bound runs on every backend.
+
+Every change with its knob, its value on each test box and its proof: [FORK.md](FORK.md#what-the-fork-changes).
+
+## Tested hardware
+
+- Desktop: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
+- Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, 48 GB RAM, Linux.
+- Model: Qwen3.8-Flash-Next, 512 experts a layer. The expert mask code runs only for a 512-expert model.
+- Not tested: the SYCL and Metal builds, Windows.
+
+## Credits and support
+
+Strata is by Niko1221 and the Strata contributors; Scoria keeps its MIT license ([LICENSE](LICENSE)) and takes each
+upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
+
+- A bug in fork-only code (the float tier and the changes in [FORK.md](FORK.md)):
+  [this repository's issues](https://github.com/dzubakin/strata-scoria/issues). A bug that stock Strata shows too:
+  [upstream's issues](https://github.com/Niko1221/Strata/issues). A vulnerability: [SECURITY.md](.github/SECURITY.md).
+- Support the fork: [FORK.md](FORK.md#support-the-fork). Support upstream:
+  [GitHub Sponsors of Niko1221](https://github.com/sponsors/Niko1221).
+
+<br>
+
+---
+
+## Upstream Strata README
+
+> Everything below is the README of upstream Strata v0.2.23, kept as is so each upstream release merges cleanly. Its
+> download buttons and install lines install **upstream Strata binaries**, not Scoria; its sponsors and support links
+> are upstream's. To run Scoria, see [Quick start](#quick-start).
 
 
 <p align="center">Chat, code and work with images, locally.</p>
