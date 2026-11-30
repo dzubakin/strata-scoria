@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 167 folders and 3 loose files, 2317 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 168 folders and 3 loose files, 2322 files in all.
 
 
 ## 2026-09
@@ -185,6 +185,7 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-23-standard-rx-9070-xt-3900x-bbb73d60](2026-11-23-standard-rx-9070-xt-3900x-bbb73d60/) | Strata standard benchmark: AMD Radeon | 8 |
 | [2026-11-26-gdn-tc-any-sms-rtx5060](2026-11-26-gdn-tc-any-sms-rtx5060/) | Tensor-core split GDN scan on an RTX 5060 Laptop: prompt prefill +2.78 % at ~90K | 3 |
 | [2026-11-30-dflash2-tuned-pack-rtx5060](2026-11-30-dflash2-tuned-pack-rtx5060/) | The tuned DFlash2 drafter pack on an RTX 5060 Laptop: decode +2.76 % at ~90K | 3 |
+| [2026-11-30-float-tier-kept-mass](2026-11-30-float-tier-kept-mass/) | Float tier kept mass on an RTX 5060 Laptop: 0.902 at ~90K, 0.860 over topic changes, 0.911 in live use | 5 |
 | [2026-11-30-fork-vs-stock-gfx1101](2026-11-30-fork-vs-stock-gfx1101/) | Fork vs stock v0.2.23 on a 16 GB Radeon in a 32 GB box: the full 512-expert model at ~90K | 2 |
 | [2026-11-30-fork-vs-stock-rtx5060](2026-11-30-fork-vs-stock-rtx5060/) | Fork vs stock v0.2.23 on an RTX 5060 Laptop: decode −16 %, prefill −77 % for stock at ~90K | 3 |
 | [2026-11-30-pool-spin-200-rtx5060](2026-11-30-pool-spin-200-rtx5060/) | CPU pool spin of 200 µs on an RTX 5060 Laptop: engine CPU a token −43.6 % at held decode, ~90K | 4 |

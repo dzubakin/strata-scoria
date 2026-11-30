@@ -25,9 +25,11 @@ Qwen3.8-Flash-Next has 512 experts a layer. Its GGUF is 83.6 GB at UD-IQ3_XXS an
 model does not fit in 32 GB of RAM, nor in 48. Before the float tier, our desktop (32 GB RAM) ran a pruned pack: 256
 experts a layer, the other 256 cut out, so the router never saw them.
 
-The float tier runs the full model instead. A base of 256 experts a layer stays resident; 22 (desktop) or 44
-(laptop) more slots a layer take the experts the conversation asks for, read from the SSD by demand. A shadow
-router scores all 512 experts on every token, so the routable set follows the text: code, prose, another language.
+The float tier runs the full model instead. A base of 256 experts a layer stays resident: the expert set of the
+ISTA-DASLab Qwen3.8-Flash-Next GSQ-RCO Coder, the 256-expert prune its authors made for code. The base never
+changes; [why](#why-the-coder-base-stays-fixed). The rest floats: 22 (desktop) or 44 (laptop) more slots a layer take
+the experts the conversation asks for, read from the SSD by demand. A shadow router scores all 512 experts on every
+token, so the routable set follows the text: code, prose, another language.
 
 | | Desktop | Laptop |
 | --- | --- | --- |
@@ -36,10 +38,10 @@ router scores all 512 experts on every token, so the routable set follows the te
 | Resident experts a layer | 256 + 22 of 512 | 256 + 44 of 512 |
 | Engine resident memory, serving | 25.2 GiB, 4.5 GiB of RAM left available | 26.0 GiB |
 
-The memory row is a read of the serving engines (`VmRSS`), not a bench. Measured before the proof form, with no
-proof record yet: the kept routing mass rose from 0.83-0.87 (a static mask) to 0.89-0.91 at the same decode speed
-(see "How the float tier works"); a smaller base of 224 experts failed our task quality gate; a static mask with no
-extras failed our Russian-language gate (both not measured in a proof record). For a real 256-expert model against stock
+The memory row is a read of the serving engines (`VmRSS`), not a bench. On the laptop the float tier serves 0.902
+of the full model's routing weight over ~90K-token rows, 0.860 over six topic changes and 0.911 over 1.05 million
+rounds of live use ([2026-11-30-float-tier-kept-mass](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
+A static mask with no extras failed our Russian-language gate (not measured in a proof record). For a real 256-expert model against stock
 v0.2.23, see [Minimum hardware for the 256-expert base](#minimum-hardware-for-the-256-expert-base). Stock Strata v0.2.23 on the same desktop and GGUF swaps during load with its automatic RAM copy; it loads with
 `--resident-budget-gib 15`, then reads the GGUF from the SSD on every prompt and swaps 8.5 GiB within three answers
 (the headline table above).
@@ -50,6 +52,21 @@ v0.2.23, see [Minimum hardware for the 256-expert base](#minimum-hardware-for-th
 One slot a layer costs about 94 MiB at UD-IQ3_XXS: 48 layers × 1.95 MiB an expert, computed from the 46.8 GiB of
 expert weights the engine reports for 512 experts a layer. 22 extras are ~2.0 GiB, 44 are ~4.1 GiB. Pick N so the
 serving engine leaves a few GiB of RAM available; the memory row above shows two working points.
+
+### Why the Coder base stays fixed
+
+The base is the expert set of a published 256-expert prune: the ISTA-DASLab Qwen3.8-Flash-Next GSQ-RCO Coder. Its
+authors chose the 256 experts of each layer for code, all layers at once. We tried to replace that set, and each try
+did worse in our tests (none measured in a proof record):
+
+- A base of the top 256 experts of our own routing trace: the float tier diverged more from the full model (KL
+  +49.6 % against the Coder base); decode stayed about equal.
+- A fixed set of 293 experts a layer, picked from our traces and closer to the full model by KL, solved fewer of
+  our coding tasks than the Coder's 256: 12 of 21 sampled runs against 15 of 21, a gap within the noise.
+- A base of 224 experts failed our task quality gate.
+- A base of 128 experts stopped mid-text in 36 of 127 answers, against 6 of 44 for the 256 base.
+
+So the base stays fixed, and the extras carry what the conversation needs beyond code.
 
 ### How often the resident set hits the full model
 
@@ -67,6 +84,23 @@ picks only) gives the share of routed picks that a resident expert serves:
 A miss does not drop the token's expert choice silently: the router only routes to resident experts, so a miss is
 routing weight the model cannot use until a later round swaps the expert in. This is a replay, not a bench: one
 model, one prompt set, no interval, no proof directory; the desktop's 278-slot form is not replayed.
+
+### Tune it to your workload
+
+The resident set can follow your own work more closely. Record routing traces of your typical prompts: a one-shot
+run with `--dump-routing FILE`, without `STRATA_EXPERT_MASK` ([docs/BUILD-FORK.md](docs/BUILD-FORK.md#5-make-the-expert-masks),
+step 5). Then build the masks with `tools/make_masks.py`. `--base FILE` keeps a base you already have, such as the
+Coder set as a mask file. The traces then rank only the extras. There are three ways to serve more of the model:
+
+| Way | How | What backs it |
+| --- | --- | --- |
+| More floating slots | `--extras N` in `make_masks.py`, `--float-extras N` on the engine, the same N | measured: [2026-11-30-float-tier-kept-mass](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md) (kept mass at 44 extras) |
+| More pinned experts | the boot mask `boot-<tag>-n<N>.mask` alone as `STRATA_EXPERT_MASK`, with `STRATA_FLOAT_BASE` unset: the base plus the top N of your trace, fixed, no swap rounds | replay only: the fixed sets of 285 and 311 in the table above |
+| A whole base from your trace | `--base-size B` instead of `--base` | replay only; at 256 such a base did worse than the Coder set ([above](#why-the-coder-base-stays-fixed)) |
+
+Every slot a layer costs RAM: about 94 MiB at UD-IQ3_XXS ([One knob for any RAM size](#one-knob-for-any-ram-size)),
+whether the slot is pinned or floating. In the replay a fixed set of 311 and the 256 + 55 float form hit about as
+often (0.873 and 0.876 warm). A fixed set stays the same when the topic changes; the float form follows it.
 
 ### Minimum hardware for the 256-expert base
 
@@ -144,7 +178,7 @@ the fork claims no gain for it. The headline table above measures all rows toget
 
 | Change | Knob | Desktop / laptop | Proof |
 | --- | --- | --- | --- |
-| A routing mask, a fixed base set of experts a layer, N extras swapped in by demand every 16 tokens | `STRATA_EXPERT_MASK`, `STRATA_FLOAT_BASE`, `--float-extras N`, `STRATA_TRACE_FLOAT` | 22 extras / 44 extras | no separate measurement (see "How the float tier works") |
+| A routing mask, a fixed base set of experts a layer, N extras swapped in by demand every 16 tokens | `STRATA_EXPERT_MASK`, `STRATA_FLOAT_BASE`, `--float-extras N`, `STRATA_TRACE_FLOAT` | 22 extras / 44 extras | laptop kept mass: [2026-11-30-float-tier-kept-mass](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md) |
 | A burst lane for a sudden demand, with its guard | `STRATA_FLOAT_BURST`, `STRATA_FLOAT_BURST_GUARD` | on / on | no separate measurement |
 | A reserve, a boot prior, a read aim and a session usage prior that keeps the extras a session needs in short recurring stretches | `STRATA_FLOAT_RESERVE`, `STRATA_FLOAT_BOOT_PRIOR`, `STRATA_FLOAT_READ_AIM`, `STRATA_FLOAT_PRIOR` | off / off | no separate measurement |
 | Language tables: the request's language aims the extras before the prompt read; any declared language keys its own table; the server takes the language from the client's Language section and sends it only to an engine with `--float-extras` | `STRATA_FLOAT_TABLES`, `STRATA_FLOAT_RESERVE_SCOPE` | off / off | no separate measurement |
@@ -213,8 +247,12 @@ environment). They are outside the engine register, which scans the engine sourc
 "Kept mass" is the share of the full model's routing weight that the routable experts serve. On the earlier
 IQ3_XXS model, with a 256-expert base and 37 extras, it rose from 0.83-0.87 (static mask) to 0.89-0.91 at the same
 decode speed. These numbers were measured before the proof form and have no proof record. The boxes
-now run 256 base experts with 22 extras on IQ3_XXS (desktop) and 44 on IQ2_XS (laptop); their kept mass is not
-measured, the laptop form has a hit replay ("How often the resident set hits the full model").
+now run 256 base experts with 22 extras on IQ3_XXS (desktop) and 44 on IQ2_XS (laptop). The laptop form has a proof
+record: kept mass 0.902 over ~90K-token rows, 0.860 over six topic changes, 0.911 over 1.05 million live rounds.
+Against a static mask of the same 300 experts, decode shows no gain or loss on the long answer (+3.5 % and −6.7 %
+over two pairs); the rate over all answers is ~4 % lower in both pairs, which two pairs cannot settle
+([2026-11-30-float-tier-kept-mass](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)). The desktop form
+is not measured.
 
 The end-token floor: `STRATA_EOS_MIN=<tau>[,<k>]`. The model sometimes stops mid-text with an end token of
 probability 0.25-0.89, while a clean end has 0.999 (median; not measured in a proof record). The floor replaces an
