@@ -6,9 +6,8 @@ These steps add to the upstream guides: [SOURCE_INSTALL.md](SOURCE_INSTALL.md) a
 ## 1. Get the source
 
 ```sh
-git clone <this fork's URL> strata-fork
-cd strata-fork
-git checkout main
+git clone https://github.com/dzubakin/strata-scoria.git
+cd strata-scoria
 ```
 
 ## 2. Build the engine

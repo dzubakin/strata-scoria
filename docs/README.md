@@ -1,5 +1,10 @@
 # Strata guides
 
+> **Strata Scoria, the fork in this repository:** [what it changes](../FORK.md) ·
+> [build and run](BUILD-FORK.md) · [install, configure, choose a model](FORK-GUIDE.md) ·
+> [taking an upstream release](FORK-SYNC.md) · [proof directories](bench-results). The guides below are upstream's;
+> their download and install steps install upstream Strata binaries.
+
 **New here? Start with [Install Strata](INSTALL.md).** Download the one installer for your system (Windows, Linux or Mac), or install the Terminal with one line. Both use released engine packages. This documentation is for version 0.2.23.
 
 ## Use Strata

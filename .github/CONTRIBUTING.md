@@ -1,5 +1,13 @@
 # Contributing to Strata
 
+> **This repository is Strata Scoria, a fork of [Niko1221/Strata](https://github.com/Niko1221/Strata).** Issues and
+> pull requests about fork-only code (the float tier and the other changes in [FORK.md](../FORK.md)) go to
+> [this repository](https://github.com/dzubakin/strata-scoria/issues). A bug that stock Strata shows too goes to
+> [upstream's issues](https://github.com/Niko1221/Strata/issues). A speed claim for a fork change follows the proof
+> form of FORK.md: pairs against a reference, a 95 % interval and a proof directory. The rest of this guide is
+> upstream's and applies here as well; where it names upstream issues or maintainers, read this repository for
+> fork-only code.
+
 **AI assistance is welcome. The contributor is responsible for understanding the change and supplying real evidence.**
 
 These rules apply to issues, pull requests, benchmark reports, and the agents helping prepare them.

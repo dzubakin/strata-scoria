@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Build and run Strata Scoria
+    url: https://github.com/dzubakin/strata-scoria/blob/main/docs/BUILD-FORK.md
+    about: The build steps, the expert masks and the float tier setup of this fork.
   - name: Troubleshooting and known issues
     url: https://github.com/Niko1221/Strata/blob/main/docs/TROUBLESHOOTING.md
     about: Symptom-to-fix table for crashes, out of memory, hangs, and port problems.
