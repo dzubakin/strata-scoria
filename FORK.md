@@ -375,7 +375,15 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 
 The fork is a one-person project tested on two home machines. Support pays for test hardware and runs.
 
-Donations: [Boosty](https://boosty.to/dzubakin), one-time or monthly.
+Donations: [Boosty](https://boosty.to/dzubakin), one-time or monthly. Crypto:
+
+| Coin | Network | Address |
+|---|---|---|
+| BTC | Bitcoin | `bc1qpq60zuacs5mw7g39e3hq8hxef2x8zfdhee30hq` |
+| USDT | TRON (TRC-20) only | `TS7GATNUrhYnBGzJbpQHiUKygzQcoP7sAw` |
+| TON | TON | `UQCZrDbMvfQGXc9YrIgePxoxxfehg-icryZAJ_6IHPDhvVmF` |
+
+Send USDT only over TRC-20: a transfer on another network to this address is lost.
 
 Strata itself is by Niko1221: support upstream at https://github.com/sponsors/Niko1221.
 
