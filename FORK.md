@@ -39,8 +39,8 @@ router scores all 512 experts on every token, so the routable set follows the te
 The memory row is a read of the serving engines (`VmRSS`), not a bench. Measured before the proof form, with no
 proof record yet: the kept routing mass rose from 0.83-0.87 (a static mask) to 0.89-0.91 at the same decode speed
 (see "How the float tier works"); a smaller base of 224 experts failed our task quality gate; a static mask with no
-extras failed our Russian-language gate (both not measured in a proof record). The decode cost against the pruned
-256 pack has no paired measurement yet. Stock Strata v0.2.23 on the same desktop and GGUF swaps during load with its automatic RAM copy; it loads with
+extras failed our Russian-language gate (both not measured in a proof record). For a real 256-expert model against stock
+v0.2.23, see [Minimum hardware for the 256-expert base](#minimum-hardware-for-the-256-expert-base). Stock Strata v0.2.23 on the same desktop and GGUF swaps during load with its automatic RAM copy; it loads with
 `--resident-budget-gib 15`, then reads the GGUF from the SSD on every prompt and swaps 8.5 GiB within three answers
 (the headline table above).
 
@@ -74,17 +74,20 @@ model, one prompt set, no interval, no proof directory; the desktop's 278-slot f
 | --- | --- | --- | --- |
 | Desktop, fork at `--float-extras 0` | 16 GB card (the auto expert cache fills the free VRAM: 15.3 GiB used) | 25.2 GiB peak RSS, no swap, on a 32 GB host | measured: 90K prompt, 2 runs, decode 66-73 tok/s, prefill 1909-1941 tok/s |
 | Laptop, fork at `--float-extras 0` | 8 GB card (7.5 GiB used, the same auto cache) | 24.7 GiB peak RSS on a 48 GB host | measured: 89K prompt, 2 runs, decode 66.3-69.1 tok/s, prefill ~1130 tok/s |
-| Laptop, stock v0.2.23 with the mask only | 8 GB card (7.3 GiB used) | 26.4 GiB peak RSS | measured: 2 runs, decode 61.1-62.0 tok/s, prefill 585-591 tok/s |
-| Desktop, stock v0.2.23 with the mask only | 16 GB card (the same auto cache fills it) | 28.7 GiB peak RSS, 1.1 GiB of RAM left available | measured: 90K prompt, 2 runs, decode 68.7-73.5 tok/s, prefill 1943-1949 tok/s |
+| Laptop, fork at `--float-extras 0`, coder-256 GGUF | 8 GB card (7.6 GiB used, the auto cache) | 28.5 GiB peak RSS on a 48 GB host | measured: 90K prompt, 3 runs, decode 57.0-59.0 tok/s, prefill 1126-1135 tok/s |
+| Laptop, stock v0.2.23, coder-256 GGUF | 8 GB card (7.0 GiB used) | 30.1 GiB peak RSS | measured: 90K prompt, 3 runs, decode 50.0-50.3 tok/s, prefill 566-573 tok/s |
+| Desktop, fork at `--float-extras 0`, coder-256 GGUF | 16 GB card (15.3 GiB used, the auto cache) | 24.9 GiB peak RSS, 5.3 GiB of RAM left available | measured: 90K prompt, 3 runs, decode 65.4-66.5 tok/s, prefill 1911-1927 tok/s |
+| Desktop, stock v0.2.23, coder-256 GGUF | 16 GB card (15.2 GiB used) | 28.5 GiB peak RSS, 1.1 GiB of RAM left available | measured: 90K prompt, 3 runs, decode 62.9-66.0 tok/s, prefill 1949-1951 tok/s |
 
 The VRAM column is what the automatic expert cache took, not a floor: the cache fills the free VRAM on both cards.
-On the laptop's 256 base the fork is ×1.09 at decode and ×1.92 at prefill, with stock as the base (2 runs an arm,
-each between two serving-form reference runs; against those references stock is −5.2 % [−17.8, +7.5] and the fork
-+3.5 % [−2.1, +9.1], so the decode ratio is not proven). On the desktop's 256 base the two match (decode ×0.97,
-prefill ×0.99, 2 runs an arm, not proven either way): with a 256 base that fits in RAM, stock reads nothing from the
-SSD, and the fork's gain on this base is memory, 3.5 GiB less peak RSS. The large gaps in the headline table come
-from stock streaming the full 512-expert model from the SSD. Stock here is v0.2.23 plus the expert mask and the fix
-that makes prefill take the pack's expert count; the float code it brings stays off.
+The first two rows run the fork on the 512-expert model of its host with a 256-expert base and no float extras.
+The coder rows run a real 256-expert model (ISTA-DASLab Qwen3.8-Flash-Next GSQ-RCO Coder, IQ1_M) on unmodified
+stock v0.2.23 and on the fork, with stock as the base. On the laptop the fork is ×1.15 at decode and ×1.99 at
+prefill (3 runs an arm, each between two serving-form reference runs; the paired decode gap is +11.7 % [+1.9, +21.4];
+every fork prefill run is above 1125 tok/s, every stock run below 575 tok/s). On the desktop the two match: decode
+×1.02 (paired +3.0 % [−3.3, +9.3], not proven) and prefill ×0.99. A 256-expert model fits in the desktop's RAM, so
+stock reads nothing from the SSD there; the fork's gain on the desktop is memory, 3.6 GiB less peak RSS. The large
+gaps in the headline table come from stock streaming the full 512-expert model from the SSD.
 
 ## Status
 
