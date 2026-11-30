@@ -375,7 +375,7 @@ Laptop (RTX 5060 Laptop 8 GB, CUDA):
 
 The fork is a one-person project tested on two home machines. Support pays for test hardware and runs.
 
-Donations: coming soon.
+Donations: [Boosty](https://boosty.to/dzubakin), one-time or monthly.
 
 Strata itself is by Niko1221: support upstream at https://github.com/sponsors/Niko1221.
 
