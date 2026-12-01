@@ -219,6 +219,43 @@ bool ckpt_async_on() {
     return on;
 #endif
 }
+// STRATA_CKPT_BOUNCE=1 (HIP, opt-in): a checkpoint's GDN bytes (the one request-path copy over 1 MiB whose host side
+// is pageable) go through one pinned host buffer, allocated once and kept, then a memcpy into or out of `c.gdn`.
+// Straight from or into the pageable vector, ROCclr pins the host pages for each copy above
+// GPU_PINNED_MIN_XFER_SIZE (a fresh userptr buffer object, made while the kernel may be compacting or swapping those
+// pages), or, with that key raised, stages every such copy, including the model upload at start.  Through the bounce
+// the copy is a plain DMA from or into memory the kernel never moves.  The same bytes in the same places.
+struct CkptBounce { std::mutex mu; void* host = nullptr; size_t cap = 0; };
+CkptBounce& ckpt_bounce() { static CkptBounce b; return b; }
+bool ckpt_bounce_on() {
+#if defined(STRATA_USE_HIP)
+    static const bool on = [] { const char* v = std::getenv("STRATA_CKPT_BOUNCE"); return v != nullptr && v[0] == '1'; }();
+    return on;
+#else
+    return false;
+#endif
+}
+// 1: copied through the bounce; 0: no bounce (off, small, or no pinned memory: the caller copies directly);
+// -1: a copy failed (`error` set).  `to_device`: dst is the device, src the host vector; else the reverse.
+int bounce_copy(void* dst, const void* src, size_t bytes, bool to_device, std::string& error) {
+    if (!ckpt_bounce_on() || bytes < ((size_t) 1 << 20)) return 0;
+    CkptBounce& b = ckpt_bounce();
+    std::lock_guard<std::mutex> lk(b.mu);
+    if (b.cap < bytes) {
+        if (b.host != nullptr) (void) cudaFreeHost(b.host);   // (the copies through it were synchronous)
+        b.host = nullptr;
+        b.cap = 0;
+        if (cudaMallocHost(&b.host, bytes) != cudaSuccess) { (void) cudaGetLastError(); b.host = nullptr; return 0; }
+        b.cap = bytes;
+    }
+    if (to_device) {
+        std::memcpy(b.host, src, bytes);
+        return copy(dst, b.host, bytes, error) ? 1 : -1;
+    }
+    if (!copy(b.host, src, bytes, error)) return -1;
+    std::memcpy(dst, b.host, bytes);
+    return 1;
+}
 // STRATA_CKPT_GATHER=1 (CUDA, opt-in): the small running-state vectors (ple, then each layer's indexer tail, dead row
 // and block position: 1 + 3 x layers pieces) are gathered device to device into one buffer, allocated once, and
 // fetched with ONE copy into a pinned buffer, then copied into the vectors.  A small D2H copy issued while the
@@ -385,7 +422,10 @@ bool checkpoint_save(ConversationCheckpoint& c, const SessionState& ss, const Mo
             staged = true;
         }
     }
-    if (!staged && !copy(c.gdn.data(), ss.gdn_state, c.gdn.size(), error)) return false;
+    if (!staged) {
+        const int r = bounce_copy(c.gdn.data(), ss.gdn_state, c.gdn.size(), false, error);
+        if (r < 0 || (r == 0 && !copy(c.gdn.data(), ss.gdn_state, c.gdn.size(), error))) return false;
+    }
     const auto s0 = std::chrono::steady_clock::now();
     const bool ok = [&] {
         // STRATA_CKPT_GATHER=1: the small vectors through one device gather and one copy (else one copy each)
@@ -445,7 +485,8 @@ bool conversation_checkpoint_restore(const ConversationCheckpoint& c, SessionSta
     }
     if (!from_slot) {
         conversation_checkpoint_join(c.gdn.data());
-        if (!copy(ss.gdn_state, c.gdn.data(), c.gdn.size(), error)) return false;
+        const int r = bounce_copy(ss.gdn_state, c.gdn.data(), c.gdn.size(), true, error);
+        if (r < 0 || (r == 0 && !copy(ss.gdn_state, c.gdn.data(), c.gdn.size(), error))) return false;
     }
     if (!copy(ss.ple_hist, c.ple.data(), c.ple.size(), error)) return false;
     for (size_t j = 0; j < owned_qsa(ss); ++j) {
