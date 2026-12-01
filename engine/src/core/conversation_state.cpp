@@ -245,8 +245,14 @@ int bounce_copy(void* dst, const void* src, size_t bytes, bool to_device, std::s
         if (b.host != nullptr) (void) cudaFreeHost(b.host);   // (the copies through it were synchronous)
         b.host = nullptr;
         b.cap = 0;
-        if (cudaMallocHost(&b.host, bytes) != cudaSuccess) { (void) cudaGetLastError(); b.host = nullptr; return 0; }
+        if (cudaMallocHost(&b.host, bytes) != cudaSuccess) {
+            (void) cudaGetLastError();
+            b.host = nullptr;
+            std::fprintf(stderr, "strata: STRATA_CKPT_BOUNCE: no pinned buffer of %zu MB: the checkpoint copies go direct\n", bytes >> 20);
+            return 0;
+        }
         b.cap = bytes;
+        std::fprintf(stderr, "strata: STRATA_CKPT_BOUNCE: a pinned bounce buffer of %zu MB\n", bytes >> 20);
     }
     if (to_device) {
         std::memcpy(b.host, src, bytes);
