@@ -14,7 +14,8 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
 <p align="center">
   <a href="#the-float-tier">Float tier</a> · <a href="#measured-against-stock-strata">Measured</a> ·
   <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
-  <a href="#tested-hardware">Hardware</a> · <a href="#credits-and-support">Credits</a>
+  <a href="#tested-hardware">Hardware</a> · <a href="#credits-and-support">Credits</a> ·
+  <a href="#русский">Русский</a>
 </p>
 
 ![Prefill and decode in tokens a second, stock v0.2.23 against Scoria, on the full 512-expert model at a ~90K-token prompt: the desktop, the laptop, and the laptop on the desktop's UD-IQ3_XXS file](docs/img/scoria-hero.svg)
@@ -180,3 +181,184 @@ cleanly.
 - Support the fork: [FORK.md](FORK.md#support-the-fork). Support upstream:
   [GitHub Sponsors of Niko1221](https://github.com/sponsors/Niko1221).
 - The upstream README and docs: [Niko1221/Strata](https://github.com/Niko1221/Strata#readme).
+
+---
+
+## Русский
+
+<p align="center">
+  <a href="#плавающий-ярус">Плавающий ярус</a> · <a href="#замеры-против-стокового-strata">Замеры</a> ·
+  <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> ·
+  <a href="#проверенное-железо">Железо</a> · <a href="#авторы-и-поддержка">Авторы</a>
+</p>
+
+**Полная Qwen3.8-Flash-Next на 512 экспертов на видеокарте 16 GB или 8 GB и машине с 32-48 GB RAM.** Плавающий
+ярус экспертов MoE следует за разговором. Каждый прирост скорости измерен парами и 95 % интервалом.
+
+![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, полная модель на 512 экспертов, промпт ~90K токенов: десктоп, ноутбук и ноутбук на файле UD-IQ3_XXS десктопа](docs/img/scoria-hero.svg)
+
+**Замеры против стокового v0.2.23 на ~90K токенов:**
+
+- RTX 5060 Laptop 8 GB: prefill 247-264 → 1119-1126 tok/s (×4.4), decode 52.2-56.9 → 60.1-68.7 tok/s (×1.19);
+  3 пары, 95 % интервал.
+- RX 7800 XT 16 GB: prefill 248 → 1873-1907 tok/s (×7.6), decode 11.4-15.2 → ≈ 63 tok/s (×4.1-5.5); одна пара, без
+  интервала: стоковый движок не может закончить прогон.
+- Ноутбук на файле UD-IQ3_XXS десктопа: prefill 1101 tok/s, decode 56.3 tok/s. Это файл выше качеством: его эксперты
+  крупнее, поэтому decode ниже, чем в замере UD-IQ2_XS выше. Один замер, без замера стокового движка
+  ([данные, англ.](docs/bench-results/2026-12-03-iq3xxs-form-rtx5060/README.md)).
+
+Плавающий ярус обслуживает 0.90 веса маршрутизации полной модели на ~90K
+([данные, англ.](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
+
+Strata Scoria — форк [Strata](https://github.com/Niko1221/Strata), локального движка LLM, на его релизе v0.2.23.
+Форк сделан под одну задачу: большая модель mixture-of-experts, например Qwen3.8-Flash-Next, на потребительской
+видеокарте с 8-16 GB VRAM, на Linux. Каждое изменение форка включается явно: если ни одна настройка форка не задана,
+движок ведёт себя как upstream v0.2.23. Это не официальный релиз Strata.
+
+### Плавающий ярус
+
+У Qwen3.8-Flash-Next 512 экспертов на слой. Её GGUF весит 83.6 GB в UD-IQ3_XXS и 75.8 GB в UD-IQ2_XS. Это больше
+RAM машины на 32 или 48 GB. Стоковый Strata на каждом промпте читает с SSD то, что не влезло. Обрезанный пак на 256
+экспертов влезает, но его роутер никогда не видит вторую половину модели.
+
+Плавающий ярус (float tier) сохраняет полную модель, а её резидентная часть следует за текстом:
+
+- **База.** Фиксированный набор экспертов на слой (`STRATA_FLOAT_BASE`) всегда в памяти и никогда не выгружается. На
+  тестовых машинах это 256 экспертов на слой из ISTA-DASLab Qwen3.8-Flash-Next GSQ-RCO Coder: обрезка авторов под
+  код. Наши собственные базы по трассе и базы меньшего размера в наших тестах вышли хуже, поэтому база фиксирована
+  ([почему, англ.](FORK.md#why-the-coder-base-stays-fixed)).
+- **Extras.** `--float-extras N` добавляет N слотов на слой. Они плавают: держат тех экспертов, которых разговор
+  просит сейчас, например код, прозу или другой язык.
+- **Теневой роутер.** Он оценивает все 512 экспертов на каждом токене и суммирует их вес маршрутизации в таблицу
+  спроса.
+- **Раунды замены.** Каждые 16 токенов раунд меняет extras с наименьшим спросом на внешних экспертов с наибольшим.
+  Поток I/O читает нового эксперта с SSD в свободный слот, и следующий раунд делает его доступным роутеру. Decode
+  никогда не ждёт чтения.
+
+![Один слой формы ноутбука: 256 базовых экспертов, 44 плавающих слота и 212 экспертов на SSD; раунд замены; доля выбранных роутером экспертов, которые обслуживает резидентный эксперт, в replay трассы](docs/img/float-tier.svg)
+
+**Одна настройка для любого объёма RAM.** Один слот на слой стоит около 94 MiB в UD-IQ3_XXS (48 слоёв × 1.95 MiB на
+эксперта), поэтому 22 extras — это ~2.0 GiB, а 44 — ~4.1 GiB. Выберите N так, чтобы при работающем движке оставалось
+несколько GiB свободной RAM. Две тестовые машины:
+
+| | Десктоп | Ноутбук |
+| --- | --- | --- |
+| RAM | 32 GB | 48 GB |
+| Модель на диске | UD-IQ3_XXS, 83.6 GB | UD-IQ2_XS с плотными проекциями в Q6_K, 75.8 GB |
+| Резидентных экспертов на слой | 256 + 22 из 512 | 256 + 44 из 512 |
+| Резидентная память движка при работе | 25.2 GiB, свободно 4.5 GiB RAM | 26.0 GiB |
+
+**Как часто резидентный набор обслуживает выбор роутера.** Replay трассы полной маршрутизации UD-IQ2_XS на 20
+промптах: форма ноутбука 256 + 44 обслуживает 0.854 выборов в прогретом состоянии (0.807 с холодного старта), против
+0.747 у лучшего фиксированного набора из 256. Это replay, а не бенчмарк: одна модель, один набор промптов, без
+интервала.
+
+**Какую долю веса маршрутизации модели он обслуживает.** Форма ноутбука сохраняет 0.902 веса маршрутизации полной
+модели на прогонах ~90K токенов, 0.860 на шести сменах темы и 0.911 на 1.05 миллиона раундов живой работы
+([данные, англ.](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
+
+**Настройте под свою нагрузку.** Запишите трассу маршрутизации своих промптов, затем запустите `tools/make_masks.py`
+([docs/BUILD-FORK.md, англ.](docs/BUILD-FORK.md#5-make-the-expert-masks), шаг 5). Оставьте базу Coder через
+`--base` и ранжируйте extras по своей трассе. Затем выберите один способ обслужить большую часть модели:
+
+- больше плавающих слотов, `--float-extras N`: измеренный способ;
+- больше закреплённых экспертов: база плюс верхние N из вашей трассы одной статической маской, без раундов замены;
+- целая база из вашей трассы, `--base-size B`.
+
+Каждый слот на слой стоит ~94 MiB RAM в UD-IQ3_XXS. У последних двух способов есть только цифры replay:
+[tune it to your workload (англ.)](FORK.md#tune-it-to-your-workload). Подробнее: [плавающий ярус в FORK.md
+(англ.)](FORK.md#the-float-tier-the-full-model-on-a-32-gb-ram-box) и [как он работает (англ.)](FORK.md#how-the-float-tier-works).
+
+### Замеры против стокового Strata
+
+База каждого замера — немодифицированный стоковый Strata v0.2.23 на той же машине, модели и промпте (~90K токенов).
+Сторона форка — рабочая конфигурация машины: плавающий ярус, параметры памяти форка и настроенные параметры upstream
+вместе. В каждой папке данных лежат прогоны, скрипт подсчёта и метод.
+
+| Машина и модель | Стоковый v0.2.23 | Scoria | Прирост | Данные (англ.) |
+| --- | --- | --- | --- | --- |
+| RX 7800 XT 16 GB, 32 GB RAM, HIP; полная UD-IQ3_XXS на 512 экспертов | грузится только с `--resident-budget-gib 15`, к третьему ответу 8.5 GiB в swap; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, swap не растёт | prefill ≈ 7.6×, decode 4.1-5.5×; одна пара, без интервала: стоковый движок не может закончить прогон | [fork-vs-stock-gfx1101](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md) |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; полная UD-IQ2_XS на 512 экспертов, плотные проекции в Q6_K | prefill 247-264 tok/s, decode 52.2-56.9 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, decode 60.1-68.7 tok/s, RSS 28 GiB | prefill ~4.4×, decode +19 % (сток −16.13 %, 95 % интервал [−27.24, −5.01]); 3 пары | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| RTX 5060 Laptop 8 GB; coder на 256 экспертов (IQ1_M), `--float-extras 0` | decode 50.0-50.3 tok/s, prefill 566-573 tok/s | decode 57.0-59.0 tok/s, prefill 1126-1135 tok/s | decode ×1.15 (в парах +11.7 %, [+1.9, +21.4]), prefill ×1.99; 3 прогона на вариант | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
+| RX 7800 XT 16 GB; coder на 256 экспертов (IQ1_M), `--float-extras 0` | decode 62.9-66.0 tok/s, prefill 1949-1951 tok/s, пиковый RSS 28.5 GiB | decode 65.4-66.5 tok/s, prefill 1911-1927 tok/s, пиковый RSS 24.9 GiB | скорость совпадает (decode +3.0 %, [−3.3, +9.3], не доказано); пиковый RSS на 3.6 GiB меньше | [FORK.md](FORK.md#minimum-hardware-for-the-256-expert-base) |
+
+![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, для двух строк coder на 256 экспертов выше](docs/img/scoria-vs-stock.svg)
+
+Первый график этого раздела рисует первые две строки. Большой разрыв в первых двух строках идёт от того, что стоковый
+движок читает модель на 512 экспертов с SSD. Модель на 256 экспертов влезает в RAM, и там выигрыш форка — чтение
+промпта на ноутбуке и память на десктопе. Каждое принятое изменение по отдельности, с его парами и интервалом:
+[FORK.md (англ.)](FORK.md#measured-on-the-test-boxes). Изменения, которые в замерах вышли нейтральными или хуже,
+перечислены там же как таковые.
+
+Оба варианта замера читают одни и те же веса: тот же GGUF, тот же 8-битный K/V-кэш. Более низкий квант — это выбор под
+объём памяти, и он сдвигает оба варианта одинаково. Точные файлы с их SHA-256, шаг плотного Q6_K на ноутбуке, маски и
+рабочие настройки: [Reproduce the served forms (англ.)](FORK.md#reproduce-the-served-forms).
+
+### Быстрый старт
+
+Scoria поставляется исходниками: в релизе нет бинарников. Соберите движок под свою видеокарту
+([docs/BUILD-FORK.md, англ.](docs/BUILD-FORK.md) — подробности и проверки):
+
+```sh
+git clone https://github.com/dzubakin/strata-scoria.git
+cd strata-scoria
+
+# AMD (tested on gfx1101): put your card's architecture in CMAKE_HIP_ARCHITECTURES
+cmake -S . -B build-hip -DCMAKE_BUILD_TYPE=Release \
+  -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DCMAKE_HIP_ARCHITECTURES=gfx1101 \
+  -DSTRATA_MMQ=ON -DSTRATA_PREFILL_MMQ=ON
+cmake --build build-hip --target strata -j4
+
+# NVIDIA (tested on sm_120, CUDA 13): put your card's compute capability in CMAKE_CUDA_ARCHITECTURES
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON \
+  -DCMAKE_CUDA_ARCHITECTURES=120-real -DSTRATA_MMQ=ON
+cmake --build build-cuda --target strata -j8
+```
+
+Для AMD впишите архитектуру своей карты в `CMAKE_HIP_ARCHITECTURES`, для NVIDIA — compute capability в
+`CMAKE_CUDA_ARCHITECTURES`. Затем:
+
+1. Подготовьте модель через setup из upstream и укажите в `exe` конфига запуска свою сборку
+   ([BUILD-FORK.md §4, англ.](docs/BUILD-FORK.md#4-prepare-the-model)).
+2. Соберите маски экспертов из трассы маршрутизации своей нагрузки ([§5, англ.](docs/BUILD-FORK.md#5-make-the-expert-masks)).
+3. Начните с выключенным плавающим ярусом, затем включите его и подберите `--float-extras` под свою RAM
+   ([docs/FORK-GUIDE.md, англ.](docs/FORK-GUIDE.md); эталонные конфигурации обеих тестовых машин — в его §4).
+
+### Что ещё меняет форк
+
+- **Память и VRAM для карт на 8 и 16 GB.** Ленивая копия K/V в памяти хоста, которая отдаёт страницы обратно, когда
+  разговор становится короче (RssAnon −2.12 GiB после хода 200K → 20K, [данные, англ.](docs/bench-results/2026-11-16-kv-host-shrink/README.md));
+  арена плавающего яруса, которая укладывается в лимит памяти cgroup; `STRATA_VRAM_ONLY_MIB`, который держит самых
+  горячих кэшированных экспертов в VRAM, чтобы модель IQ3_XXS влезла в карту на 16 GB (без заявки о скорости).
+- **Рычаги скорости.** Нет таблицы RoPE, когда нативный rope сам считает углы (prefill на ноутбуке +8.67 %,
+  [+4.11, +13.23]); раздельный скан GDN при чтении промпта на карте меньше 48 SM (prefill на ноутбуке +2.78 %);
+  draft-голова грузится рядом с подкачкой экспертов (хвост промпта короче на 7.60 %). У каждого есть своя папка данных.
+- **Serve.** Нижняя граница для токена конца против ранних остановок (`STRATA_EOS_MIN`), блокировка письменности
+  против слов из двух алфавитов (паритет и качество пройдены), дисковый ярус разговоров, запрет CJK, приоритет
+  главного клиента и быстрый перезапуск.
+- **Исправления.** Среди них: `lm_run` берёт число экспертов из пака, `--prefill-head-alias` работает с DFlash2 и
+  восстанавливает выходную голову, а граница остановки serve работает на каждом бэкенде.
+
+Каждое изменение с его настройкой, значением на каждой тестовой машине и данными: [FORK.md (англ.)](FORK.md#what-the-fork-changes).
+
+### Проверенное железо
+
+- Десктоп: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
+- Ноутбук: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, 48 GB RAM, Linux.
+- Модель: Qwen3.8-Flash-Next, 512 экспертов на слой. Код масок экспертов работает только для модели на 512 экспертов.
+- Не проверено: сборки SYCL и Metal, Windows.
+
+### Авторы и поддержка
+
+Strata написан Niko1221 и участниками Strata. Scoria сохраняет его лицензию MIT ([LICENSE](LICENSE)) и берёт каждый
+релиз upstream через merge ([docs/FORK-SYNC.md, англ.](docs/FORK-SYNC.md)). Собственная работа форка —
+[его коммиты поверх v0.2.23](https://github.com/dzubakin/strata-scoria/compare/v0.2.23...main). Список контрибьюторов
+на GitHub показывает авторов upstream первыми: форк хранит всю историю upstream, поэтому каждый релиз upstream
+сливается чисто.
+
+- Баг в коде только форка (плавающий ярус и изменения из [FORK.md](FORK.md), англ.):
+  [issues этого репозитория](https://github.com/dzubakin/strata-scoria/issues). Баг, который есть и в стоковом
+  Strata: [issues upstream](https://github.com/Niko1221/Strata/issues). Уязвимость: [SECURITY.md (англ.)](.github/SECURITY.md).
+- Поддержать форк: [FORK.md (англ.)](FORK.md#support-the-fork). Поддержать upstream:
+  [GitHub Sponsors Niko1221](https://github.com/sponsors/Niko1221).
+- README и документация upstream: [Niko1221/Strata (англ.)](https://github.com/Niko1221/Strata#readme).
