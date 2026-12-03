@@ -7340,6 +7340,9 @@ struct ArenaExpertSource::FloatIo {
     bool stop = false;
     std::thread th;
     std::map<std::string, int> fds;   // (the thread's own)
+    std::map<int, bool> fd_direct;    // fd -> opened with O_DIRECT
+    uint8_t* bounce = nullptr;        // 4 KiB-aligned O_DIRECT target, grown on demand
+    size_t bounce_n = 0;
 };
 
 void ArenaExpertSource::float_evict(int64_t layer, int64_t expert) {
@@ -7378,12 +7381,49 @@ bool ArenaExpertSource::float_read(int64_t layer, int64_t expert, int64_t slot) 
                 const uint64_t per[3] = {fm.up_off, fm.up_off, blob - fm.down_off};
                 const uint64_t at[3] = {0, fm.up_off, fm.down_off};
                 bool ok = true;
+                // #10839: the float swaps read ~150-250 MB/s during a request.  Buffered, those reads cycle the page cache
+                // on a host at its RAM edge: kswapd and compaction then move the pages the GPU maps, and KFD suspends
+                // the queues (the "graphics driver paused the GPU" lines).  O_DIRECT leaves the cache alone;
+                // STRATA_FLOAT_DIRECT=0 restores the buffered reads.
+                static const bool want_direct = [] {
+                    const char* v = std::getenv("STRATA_FLOAT_DIRECT");
+                    return v == nullptr || v[0] != '0';
+                }();
                 for (int r = 0; r < 3 && ok; ++r) {
                     const std::string path = expert_gguf_file(gguf, lay, l, r);
                     auto it = io->fds.find(path);
-                    if (it == io->fds.end()) it = io->fds.emplace(path, ::open(path.c_str(), O_RDONLY)).first;
+                    if (it == io->fds.end()) {
+                        int fd = want_direct ? ::open(path.c_str(), O_RDONLY | O_DIRECT | O_CLOEXEC) : -1;
+                        const bool direct = fd >= 0;
+                        if (fd < 0) fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+                        it = io->fds.emplace(path, fd).first;
+                        io->fd_direct[fd] = direct;
+                        static std::atomic<bool> said{false};
+                        if (want_direct && !said.exchange(true))
+                            std::fprintf(stderr, "strata float: extras read %s\n",
+                                         direct ? "with O_DIRECT (no page cache)" : "through the page cache (O_DIRECT refused)");
+                    }
                     uint64_t got = 0;
                     const uint64_t off = lay.gguf_off[(size_t) (3 * l + r)] + (uint64_t) e * per[r];
+                    if (it->second >= 0 && io->fd_direct[it->second]) {
+                        const uint64_t a0 = off & ~4095ull, a1 = (off + per[r] + 4095ull) & ~4095ull, need = off + per[r] - a0;
+                        if (io->bounce_n < a1 - a0) {
+                            std::free(io->bounce);
+                            io->bounce = nullptr;
+                            io->bounce_n = 0;
+                            void* b = nullptr;
+                            if (posix_memalign(&b, 4096, (size_t) (a1 - a0)) == 0) { io->bounce = (uint8_t*) b; io->bounce_n = (size_t) (a1 - a0); }
+                        }
+                        ok = io->bounce != nullptr;
+                        uint64_t have = 0;
+                        while (ok && have < need) {   // a short read at the end of the file is fine once `need` is in
+                            const ssize_t n = ::pread(it->second, io->bounce + have, (size_t) (a1 - a0 - have), (off_t) (a0 + have));
+                            if (n <= 0) ok = false;
+                            else have += (uint64_t) n;
+                        }
+                        if (ok) std::memcpy(j.dst + at[r], io->bounce + (off - a0), (size_t) per[r]);
+                        continue;
+                    }
                     while (ok && got < per[r]) {
                         const ssize_t n = it->second < 0 ? -1 : ::pread(it->second, j.dst + at[r] + got, (size_t) (per[r] - got),
                                                                        (off_t) (off + got));
