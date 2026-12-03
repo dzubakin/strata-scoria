@@ -78,7 +78,8 @@ fixed set of 256. It is a replay, not a bench: one model, one prompt set, no int
 weight over ~90K-token rows, 0.860 over six topic changes and 0.911 over 1.05 million rounds of live use
 ([proof](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-**Tune it to your workload.** Record a routing trace of your own prompts, then run `tools/make_masks.py`
+**Tune it to your workload.** The resident set is not tied to the Coder base: pin any number of experts, the
+ones your own domain needs. Record a routing trace of your own prompts, then run `tools/make_masks.py`
 ([docs/BUILD-FORK.md](docs/BUILD-FORK.md#5-make-the-expert-masks), step 5). Keep the Coder base with `--base` and
 rank the extras by your trace. Then pick one way to serve more of the model:
 
@@ -257,7 +258,8 @@ RAM машины на 32 или 48 GB. Стоковый Strata на каждом
 модели на прогонах ~90K токенов, 0.860 на шести сменах темы и 0.911 на 1.05 миллиона раундов живой работы
 ([данные, англ.](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-**Настройте под свою нагрузку.** Запишите трассу маршрутизации своих промптов, затем запустите `tools/make_masks.py`
+**Настройте под свою нагрузку.** Резидентный набор не привязан к базе Coder: закрепите любое число экспертов,
+тех, что нужны именно в вашей области. Запишите трассу маршрутизации своих промптов, затем запустите `tools/make_masks.py`
 ([docs/BUILD-FORK.md, англ.](docs/BUILD-FORK.md#5-make-the-expert-masks), шаг 5). Оставьте базу Coder через
 `--base` и ранжируйте extras по своей трассе. Затем выберите один способ обслужить большую часть модели:
 
