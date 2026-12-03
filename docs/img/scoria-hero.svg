@@ -1,26 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="280" viewBox="0 0 900 280" role="img" aria-label="Strata Scoria against stock Strata v0.2.23: speed as a multiple of stock">
-<style>.h1{font:600 17px sans-serif;fill:rgb(31,35,40)}.h{font:600 15px sans-serif;fill:rgb(31,35,40)}.t{font:13px sans-serif;fill:rgb(31,35,40)}.s{font:11px sans-serif;fill:rgb(89,99,110)}.v{font:12px sans-serif;fill:rgb(31,35,40)}.b{fill:rgb(217,72,15)}.r{fill:rgb(217,72,15);fill-opacity:.35}.one{stroke:rgb(89,99,110);stroke-width:1.5;stroke-dasharray:4 3}.bg{fill:rgb(255,255,255);stroke:rgb(209,217,224)}@media (prefers-color-scheme: dark){.h1,.h,.t,.v{fill:rgb(230,237,243)}.s{fill:rgb(145,152,161)}.b{fill:rgb(255,140,66)}.r{fill:rgb(255,140,66)}.one{stroke:rgb(145,152,161)}.bg{fill:rgb(13,17,23);stroke:rgb(61,68,77)}}</style>
-<rect class="bg" x="0.5" y="0.5" width="899" height="279" rx="6"/>
-<text class="h1" x="16" y="28">Strata Scoria against stock Strata v0.2.23: speed as a multiple of stock</text>
-<text class="s" x="16" y="48">Same box, model and prompt in each pair. Stock reads the 76-84 GB model from the SSD on every prompt; Scoria keeps the experts in use in RAM.</text>
-<text class="h" x="16" y="82">Full 512-expert Qwen3.8-Flash-Next, ~90K-token prompt</text>
-<text class="t" x="16" y="111">Desktop prefill</text>
-<text class="s" x="16" y="127">RX 7800 XT 16 GB, 32 GB RAM</text>
-<rect class="b" x="250" y="102" width="361.0" height="22" rx="3"/>
-<text class="v" x="619.0" y="118">×7.6  (248 → 1873-1907 tok/s)  one pair</text>
-<text class="t" x="16" y="151">Desktop decode</text>
-<text class="s" x="16" y="167">RX 7800 XT 16 GB, 32 GB RAM</text>
-<rect class="b" x="250" y="142" width="194.8" height="22" rx="3"/>
-<rect class="r" x="444.8" y="142" width="66.5" height="22" rx="3"/>
-<text class="v" x="519.2" y="158">×4.1-5.5  (11.4-15.2 → ≈63 tok/s)  one pair</text>
-<text class="t" x="16" y="191">Laptop prefill</text>
-<text class="s" x="16" y="207">RTX 5060 8 GB, 48 GB RAM</text>
-<rect class="b" x="250" y="182" width="209.0" height="22" rx="3"/>
-<text class="v" x="467.0" y="198">×4.4  (247-264 → 1119-1126 tok/s)  3 pairs</text>
-<text class="t" x="16" y="231">Laptop decode</text>
-<text class="s" x="16" y="247">RTX 5060 8 GB, 48 GB RAM</text>
-<rect class="b" x="250" y="222" width="56.5" height="22" rx="3"/>
-<text class="v" x="314.5" y="238">×1.19  3 pairs, 95 % interval</text>
-<line class="one" x1="297.5" y1="96" x2="297.5" y2="256"/>
-<text class="s" x="297.5" y="270" text-anchor="middle">stock = ×1</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="387" viewBox="0 0 900 387" role="img" aria-label="Strata Scoria against stock Strata v0.2.23: the full 512-expert Qwen3.8-Flash-Next">
+<style>.h1{font:600 17px sans-serif;fill:rgb(31,35,40)}.h{font:600 14px sans-serif;fill:rgb(31,35,40)}.c{font:600 13px sans-serif;fill:rgb(89,99,110)}.t{font:12.5px sans-serif;fill:rgb(31,35,40)}.s{font:11px sans-serif;fill:rgb(89,99,110)}.v{font:600 12.5px sans-serif;fill:rgb(31,35,40)}.x{font:600 12.5px sans-serif;fill:rgb(188,58,8)}.sc{fill:rgb(217,72,15)}.st{fill:rgb(175,184,193)}.ln{stroke:rgb(209,217,224);stroke-width:1}.bg{fill:rgb(255,255,255);stroke:rgb(209,217,224)}@media (prefers-color-scheme: dark){.h1,.h,.t,.v{fill:rgb(230,237,243)}.c,.s{fill:rgb(145,152,161)}.x{fill:rgb(255,140,66)}.sc{fill:rgb(255,140,66)}.st{fill:rgb(110,118,129)}.ln{stroke:rgb(61,68,77)}.bg{fill:rgb(13,17,23);stroke:rgb(61,68,77)}}</style>
+<rect class="bg" x="0.5" y="0.5" width="899" height="386" rx="6"/>
+<text class="h1" x="16" y="28">Strata Scoria against stock Strata v0.2.23: the full 512-expert Qwen3.8-Flash-Next</text>
+<text class="s" x="16" y="48">Tokens a second on a ~90K-token prompt; same box, model file and prompt for stock and Scoria. Stock reads the experts that miss RAM from the SSD on</text>
+<text class="s" x="16" y="63">every prompt. A bar ends at the mean of the rows; its number gives their range.</text>
+<text class="c" x="16" y="93">Prefill: reading the prompt, tok/s</text>
+<text class="c" x="458" y="93">Decode: writing the answer, tok/s</text>
+<line class="ln" x1="16" y1="103" x2="884" y2="103"/>
+<text class="h" x="16" y="123">Desktop · RX 7800 XT 16 GB · 32 GB RAM</text>
+<text class="s" x="16" y="139">full model, UD-IQ3_XXS 83.6 GB · 30.11 · one pair, no interval: stock cannot finish a row</text>
+<text class="t" x="16" y="162">stock v0.2.23</text>
+<rect class="st" x="108" y="149" width="26.8" height="18" rx="3"/>
+<text class="v" x="140.8" y="162">248</text>
+<text class="t" x="458" y="162">stock v0.2.23</text>
+<rect class="st" x="550" y="149" width="39.9" height="18" rx="3"/>
+<text class="v" x="595.9" y="162">11.4-15.2</text>
+<text class="t" x="16" y="186">Scoria</text>
+<rect class="sc" x="108" y="173" width="204.1" height="18" rx="3"/>
+<text class="v" x="318.1" y="186">1873-1907</text>
+<text class="x" x="388.9" y="186">×7.6</text>
+<text class="t" x="458" y="186">Scoria</text>
+<rect class="sc" x="550" y="173" width="187.9" height="18" rx="3"/>
+<text class="v" x="743.9" y="186">62.4-62.9</text>
+<text class="x" x="814.7" y="186">×4.1-5.5</text>
+<line class="ln" x1="16" y1="203" x2="884" y2="203"/>
+<text class="h" x="16" y="223">Laptop · RTX 5060 8 GB · 48 GB RAM</text>
+<text class="s" x="16" y="239">full model, UD-IQ2_XS 75.8 GB · 30.11 · 3 pairs, 95 % interval</text>
+<text class="t" x="16" y="262">stock v0.2.23</text>
+<rect class="st" x="108" y="249" width="27.3" height="18" rx="3"/>
+<text class="v" x="141.3" y="262">247-264</text>
+<text class="t" x="458" y="262">stock v0.2.23</text>
+<rect class="st" x="550" y="249" width="162.1" height="18" rx="3"/>
+<text class="v" x="718.1" y="262">52.2-56.9</text>
+<text class="t" x="16" y="286">Scoria</text>
+<rect class="sc" x="108" y="273" width="121.3" height="18" rx="3"/>
+<text class="v" x="235.3" y="286">1119-1126</text>
+<text class="x" x="306.1" y="286">×4.4</text>
+<text class="t" x="458" y="286">Scoria</text>
+<rect class="sc" x="550" y="273" width="193.5" height="18" rx="3"/>
+<text class="v" x="749.5" y="286">60.1-68.7</text>
+<text class="x" x="820.3" y="286">×1.19</text>
+<line class="ln" x1="16" y1="303" x2="884" y2="303"/>
+<text class="h" x="16" y="323">Laptop · RTX 5060 8 GB · 48 GB RAM</text>
+<text class="s" x="16" y="339">full model, the desktop's UD-IQ3_XXS file · 03.12 · one row, Scoria only</text>
+<text class="t" x="16" y="362">Scoria</text>
+<rect class="sc" x="108" y="349" width="118.9" height="18" rx="3"/>
+<text class="v" x="232.9" y="362">1101</text>
+<text class="t" x="458" y="362">Scoria</text>
+<rect class="sc" x="550" y="349" width="169.0" height="18" rx="3"/>
+<text class="v" x="725.0" y="362">56.3</text>
 </svg>

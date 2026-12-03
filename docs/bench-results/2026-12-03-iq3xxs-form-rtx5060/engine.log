@@ -1,0 +1,14 @@
+[strata] 2026-12-03 06:03:21 engine started: <path>/strata --serve --pack <path>/qwen38-base-ud-iq3_xxs --native <path>/Qwen3.8-Flash-Next-UD-IQ3_XXS-00001-of-00004.gguf --expert-profile <path>/expert-profile-full512-train.bin --expert-cache auto --prefill auto --max-context 262144 --kv int8 --conversation-cache-mib 0 --conversation-cache-slots 1 --conversation-cache-min-free-mib 1024 --adapt-every 1 --adapt-swaps 320 --adapt-decay 0.97 --kv-resident 8192 --float-extras 24 --prefill-head-alias --short-read 32 --spec 6 --draft dflash2 --draft-model <path>/qwen3.8-flash-next-dflash2.q4_0.pack --draft-fallback none --mtp-draft-vocab <path>/draft_vocab_cyrillic.bin --draft-conf 0.8
+strata generate: memory guard: limit 46.4 GiB (source: meminfo), current 3.1 GiB, reclaimable cache credited 0.0 GiB; available 43.3 GiB (MemAvailable 43.3 GiB), floor 1024 MiB
+strata generate: 499 native projection matrices, 2975.68 MiB of weights, in 1.1 s
+strata: STRATA_EXPERT_MASK=<path>/boot-sc256-n24.mask: 48 layers masked, 13440 experts kept
+strata: STRATA_FLOAT_BASE=<path>/base-sc256.mask: 48 layers masked, 12288 experts kept
+strata generate: float extras: 280 slots a layer, 24 extras over the base, 960 swaps a 1000 tokens, demand half-life 256 tokens
+strata generate: expert cache auto: 2.23 GiB free, 480 MiB reserved (+112 MiB for the draft head, +256 MiB for what is allocated after the cache) -> 733 slots
+strata serve: DFlash2 drafter on (<path>/qwen3.8-flash-next-dflash2.q4_0.pack, graphs captured in 2 ms); windows up to 6 tokens; no MTP layer is loaded (--draft-fallback none)
+strata serve: prompt 47 tokens = 0 reused + 47 read in 1196 ms (39.3 tok/s), 32 generated in 659 ms (48.6 tok/s), drafts accepted 15 of 16, 1 checkpoints
+strata serve: prompt 89419 tokens = 0 reused + 89419 read in 81183 ms (1101.4 tok/s), 400 generated in 7587 ms (52.7 tok/s), drafts accepted 204 of 255, 6 checkpoints
+strata serve: prompt 89419 tokens = 89412 reused + 7 read in 84 ms (83.0 tok/s), 400 generated in 6973 ms (57.4 tok/s), drafts accepted 226 of 287, 6 checkpoints
+strata serve: prompt 89419 tokens = 89412 reused + 7 read in 86 ms (81.4 tok/s), 400 generated in 6932 ms (57.7 tok/s), drafts accepted 214 of 257, 6 checkpoints
+strata serve: prompt 89419 tokens = 89412 reused + 7 read in 80 ms (87.1 tok/s), 400 generated in 7295 ms (54.8 tok/s), drafts accepted 194 of 239, 6 checkpoints
+strata serve: prompt 89419 tokens = 89412 reused + 7 read in 81 ms (85.9 tok/s), 1200 generated in 20903 ms (57.4 tok/s), drafts accepted 660 of 819, 6 checkpoints

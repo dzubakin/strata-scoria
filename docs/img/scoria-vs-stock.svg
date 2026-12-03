@@ -1,45 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="498" viewBox="0 0 900 498" role="img" aria-label="Strata Scoria against stock Strata v0.2.23: speed as a multiple of stock">
-<style>.h1{font:600 17px sans-serif;fill:rgb(31,35,40)}.h{font:600 15px sans-serif;fill:rgb(31,35,40)}.t{font:13px sans-serif;fill:rgb(31,35,40)}.s{font:11px sans-serif;fill:rgb(89,99,110)}.v{font:12px sans-serif;fill:rgb(31,35,40)}.b{fill:rgb(217,72,15)}.r{fill:rgb(217,72,15);fill-opacity:.35}.one{stroke:rgb(89,99,110);stroke-width:1.5;stroke-dasharray:4 3}.bg{fill:rgb(255,255,255);stroke:rgb(209,217,224)}@media (prefers-color-scheme: dark){.h1,.h,.t,.v{fill:rgb(230,237,243)}.s{fill:rgb(145,152,161)}.b{fill:rgb(255,140,66)}.r{fill:rgb(255,140,66)}.one{stroke:rgb(145,152,161)}.bg{fill:rgb(13,17,23);stroke:rgb(61,68,77)}}</style>
-<rect class="bg" x="0.5" y="0.5" width="899" height="497" rx="6"/>
-<text class="h1" x="16" y="28">Strata Scoria against stock Strata v0.2.23: speed as a multiple of stock</text>
-<text class="s" x="16" y="48">Same box, model and ~90K-token prompt for each row. Proofs and intervals: README «Measured against stock Strata».</text>
-<text class="h" x="16" y="82">Prefill (prompt read)</text>
-<text class="t" x="16" y="111">Desktop, RX 7800 XT 16 GB</text>
-<text class="s" x="16" y="127">full 512-expert UD-IQ3_XXS</text>
-<rect class="b" x="250" y="102" width="361.0" height="22" rx="3"/>
-<text class="v" x="619.0" y="118">×7.6  one pair, no interval</text>
-<text class="t" x="16" y="151">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="167">full 512-expert UD-IQ2_XS, dense Q6_K</text>
-<rect class="b" x="250" y="142" width="209.0" height="22" rx="3"/>
-<text class="v" x="467.0" y="158">×4.4  3 pairs, 95 % interval</text>
-<text class="t" x="16" y="191">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="207">256-expert coder IQ1_M, no extras</text>
-<rect class="b" x="250" y="182" width="94.5" height="22" rx="3"/>
-<text class="v" x="352.5" y="198">×1.99  3 runs an arm</text>
-<text class="t" x="16" y="231">Desktop, RX 7800 XT 16 GB</text>
-<text class="s" x="16" y="247">256-expert coder IQ1_M, no extras</text>
-<rect class="b" x="250" y="222" width="47.0" height="22" rx="3"/>
-<text class="v" x="305.0" y="238">×0.99  3 runs an arm</text>
-<line class="one" x1="297.5" y1="96" x2="297.5" y2="256"/>
-<text class="s" x="297.5" y="270" text-anchor="middle">stock = ×1</text>
-<text class="h" x="16" y="300">Decode (answer writing)</text>
-<text class="t" x="16" y="329">Desktop, RX 7800 XT 16 GB</text>
-<text class="s" x="16" y="345">full 512-expert UD-IQ3_XXS</text>
-<rect class="b" x="250" y="320" width="194.8" height="22" rx="3"/>
-<rect class="r" x="444.8" y="320" width="66.5" height="22" rx="3"/>
-<text class="v" x="519.2" y="336">×4.1-5.5  one pair, no interval</text>
-<text class="t" x="16" y="369">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="385">full 512-expert UD-IQ2_XS, dense Q6_K</text>
-<rect class="b" x="250" y="360" width="56.5" height="22" rx="3"/>
-<text class="v" x="314.5" y="376">×1.19  3 pairs, 95 % interval</text>
-<text class="t" x="16" y="409">Laptop, RTX 5060 8 GB</text>
-<text class="s" x="16" y="425">256-expert coder IQ1_M, no extras</text>
-<rect class="b" x="250" y="400" width="54.6" height="22" rx="3"/>
-<text class="v" x="312.6" y="416">×1.15  3 runs, 95 % interval</text>
-<text class="t" x="16" y="449">Desktop, RX 7800 XT 16 GB</text>
-<text class="s" x="16" y="465">256-expert coder IQ1_M, no extras</text>
-<rect class="b" x="250" y="440" width="48.4" height="22" rx="3"/>
-<text class="v" x="306.4" y="456">×1.02  not proven</text>
-<line class="one" x1="297.5" y1="314" x2="297.5" y2="474"/>
-<text class="s" x="297.5" y="488" text-anchor="middle">stock = ×1</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="311" viewBox="0 0 900 311" role="img" aria-label="Strata Scoria against stock Strata v0.2.23: the 256-expert coder model">
+<style>.h1{font:600 17px sans-serif;fill:rgb(31,35,40)}.h{font:600 14px sans-serif;fill:rgb(31,35,40)}.c{font:600 13px sans-serif;fill:rgb(89,99,110)}.t{font:12.5px sans-serif;fill:rgb(31,35,40)}.s{font:11px sans-serif;fill:rgb(89,99,110)}.v{font:600 12.5px sans-serif;fill:rgb(31,35,40)}.x{font:600 12.5px sans-serif;fill:rgb(188,58,8)}.sc{fill:rgb(217,72,15)}.st{fill:rgb(175,184,193)}.ln{stroke:rgb(209,217,224);stroke-width:1}.bg{fill:rgb(255,255,255);stroke:rgb(209,217,224)}@media (prefers-color-scheme: dark){.h1,.h,.t,.v{fill:rgb(230,237,243)}.c,.s{fill:rgb(145,152,161)}.x{fill:rgb(255,140,66)}.sc{fill:rgb(255,140,66)}.st{fill:rgb(110,118,129)}.ln{stroke:rgb(61,68,77)}.bg{fill:rgb(13,17,23);stroke:rgb(61,68,77)}}</style>
+<rect class="bg" x="0.5" y="0.5" width="899" height="310" rx="6"/>
+<text class="h1" x="16" y="28">Strata Scoria against stock Strata v0.2.23: the 256-expert coder model</text>
+<text class="s" x="16" y="48">Tokens a second on a ~90K-token prompt; the model fits RAM, so stock reads no experts from the SSD. Proofs: FORK.md «Minimum hardware for the</text>
+<text class="s" x="16" y="63">256-expert base». A bar ends at the mean; its number gives the range of the runs.</text>
+<text class="c" x="16" y="93">Prefill: reading the prompt, tok/s</text>
+<text class="c" x="458" y="93">Decode: writing the answer, tok/s</text>
+<line class="ln" x1="16" y1="103" x2="884" y2="103"/>
+<text class="h" x="16" y="123">Desktop · RX 7800 XT 16 GB · 32 GB RAM</text>
+<text class="s" x="16" y="139">256-expert coder IQ1_M, no float extras · 3 runs an arm · speed matches, 3.6 GiB less peak RAM</text>
+<text class="t" x="16" y="162">stock v0.2.23</text>
+<rect class="st" x="108" y="149" width="205.8" height="18" rx="3"/>
+<text class="v" x="319.8" y="162">1949-1951</text>
+<text class="t" x="458" y="162">stock v0.2.23</text>
+<rect class="st" x="550" y="149" width="199.5" height="18" rx="3"/>
+<text class="v" x="755.5" y="162">62.9-66.0</text>
+<text class="t" x="16" y="186">Scoria</text>
+<rect class="sc" x="108" y="173" width="202.5" height="18" rx="3"/>
+<text class="v" x="316.5" y="186">1911-1927</text>
+<text class="t" x="458" y="186">Scoria</text>
+<rect class="sc" x="550" y="173" width="204.2" height="18" rx="3"/>
+<text class="v" x="760.2" y="186">65.4-66.5</text>
+<line class="ln" x1="16" y1="203" x2="884" y2="203"/>
+<text class="h" x="16" y="223">Laptop · RTX 5060 8 GB · 48 GB RAM</text>
+<text class="s" x="16" y="239">256-expert coder IQ1_M, no float extras · 3 runs an arm</text>
+<text class="t" x="16" y="262">stock v0.2.23</text>
+<rect class="st" x="108" y="249" width="60.1" height="18" rx="3"/>
+<text class="v" x="174.1" y="262">566-573</text>
+<text class="t" x="458" y="262">stock v0.2.23</text>
+<rect class="st" x="550" y="249" width="155.3" height="18" rx="3"/>
+<text class="v" x="711.3" y="262">50.0-50.3</text>
+<text class="t" x="16" y="286">Scoria</text>
+<rect class="sc" x="108" y="273" width="119.3" height="18" rx="3"/>
+<text class="v" x="233.3" y="286">1126-1135</text>
+<text class="x" x="304.1" y="286">×1.99</text>
+<text class="t" x="458" y="286">Scoria</text>
+<rect class="sc" x="550" y="273" width="179.6" height="18" rx="3"/>
+<text class="v" x="735.6" y="286">57.0-59.0</text>
+<text class="x" x="806.4" y="286">×1.15</text>
 </svg>

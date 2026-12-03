@@ -15,7 +15,7 @@ prompt. It is the combined effect of every row of "What the fork changes" and of
 | Box | Stock v0.2.23 | Fork (served configuration) | Gain |
 | --- | --- | --- | --- |
 | Desktop, RX 7800 XT 16 GB, 32 GB RAM, HIP; full 512-expert UD-IQ3_XXS, ~90K prompt | loads only with `--resident-budget-gib 15`, swaps 8.5 GiB by the third answer; prefill 248 tok/s, decode 11.4-15.2 tok/s | prefill 1873-1907 tok/s, decode ≈ 63 tok/s, no swap growth | prefill ≈ 7.6×, decode 4.1-5.5×; one pair, no interval: stock cannot finish a row ([proof](docs/bench-results/2026-11-30-fork-vs-stock-gfx1101/README.md)) |
-| Laptop, RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS with dense projections at Q6_K ([reproduce](#reproduce-the-served-forms)), ~90K prompt | prefill 247-264 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, RSS 28 GiB | decode +19 % (stock −16.13 %, [−27.24, −5.01]), prefill ~4.4× (stock −77.47 %, [−79.61, −75.32]); 3 pairs ([proof](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md)) |
+| Laptop, RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA; full 512-expert UD-IQ2_XS with dense projections at Q6_K ([reproduce](#reproduce-the-served-forms)), ~90K prompt | prefill 247-264 tok/s, decode 52.2-56.9 tok/s, RSS 40-41 GiB | prefill 1119-1126 tok/s, decode 60.1-68.7 tok/s, RSS 28 GiB | decode +19 % (stock −16.13 %, [−27.24, −5.01]), prefill ~4.4× (stock −77.47 %, [−79.61, −75.32]); 3 pairs ([proof](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md)) |
 
 Both arms of each row read the same weights ([Same weights in both arms](#same-weights-in-both-arms)). Install,
 configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
