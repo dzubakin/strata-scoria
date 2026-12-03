@@ -25,7 +25,8 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
   3 pairs, 95 % interval.
 - RX 7800 XT 16 GB: prefill 248 → 1873-1907 tok/s (×7.6), decode 11.4-15.2 → ≈ 63 tok/s (×4.1-5.5); one pair, no
   interval: stock cannot finish a row.
-- The laptop on the desktop's UD-IQ3_XXS file: prefill 1101 tok/s, decode 56.3 tok/s; one row, no stock arm
+- The laptop on the desktop's UD-IQ3_XXS file: prefill 1101 tok/s, decode 56.3 tok/s. It is the higher-quality
+  file: its experts are larger, so decode sits below the UD-IQ2_XS row above. One row, no stock arm
   ([proof](docs/bench-results/2026-12-03-iq3xxs-form-rtx5060/README.md)).
 
 The float tier serves 0.90 of the full model's routing weight at ~90K

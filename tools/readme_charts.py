@@ -135,8 +135,8 @@ def groups():
          (ds_dec, d_dec, ratio(d_dec, ds_dec, True))),
         ('Laptop · RTX 5060 8 GB · 48 GB RAM', 'full model, UD-IQ2_XS 75.8 GB · 30.11 · 3 pairs, 95 % interval',
          (ls_pf, l_pf, ratio(l_pf, ls_pf, False)), (ls_dec, l_dec, ratio(l_dec, ls_dec, False))),
-        ('Laptop · RTX 5060 8 GB · 48 GB RAM', 'full model, the desktop\'s UD-IQ3_XXS file · 03.12 · one row, '
-         'Scoria only', (None, i_pf, ''), (None, i_dec, '')),
+        ('Laptop · RTX 5060 8 GB · 48 GB RAM', 'full model, UD-IQ3_XXS 83.6 GB: the higher-quality file, so decode sits below the '
+         'UD-IQ2_XS row · 03.12 · one row, Scoria only', (None, i_pf, ''), (None, i_dec, '')),
     ]
     coders = [
         ('Desktop · RX 7800 XT 16 GB · 32 GB RAM', '256-expert coder IQ1_M, no float extras · 3 runs an arm · '
