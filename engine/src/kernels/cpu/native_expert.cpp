@@ -682,7 +682,9 @@ void native_gu_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* co
     // it, as before (its rows would round differently).  Each kernel only for the formats it implements: falling
     // through an empty switch would leave ff unwritten instead of falling back to ggml-cpu.
     static const bool cpu512 = cpu_vnni_ok();
-    if (nt >= mt_min && (iq512_supported(f.gu_type) || (!cpu512 && iq256_supported(f.gu_type)))) {
+    // STRATA_IQ256_ON_512=1 (opt-in): a format without an AVX-512 row (IQ4_XS) takes the AVX-2 rows on an AVX-512 CPU too
+    static const bool iq256_on_512 = [] { const char* v = std::getenv("STRATA_IQ256_ON_512"); return v != nullptr && std::atoi(v) != 0; }();
+    if (nt >= mt_min && (iq512_supported(f.gu_type) || ((!cpu512 || iq256_on_512) && iq256_supported(f.gu_type)))) {
         if (singleton_iq) {
 #if defined(__x86_64__) || defined(_M_X64)
             if (avx512 && flavour_avx2() &&
