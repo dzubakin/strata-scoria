@@ -1785,7 +1785,7 @@ class StrataEngine:
             if ids:
                 # only these ids are printed; the engine's comma-separated list, renormalised below
                 keys += " allowed=" + ",".join(str(i) for i in ids)
-        if sampling.get("strata_ban"):   # local patch (#12174): the engine's STRATA_BAN_IDS greedy ban
+        if not split and sampling.get("strata_ban"):   # local patch: the engine's STRATA_BAN_IDS greedy ban (the split engine's parser has no ban key)
             keys += " ban=1"
         return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
 

@@ -16,7 +16,7 @@ ACCEPTED = {"temperature", "top_p", "top_k", "min_p", "penalty_repeat", "penalty
             "pcie_frac", "spec_min_p", "pipe", "aux_cpus", "cvec", "img_keys"}
 # keys the server does not send to a split engine: pen_from is dropped (StrataEngine.pen_from_key), logprobs / allowed / logit_bias are refused with a 400 first
 # (refuse_for_split, logit_bias.validate_request)
-DROPPED = {"pen_from", "loop_passes", "loop_cd_omega", "loop_cd_thinking"}   # the loop keys: StrataEngine.sampling_keys(split=True) leaves them out (the split engine has no loop)
+DROPPED = {"pen_from", "loop_passes", "loop_cd_omega", "loop_cd_thinking", "ban"}   # the loop keys and ban (the single-card engine's STRATA_BAN_IDS bitmap): StrataEngine.sampling_keys(split=True) leaves them out (the split engine has neither)
 REFUSED = {"logprobs", "allowed", "logit_bias"}
 # keys only other engines are sent: the prefill-only request of serve/split.py,
 # and hold (the thinking budget's GEN hold=N:ID): the server sends it only to an engine whose READY line says "hold" (a --batch engine: "holdb" too), which is the
@@ -64,6 +64,13 @@ class SplitGenKeys(unittest.TestCase):
         sent = server.StrataEngine.sampling_keys(req)
         for key in ("loop_passes=1", "loop_cd_omega=0.5", "loop_cd_thinking=1"):
             self.assertIn(key, sent)
+
+    def test_the_ban_key_is_not_sent_to_a_split_engine_and_is_to_the_others(self):
+        from serve import server
+
+        req = {"strata_ban": 1}
+        self.assertNotIn("ban=", server.StrataEngine.sampling_keys(req, split=True))
+        self.assertIn(" ban=1", server.StrataEngine.sampling_keys(req))
 
     def test_hold_is_only_for_an_engine_that_says_hold_and_the_split_engine_never_does(self):
         """The server sends `hold` only to an engine whose READY line says "hold" (the --batch slots: "holdb"); the split engine's READY line says neither, and
