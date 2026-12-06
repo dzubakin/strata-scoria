@@ -362,6 +362,18 @@ class EngineArguments(unittest.TestCase):
         drafting.apply(c, data_dir=self.data, backend="cuda", archs=["sm_120"], vram_mib=8000)
         self.assertEqual(c["args"][c["args"].index("--draft-conf") + 1], "0.8", "CUDA keeps its slot steps")
 
+    def test_the_persons_own_draft_cap_stays_like_the_confidence(self):
+        """--draft-cap is a draft flag, so the DFlash2 flags are rebuilt without it; a value in user_args goes back in, as --draft-conf does."""
+        self.layer()
+        self.pack()
+        c = self.cfg(drafting="dflash2", user_args=["--draft-cap", "12"], args=[*self.args, "--draft-cap", "12"])
+        self.assertEqual(self.apply(c).drafter, "dflash2")
+        a = c["args"]
+        self.assertEqual((a.count("--draft-cap"), a[a.index("--draft-cap") + 1]), (1, "12"), "the person's own cap stays")
+        c = self.cfg(drafting="dflash2", args=[*self.args, "--draft-cap", "12"])
+        self.apply(c)
+        self.assertNotIn("--draft-cap", c["args"], "a cap only in the stored args is not the person's word: the card's cap holds")
+
     def test_a_mac_gets_its_own_confidence_not_the_cuda_slot_steps(self):
         """Metal maps every expert: the --expert-cache 64 the Mac setup writes is a slot count of 83 to the CUDA steps (0.8), which was not measured on a Mac; M5 Max measured 0.5."""
         self.layer()
