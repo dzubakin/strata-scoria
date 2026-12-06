@@ -4,7 +4,7 @@ Raw results and short reports from measurement runs, one folder per run, named b
 the Strata version, hardware and method of its own day, and none is a statement about a later release. Current numbers are in the
 [docs](../README.md) and the [README](../../README.md); how to measure is in [BENCHMARK_PROTOCOL.md](../BENCHMARK_PROTOCOL.md).
 
-This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 169 folders and 3 loose files, 2325 files in all.
+This page is built by `python tools/bench_results_index.py` (`--check` fails when a folder is missing from it). 182 folders and 3 loose files, 2356 files in all.
 
 
 ## 2026-09
@@ -187,14 +187,27 @@ This page is built by `python tools/bench_results_index.py` (`--check` fails whe
 | [2026-11-30-dflash2-tuned-pack-rtx5060](2026-11-30-dflash2-tuned-pack-rtx5060/) | The tuned DFlash2 drafter pack on an RTX 5060 Laptop: decode +2.76 % at ~90K | 3 |
 | [2026-11-30-float-tier-kept-mass](2026-11-30-float-tier-kept-mass/) | Float tier kept mass on an RTX 5060 Laptop: 0.902 at ~90K, 0.860 over topic changes, 0.911 in live use | 5 |
 | [2026-11-30-fork-vs-stock-gfx1101](2026-11-30-fork-vs-stock-gfx1101/) | Fork vs stock v0.2.23 on a 16 GB Radeon in a 32 GB box: the full 512-expert model at ~90K | 2 |
-| [2026-11-30-fork-vs-stock-rtx5060](2026-11-30-fork-vs-stock-rtx5060/) | Fork vs stock v0.2.23 on an RTX 5060 Laptop: decode −16 %, prefill −77 % for stock at ~90K | 4 |
+| [2026-11-30-fork-vs-stock-rtx5060](2026-11-30-fork-vs-stock-rtx5060/) | Fork vs stock v0.2.23 on an RTX 5060 Laptop: decode −16 %, prefill −77 % for stock at ~90K | 3 |
 | [2026-11-30-pool-spin-200-rtx5060](2026-11-30-pool-spin-200-rtx5060/) | CPU pool spin of 200 µs on an RTX 5060 Laptop: engine CPU a token −43.6 % at held decode, ~90K | 4 |
 
 ## 2026-12
 
 | Folder | What | Files |
 | --- | --- | ---: |
+| [2026-12-03-community-rtx-5090-qwen4-35b-a3b](2026-12-03-community-rtx-5090-qwen4-35b-a3b/) | Community benchmark on NVIDIA GeForce RTX 5090 (Qwen4-35B-A3B UD-Q4_K_XL +/- Q8_0 MTP) | 4 |
 | [2026-12-03-iq3xxs-form-rtx5060](2026-12-03-iq3xxs-form-rtx5060/) | The RTX 5060 Laptop on the UD-IQ3_XXS file: prefill 1101 tok/s, decode 56.3 tok/s at ~90K, one row | 2 |
+| [2026-12-03-qwen4-35b-a3b-1x-v100](2026-12-03-qwen4-35b-a3b-1x-v100/) | Community benchmark on Tesla V100-PCIE-16GB | 2 |
+| [2026-12-03-qwen4-35b-a3b-1x-v100-mtp](2026-12-03-qwen4-35b-a3b-1x-v100-mtp/) | Community benchmark on Tesla V100-PCIE-16GB | 2 |
+| [2026-12-03-qwen4-35b-a3b-2x-v100](2026-12-03-qwen4-35b-a3b-2x-v100/) | Community benchmark on Tesla V100-PCIE-16GB + Tesla V100-PCIE-16GB | 2 |
+| [2026-12-03-qwen4-35b-a3b-2x-v100-mtp](2026-12-03-qwen4-35b-a3b-2x-v100-mtp/) | Community benchmark on Tesla V100-PCIE-16GB + Tesla V100-PCIE-16GB | 2 |
+| [2026-12-03-qwen4-35b-a3b-3x-v100](2026-12-03-qwen4-35b-a3b-3x-v100/) | Community benchmark on Tesla V100-PCIE-16GB + Tesla V100-PCIE-16GB + Tesla V100-PCIE-16GB | 2 |
+| [2026-12-04-community-3x-tesla-32gb-qwen4-35b-a3b](2026-12-04-community-3x-tesla-32gb-qwen4-35b-a3b/) | Qwen4-35B-A3B on three 32 GB Tesla cards (2x PG500-216 + 1x V100-PCIE-32GB) | 5 |
+| [2026-12-04-community-radeon-vii-flash-next](2026-12-04-community-radeon-vii-flash-next/) | Community benchmark on N/A | 2 |
+| [2026-12-04-community-radeon-vii-qwen4](2026-12-04-community-radeon-vii-qwen4/) | Community benchmark on N/A | 2 |
+| [2026-12-04-community-rtx-2080-ti-qwen4-35b-a3b-q4km](2026-12-04-community-rtx-2080-ti-qwen4-35b-a3b-q4km/) | Community benchmark on NVIDIA GeForce RTX 2080 Ti | 3 |
+| [2026-12-04-community-rtx-3090-qwen4-35b-a3b](2026-12-04-community-rtx-3090-qwen4-35b-a3b/) | Community benchmark on NVIDIA GeForce RTX 3090 | 2 |
+| [2026-12-04-community-rtx-3090-qwen4-35b-a3b-ud-q4-k-xl](2026-12-04-community-rtx-3090-qwen4-35b-a3b-ud-q4-k-xl/) | Community benchmark on NVIDIA GeForce RTX 3090 | 2 |
+| [2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs](2026-12-04-community-rtx-4090-qwen4-35b-a3b-iq3-xxs-iq3xxs/) | Community benchmark on NVIDIA GeForce RTX 4090 | 2 |
 
 ## Loose files
 
