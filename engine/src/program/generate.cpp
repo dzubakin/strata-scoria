@@ -14985,6 +14985,8 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata serve: %s\n", err.c_str());
             return 1;
         }
+        if (use_mtp) mtp.set_ban(ver.ban_dev());   // the draft head skips a banned id as the target does (O1 yield)
+        if (use_mtp && ver.ban_dev()) std::fprintf(stderr, "strata serve: the MTP drafter holds the greedy ban bitmap\n");
         if (prefill_head_alias_bound && !o.mtp.empty()) mtp.set_window_R(ver.final_R_all());
         if (peer.valid()) {
             peer.set_target_flag(ver.h_flag());
@@ -20881,6 +20883,7 @@ int main(int argc, char** argv) {
             long long req_pen_from = -1;   // pen_from=N: this request continues one that began at token N (the last token of the original prompt): the penalty window starts there
             std::string req_bias_text;
             bool req_bias_present = false;
+            bool req_ban = false;   // `ban=1`: the STRATA_BAN_IDS greedy ban
             int req_cvec = 1;   // cvec=0|1: a loaded control vector for this request (on when absent)
 #ifdef STRATA_WITH_LOOP
             // Looped adapter per-request overrides (absent = engine start-up defaults):
@@ -20948,6 +20951,7 @@ int main(int argc, char** argv) {
                     const std::string key = tok.substr(0, eq);
                     const float fv = std::strtof(tok.c_str() + eq + 1, nullptr);
                     if (key == "logit_bias") { req_bias_text = tok.substr(eq + 1); req_bias_present = true; }
+                    else if (key == "ban") req_ban = std::atoi(tok.c_str() + eq + 1) != 0;
                     else if (key == "pen_from") req_pen_from = std::atoll(tok.c_str() + eq + 1);
                     else if (key == "cvec") req_cvec = std::atoi(tok.c_str() + eq + 1);
 #ifdef STRATA_WITH_LOOP
@@ -23724,7 +23728,8 @@ int main(int argc, char** argv) {
             }
             // per-request sampling for the verify window's head (greedy when temperature is absent)
             strata::kernels::SamplerParams req_sp = request_sampling();
-            if (!ver.set_logit_bias(req_bias, err) || (pipe && !ver_b.set_logit_bias(req_bias, err))) {
+            if (!ver.set_logit_bias(req_bias, err) || (pipe && !ver_b.set_logit_bias(req_bias, err)) ||
+                !ver.set_ban(req_ban, err) || (pipe && !ver_b.set_ban(req_ban, err))) {
                 std::printf("ERR %s\n", err.c_str());
                 return 1;
             }

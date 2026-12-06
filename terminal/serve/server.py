@@ -360,6 +360,7 @@ from serve import ready as ready_file  # noqa: E402
 from serve import owner_guard  # noqa: E402
 from serve import launch_identity  # noqa: E402
 from serve import logit_bias as bias_api  # noqa: E402
+
 from serve import lifeline  # noqa: E402
 from serve import main_first as main_first_hold  # noqa: E402  (local patch)
 from serve.structured import StructuredOutputError, prepare_format, validated_json, extract_json  # noqa: E402
@@ -656,6 +657,9 @@ def float_extras_on(args) -> bool:
 
 # local patch: U+3000-U+D7FF, the range of cjk_ban_bias
 CJK_LETTER = re.compile("[%s-%s]" % (chr(0x3000), chr(0xD7FF)))
+# a human turn that names a CJK language or script asks for CJK text: no ban (a Russian ask for a Chinese word)
+CJK_ASK = re.compile(r"китайск|японск|корейск|иероглиф|кандзи|хираган|катакан|хангыл|chinese|japanese|korean|mandarin|"
+                     r"cantonese|kanji|hanzi|hiragana|katakana|hangul", re.I)
 
 
 def cjk_ban_bias(tok):
@@ -1781,6 +1785,8 @@ class StrataEngine:
             if ids:
                 # only these ids are printed; the engine's comma-separated list, renormalised below
                 keys += " allowed=" + ",".join(str(i) for i in ids)
+        if sampling.get("strata_ban"):   # local patch (#12174): the engine's STRATA_BAN_IDS greedy ban
+            keys += " ban=1"
         return keys + StrataEngine.projection_key(sampling) + bias_api.engine_key(sampling.get("logit_bias"))
 
     @staticmethod
@@ -6391,9 +6397,10 @@ class Service:
             extras_lang = request_language(messages, tags)
             if extras_lang is not None:
                 req["strata_extras"] = extras_lang
-        ban = getattr(self, "cjk_ban", None)    # local patch: the CJK ban of a request that asks none
-        if req is not None and ban and not req.get("logit_bias") and not CJK_LETTER.search(last_human_text(messages) or ""):
-            req["logit_bias"] = ban
+        ban = getattr(self, "cjk_ban", None)    # local patch (#12174): the CJK ban of a request that asks none
+        human = last_human_text(messages) or ""
+        if req is not None and ban and not req.get("logit_bias") and not CJK_LETTER.search(human) and not CJK_ASK.search(human):
+            req["_cjk_ban"] = ban               # _run turns it into a logit_bias once the sampling is known
         auto_prefix = False
         inkling_shared_ok = str((getattr(self.engine, "info", None) or {}).get("shared_prefix")) == "1"
         if (req is not None and "strata_prefix" not in req and self.inkling and not had_images and
@@ -6632,6 +6639,16 @@ class Service:
         if defaults:                   # the request's own fields win (explicit 0 stays greedy)
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**defaults, **req_values}
+        if isinstance(sampling, dict) and "_cjk_ban" in sampling:    # local patch (#12174): sampled requests only
+            # A logit_bias moves a greedy request off the engine's fused argmax head onto the sampled head (a decode
+            # cost), and a greedy reply showed no CJK leak; so the ban rides only a request that samples.
+            ban = sampling["_cjk_ban"]
+            sampling = {k: v for k, v in sampling.items() if k != "_cjk_ban"}
+            t = sampling.get("temperature")
+            if ban and not sampling.get("logit_bias") and isinstance(t, (int, float)) and float(t) > 0:
+                sampling["logit_bias"] = ban
+            elif ban and getattr(self, "cjk_ban_ids", None) and not sampling.get("logit_bias"):
+                sampling["strata_ban"] = 1   # greedy: the engine's bitmap ban keeps the fused argmax (O1)
         if self.loop_direct_t1 and not thinking and not req_explicit_loop_passes:
             loaded_passes = int(((getattr(self.engine, "info", None) or {}).get("loop_passes")) or 0)
             if loaded_passes >= 2:
@@ -10434,15 +10451,19 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     svc.launch_attestation = launch_attestation
     if cfg.get("arch") == "hy4-flash" and "--vision-shard" in cfg.get("args", []) and a.engine == "strata":
         svc.vision = Hy4FlashPictures(tmp_dir=Path(cfg["log"]).parent / "hy4-flash-pictures" if cfg.get("log") else None)
-    svc.offline = a.offline
-    if str((cfg.get("env") or {}).get("STRATA_SERVE_CJK_BAN", "")) == "1":   # local patch
+    if str((cfg.get("env") or {}).get("STRATA_SERVE_CJK_BAN", "")) == "1":   # local patch (#12174)
         if hasattr(tok, "token_bytes"):
             svc.cjk_ban = cjk_ban_bias(tok)
+            ban_file = str((cfg.get("env") or {}).get("STRATA_BAN_IDS", ""))   # O1: the engine reads it lazily
+            if ban_file:
+                with open(os.path.expanduser(ban_file), "w") as fh:
+                    fh.write("\n".join(str(i) for i in sorted(svc.cjk_ban)) + "\n")
+                svc.cjk_ban_ids = ban_file
             print(f"[strata] STRATA_SERVE_CJK_BAN=1 is ON: {len(svc.cjk_ban)} CJK tokens banned for a request whose last "
                   "human turn has no CJK letter", flush=True)
         else:
-            print("[strata] STRATA_SERVE_CJK_BAN=1: this tokenizer has no token bytes; the ban is off",
-                  flush=True)
+            print("[strata] STRATA_SERVE_CJK_BAN=1: this tokenizer has no token bytes; the ban is off", flush=True)
+    svc.offline = a.offline
     eager_key = "STRATA_SERVE_EAGER_RESTART"           # local patch: the config's env, else the server's
     svc.eager_restart = str((cfg.get("env") or {}).get(eager_key, os.environ.get(eager_key, ""))) == "1"
     # local patch: the main client first, the config's env, else the server's (serve/main_first.py)

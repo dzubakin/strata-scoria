@@ -850,6 +850,7 @@ Verifier::~Verifier() {
     if (logit_bias_device_) cudaFree(logit_bias_device_);
     if (script_start_d_) cudaFree(script_start_d_);
     if (script_ban_d_) cudaFree(script_ban_d_);
+    if (ban_) cudaFree(ban_);
     for (float* b : slot_bias_dev_) if (b) cudaFree(b);
     if (slot_hist_d_) cudaFree(slot_hist_d_);
     if (cs_ && cs_ != ext_stream_) cudaStreamDestroy(cs_);   // set_stream: the stage's stream, shared, not ours
@@ -996,6 +997,40 @@ void Verifier::tap_write(int T, const int32_t* tokens, int64_t pos0) {
         std::fwrite(src + (size_t) t * per, sizeof(float), per, tap_file_);
     }
     std::fflush(tap_file_);
+}
+
+bool Verifier::set_ban(bool on, std::string& err) {
+    if (next_ && !next_->set_ban(on, err)) return false;
+    if (le_ >= 0 && le_ < g_->n_layers) return true;   // the pick runs on the last stage
+    if (on == ban_on_) return true;
+    if (on && !ban_) { err = "ban=1 needs STRATA_BAN_IDS (a file of token ids) at engine start"; return false; }
+    if (!ban_) { ban_on_ = false; return true; }
+    const OnDevice on_device(device_);
+    if (on && !ban_loaded_) {   // the serve writes the file after the engine starts: read it on the first use
+        const char* bf = std::getenv("STRATA_BAN_IDS");
+        std::vector<unsigned> words(1 + ((size_t) n_vocab_ + 31) / 32, 0u);
+        std::FILE* f = std::fopen(bf, "rb");
+        long long n_ids = 0, id = -1;
+        for (int c = f ? std::fgetc(f) : EOF; ; c = std::fgetc(f)) {   // ids split by anything not a digit
+            if (c >= '0' && c <= '9') { id = (id < 0 ? 0 : id * 10) + (c - '0'); continue; }
+            if (id >= 0 && id < (long long) n_vocab_) { words[1 + (size_t) id / 32] |= 1u << (id % 32); ++n_ids; }
+            id = -1;
+            if (c == EOF) break;
+        }
+        if (f) std::fclose(f);
+        if (n_ids == 0) { err = std::string("STRATA_BAN_IDS ") + bf + ": no token ids"; return false; }
+        if (cudaMemcpy(ban_, words.data(), words.size() * sizeof(unsigned), cudaMemcpyHostToDevice) != cudaSuccess) {
+            err = "cannot upload the ban list"; return false;
+        }
+        std::fprintf(stderr, "strata verify: greedy ban list %s: %lld ids\n", bf, n_ids);
+        ban_loaded_ = true;
+    }
+    const unsigned flag = on ? 1u : 0u;
+    if (cudaMemcpy(ban_, &flag, sizeof(flag), cudaMemcpyHostToDevice) != cudaSuccess) {
+        err = "cannot set the ban flag"; return false;
+    }
+    ban_on_ = on;
+    return true;
 }
 
 bool Verifier::set_logit_bias(const std::vector<float>& bias, std::string& err) {
@@ -1163,6 +1198,15 @@ bool Verifier::init(const WeightTable& wt, const ModelGeometry& g, SessionState&
     const WeightRef* wo = wt.find("output.weight");
     if (wo == nullptr) { err = "verify: output.weight is missing"; return false; }
     n_vocab_ = wo->ne1;
+    if (const char* bf = std::getenv("STRATA_BAN_IDS"); bf && *bf && !ban_) {   // before capture: a fixed pointer
+        const OnDevice on_device(device_);
+        const size_t bytes = (1 + ((size_t) n_vocab_ + 31) / 32) * sizeof(unsigned);
+        if (cudaMalloc((void**) &ban_, bytes) != cudaSuccess || cudaMemset(ban_, 0, bytes) != cudaSuccess) {
+            std::fprintf(stderr, "strata verify: STRATA_BAN_IDS: no device buffer, the greedy ban is off\n");
+            if (ban_) cudaFree(ban_);
+            ban_ = nullptr;
+        }
+    }
 
     const strata::kernels::QsaShapes s = shapes_of(g);
     cap_ = strata::kernels::qsa_selection_width(strata::kernels::kTopkMaxCells, s);
@@ -3890,12 +3934,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         // samples or penalizes is sampled again host-side after the replay (run()) with its own parameters and a
         // fresh draw counter: a captured sampler would bake them in and replay the same draws forever.
         if (!head_bitplane_used_ && !(head_ != nullptr && head_->loaded() && head_->is_split() && T <= head_->max_split_t())) {
-            if (argmax_rows_wanted()) {   // sm_80 to sm_89 (sm_7x opt-in): the pick over many blocks a row (bitwise the one-block kernel's)
+            if (argmax_rows_wanted() && !ban_) {   // (the ban: sample_tokens' picks read it) sm_80 to sm_89 (sm_7x opt-in): the pick over many blocks a row (bitwise the one-block kernel's)
                 argmax_rows(head_logits_, T, (int) n_vocab_, arg_scratch_, m_out_, cs);
             } else {
                 SamplerParams sp;
                 sp.greedy = true;
                 sp.temperature = 0.0f;
+                sp.ban = ban_;   // a device flag: the captured pick follows set_ban
                 sample_tokens(head_logits_, T, (int) n_vocab_, nullptr, 0, sp, m_out_, cs);
             }
             // #879: whether each row's logits are all finite, beside the pick (read after the window's own sync)

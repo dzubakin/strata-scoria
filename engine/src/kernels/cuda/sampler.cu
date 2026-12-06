@@ -172,7 +172,9 @@ __global__ void sampler_greedy_kernel(const float* __restrict__ logits, int n_vo
     // elements contributes nothing rather than contributing a bogus zero.
     float bv = __int_as_float(0xff800000);   // -inf
     int best = n_vocab;
+    const unsigned* ban_bits = (p.ban && __ldg(p.ban) != 0u) ? p.ban + 1 : nullptr;   // a banned id is skipped
     for (int v = threadIdx.x; v < n_vocab; v += blockDim.x) {
+        if (ban_bits && ((__ldg(ban_bits + (v >> 5)) >> (v & 31)) & 1u)) continue;
         const float s = apply_penalties(entry_logit(l, v, p, ban), hit_count(v), p);
         if (s > bv) { bv = s; best = v; }
     }
@@ -232,7 +234,8 @@ __device__ __forceinline__ void am_merge(float ov, int oi, float& bv, int& best)
 #endif
 // grid (kAmCtas, n_tokens), cluster (kAmCtas, 1, 1), kAmThreads threads
 __global__ void __launch_bounds__(kAmThreads) sampler_greedy_cluster_kernel(const float* __restrict__ logits,
-                                                                            int n_vocab, int* __restrict__ out) {
+                                                                            int n_vocab, int* __restrict__ out,
+                                                                            const unsigned* __restrict__ ban) {
 #if STRATA_AM_CLUSTER
     __shared__ float sv[32];
     __shared__ int si[32];
@@ -246,6 +249,21 @@ __global__ void __launch_bounds__(kAmThreads) sampler_greedy_cluster_kernel(cons
     int best = n_vocab;
     constexpr int S = kAmCtas * kAmThreads;
     int v = (int) rank * kAmThreads + (int) threadIdx.x;
+    const unsigned* bits = (ban && __ldg(ban) != 0u) ? ban + 1 : nullptr;
+    if (bits) {   // the same scan, a banned id skipped (S is a multiple of 32: one bit offset for all four)
+        const unsigned sh = (unsigned) (v & 31);
+        for (; v + 3 * S < n_vocab; v += 4 * S) {
+            const float x0 = l[v], x1 = l[v + S], x2 = l[v + 2 * S], x3 = l[v + 3 * S];
+            const unsigned b0 = __ldg(bits + (v >> 5)), b1 = __ldg(bits + ((v + S) >> 5)),
+                           b2 = __ldg(bits + ((v + 2 * S) >> 5)), b3 = __ldg(bits + ((v + 3 * S) >> 5));
+            if (!((b0 >> sh) & 1u)) am_take(x0, v, bv, best);
+            if (!((b1 >> sh) & 1u)) am_take(x1, v + S, bv, best);
+            if (!((b2 >> sh) & 1u)) am_take(x2, v + 2 * S, bv, best);
+            if (!((b3 >> sh) & 1u)) am_take(x3, v + 3 * S, bv, best);
+        }
+        for (; v < n_vocab; v += S)
+            if (!((__ldg(bits + (v >> 5)) >> sh) & 1u)) am_take(l[v], v, bv, best);
+    }
     for (; v + 3 * S < n_vocab; v += 4 * S) {   // four independent loads, then taken in ascending order
         const float x0 = l[v], x1 = l[v + S], x2 = l[v + 2 * S], x3 = l[v + 3 * S];
         am_take(x0, v, bv, best);
@@ -284,7 +302,7 @@ __global__ void __launch_bounds__(kAmThreads) sampler_greedy_cluster_kernel(cons
         if (lane == 0) out[blockIdx.y] = (best < n_vocab) ? best : 0;
     }
 #else
-    (void) logits; (void) n_vocab; (void) out;
+    (void) logits; (void) n_vocab; (void) out; (void) ban;
     __trap();
 #endif
 }
@@ -1225,9 +1243,10 @@ int2* split_scratch(void* stream, size_t entries) {
 
 }  // namespace
 
-bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* out, void* stream) {
+bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* out, void* stream,
+                           const unsigned* ban) {
 #if defined(__HIPCC__)
-    (void) logits; (void) n_tokens; (void) n_vocab; (void) out; (void) stream;
+    (void) logits; (void) n_tokens; (void) n_vocab; (void) out; (void) stream; (void) ban;
     return false;
 #else
     if (n_tokens <= 0 || n_vocab <= 0) return true;
@@ -1265,7 +1284,7 @@ bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* 
     }
     if (ok[dev] != 1) return false;
     cfg.gridDim = dim3(kAmCtas, (unsigned) n_tokens, 1);
-    const cudaError_t e = cudaLaunchKernelEx(&cfg, sampler_greedy_cluster_kernel, logits, n_vocab, out);
+    const cudaError_t e = cudaLaunchKernelEx(&cfg, sampler_greedy_cluster_kernel, logits, n_vocab, out, ban);
     if (e != cudaSuccess) {
         std::fprintf(stderr, "sample_tokens cluster launch: %s\n", cudaGetErrorString(e));
         std::exit(1);
@@ -1297,7 +1316,7 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
         // One block per token, 1,024 threads over the vocabulary.  See `sampler_greedy_kernel`.
         const int gthreads = 1024;
         if (!(multi && shmem == 0 && !p.logit_bias && !p.script_start &&
-              sample_greedy_cluster(logits, n_tokens, n_vocab, out, stream)))
+              sample_greedy_cluster(logits, n_tokens, n_vocab, out, stream, p.ban)))
             sampler_greedy_kernel<<<(unsigned) n_tokens, gthreads, shmem, (cudaStream_t) stream>>>(
                 logits, n_vocab, history, history_len, p, p.penalty_last_n, p.penalty_last_n, out);
     } else if (sampled_path() == SampledPath::Old) {

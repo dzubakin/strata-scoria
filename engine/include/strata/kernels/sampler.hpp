@@ -36,6 +36,9 @@ struct SamplerParams {
     uint64_t counter = 0;        // absolute draw index of row 0; advance across decode calls
     bool greedy = false;
     const float* logit_bias = nullptr; // optional device array [n_vocab], added BEFORE penalties/filters; -inf bans
+    // optional device array [1 + ceil(n_vocab / 32)] read by the greedy picks only: word 0 is the on flag, then one
+    // bit per id, 1 = never picked. A device flag, so a captured pick follows it without a recapture.
+    const unsigned* ban = nullptr;
     bool gumbel = false;         // STRATA_SPEC_GUMBEL=1: Gumbel-max pick keyed by (seed, counter, token id) - see sampler.cu
     // STRATA_SCRIPT_LOCK=1: device [n_vocab] start script ids; with `script_ban`, row t bans every candidate v with
     // script_banned(script_ban[t], script_start[v]) (-inf, beside the bias).  nullptr: off.
@@ -61,7 +64,8 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
 // The greedy pick (no penalties) on a thread-block cluster of 8 CTAs per row (sm_90+, CUDA; S19): the same token as
 // sample_tokens' one-block argmax, which takes it unless STRATA_ARGMAX_MULTI=0.  False (nothing launched) where it
 // cannot run: HIP, a card or a build below sm_90.  Device pointers; capturable.
-bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* out, void* stream);
+bool sample_greedy_cluster(const float* logits, int n_tokens, int n_vocab, int* out, void* stream,
+                           const unsigned* ban = nullptr);
 
 // ---- COUPLED DRAFT SAMPLING (include/strata/core/coupled_draft.hpp, STRATA_SPEC_COUPLED=1).  Device pointers
 // throughout; every per-request / per-round value comes from device memory, so the calls can be captured.

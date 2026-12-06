@@ -173,6 +173,11 @@ public:
     /// A layer split's last stage, whose session `ple_prev` does not advance, folds over the window alone.
     bool set_script_classes(const std::vector<uint8_t>& start, const std::vector<uint8_t>& end, std::string& err);
     bool script_lock_on() const { return next_ ? next_->script_lock_on() : script_start_d_ != nullptr; }
+    // One request's greedy ban (request key `ban=1`): the ids of STRATA_BAN_IDS are never the greedy pick. False
+    // with `err` when the request asks for it and no id file was loaded.
+    bool set_ban(bool on, std::string& err);
+    /// The greedy-ban device bitmap (null without STRATA_BAN_IDS): the drafter's greedy pick reads it via set_ban.
+    const unsigned* ban_dev() const { return ban_; }
 
     /// The penalty histories for `sampling_.penalty_last_n`: ONE ROW PER WINDOW ROW, T rows of `history_len`
     /// int32 slots at that stride (`strata::kernels::penalty_rows` builds them), most recent token LAST, unused
@@ -667,6 +672,8 @@ private:
         sp.script_start = script_start_d_;
         sp.script_ban = script_ban_d_ + t0;
     }
+    unsigned* ban_ = nullptr;   // STRATA_BAN_IDS: word 0 = on, then the id bitmap (SamplerParams::ban)
+    bool ban_on_ = false, ban_loaded_ = false;
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)
     unsigned long long* rr_stats_ = nullptr;   ///< STRATA_ROUTE_RESIDENT's counters on device_ (#1578); null: none
     std::atomic<bool> released_{false};  ///< #267: release_gpu_waits ran (maybe on the watchdog thread): no more windows

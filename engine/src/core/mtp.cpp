@@ -1546,6 +1546,7 @@ bool MtpDrafter::record_rest(int step_row, cudaStream_t cs, std::string& err) {
             SamplerParams sp;
             sp.greedy = true;
             sp.temperature = 0.0f;
+            sp.ban = ban_;
             sample_tokens(head_logits_, T, (int) nv, nullptr, 0, sp, out_ids_, cs);
         }
         if (multi_block_head_ops()) row_top_prob_split(head_logits_, T, (int) nv, out_ids_, probs_, top_scratch_, cs);
@@ -2674,6 +2675,7 @@ bool MtpDrafter::record_rest_slots(int T, int32_t* step_d, const int32_t* pos_d,
             SamplerParams sp_g;
             sp_g.greedy = true;
             sp_g.temperature = 0.0f;
+            sp_g.ban = ban_;
             sample_tokens(head_logits_, T, (int) nv, nullptr, 0, sp_g, out_ids_, cs);
         }
         if (multi_block_head_ops()) row_top_prob_split(head_logits_, T, (int) nv, out_ids_, probs_, top_scratch_, cs);
