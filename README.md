@@ -1,19 +1,20 @@
 <h1 align="center">Strata Scoria</h1>
 
 <p align="center"><b>The full 512-expert Qwen3.8-Flash-Next on a 16 GB or 8 GB graphics card and a 32-48 GB box.</b><br>
-A float tier of MoE experts follows the conversation; every speed gain is measured with pairs and a 95 % interval.</p>
+A float tier of MoE experts follows the conversation; every speed gain is measured with pairs and a 95 % interval.<br>
+<b>Qwen4-35B-A3B too:</b> decode 88-113 tok/s at a ~90K-token prompt on the same two cards.</p>
 
 <p align="center">
   <a href="https://github.com/dzubakin/strata-scoria/releases"><img src="https://img.shields.io/github/v/release/dzubakin/strata-scoria?include_prereleases&label=release&color=orange" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/platform-Linux-informational" alt="Platform: Linux">
   <img src="https://img.shields.io/badge/GPU-ROCm%20HIP%20%7C%20CUDA-informational" alt="GPU: ROCm HIP or CUDA">
-  <a href="https://github.com/Niko1221/Strata"><img src="https://img.shields.io/badge/fork%20of-Niko1221%2FStrata%20v0.2.23-lightgrey" alt="Fork of Niko1221/Strata v0.2.23"></a>
+  <a href="https://github.com/Niko1221/Strata"><img src="https://img.shields.io/badge/fork%20of-Niko1221%2FStrata%20v0.2.26-lightgrey" alt="Fork of Niko1221/Strata v0.2.26"></a>
 </p>
 
 <p align="center">
   <a href="#the-float-tier">Float tier</a> · <a href="#measured-against-stock-strata">Measured</a> ·
-  <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
+  <a href="#qwen4-35b-a3b">Qwen4-35B-A3B</a> · <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
   <a href="#tested-hardware">Hardware</a> · <a href="#credits-and-support">Credits</a> ·
   <a href="#русский">Русский</a>
 </p>
@@ -33,10 +34,10 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
 The float tier serves 0.90 of the full model's routing weight at ~90K
 ([proof](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-Strata Scoria is a fork of [Strata](https://github.com/Niko1221/Strata), a local LLM engine, on its v0.2.23 release.
-It is for one setup: a big mixture-of-experts model such as Qwen3.8-Flash-Next on a consumer card with 8-16 GB of
-VRAM, on Linux. Every fork change is opt-in: with no fork knob set, the engine behaves as upstream v0.2.23. It is not
-an official Strata release.
+Strata Scoria is a fork of [Strata](https://github.com/Niko1221/Strata), a local LLM engine, on its v0.2.26 release.
+It is for one setup: a big mixture-of-experts model such as Qwen3.8-Flash-Next or
+[Qwen4-35B-A3B](#qwen4-35b-a3b) on a consumer card with 8-16 GB of VRAM, on Linux. Every fork change is opt-in: with
+no fork knob set, the engine behaves as upstream v0.2.26. It is not an official Strata release.
 
 ## The float tier
 
@@ -95,7 +96,8 @@ FORK.md](FORK.md#the-float-tier-the-full-model-on-a-32-gb-ram-box) and [how it w
 
 The base of every row is unmodified stock Strata v0.2.23 on the same box, model and prompt (~90K tokens). The fork
 side is the box's served configuration: the float tier, the fork's memory knobs and the tuned upstream settings
-together. Each proof directory holds the rows, the scorer and the method.
+together. Each proof directory holds the rows, the scorer and the method. These rows were measured on the v0.2.23
+base (release v0.2.23-scoria.1); they are not re-measured after the v0.2.26 merge.
 
 | Box and model | Stock v0.2.23 | Scoria | Gain | Proof |
 | --- | --- | --- | --- | --- |
@@ -114,6 +116,45 @@ worse are listed there as such.
 Both arms of a row read the same weights: the same GGUF, the same 8-bit K/V cache; a lower quant is a fit choice and
 moves both alike. The exact files with their SHA-256, the laptop's dense-Q6_K step, the masks and the served
 settings: [Reproduce the served forms](FORK.md#reproduce-the-served-forms).
+
+## Qwen4-35B-A3B
+
+Since the v0.2.26 merge the fork also serves Qwen4-35B-A3B, upstream's `q4_lite` model: 40 layers of 256 experts,
+8 routed a token. Both test boxes run it every day as their local coding model, on Unsloth's UD-IQ4_XS GGUF. Build
+with `-DSTRATA_GEOMETRY=q4_lite` and prepare the model by upstream's [docs/QWEN4_35B.md](docs/QWEN4_35B.md): the
+40-block trunk view, its pack, and shard 2 as `--ple-gguf`. The float tier and the expert masks are for the
+512-expert model and stay off here.
+
+One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting:
+
+| Box | Form | Prefill tok/s | Decode tok/s | Read |
+| --- | --- | --- | --- | --- |
+| RX 7800 XT 16 GB, 32 GB RAM, HIP | the served form before the flags below | 2086-2130 | 87.7-95.0 | rows of one bench, no pair |
+| RX 7800 XT | plus `STRATA_ATTN_LANECELL=0 STRATA_ATTN_PRE75=1` | 2023-2075 | 101.2-106.1 | decode +11.49 %, [+5.28, +17.71]; prefill −0.75 %, [−4.27, +2.77]; 3 pairs |
+| RX 7800 XT | plus `STRATA_ROUTE_WIN=1`: the served form now | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` alone: decode +4.76 %, 8 pairs |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | the served form | 1824-1826 ⚠ | 101.5-112.9 ⚠ | rows of one bench, no pair |
+
+⚠ Measured on a build one engine commit older than this release. That commit changes a drafting path these
+settings do not take (a lookup window over 8 rows).
+
+The desktop card runs undervolted (−175 mV GFX offset) under a 190 W power cap (stock 212 W), so it holds higher
+clocks than a stock card. A stock card may read lower; that is not measured. The three flags are upstream switches;
+the rows are the fork's measurement of them on gfx1101. `STRATA_ROUTE_WIN=1` is not bitwise on gfx1101, so it passed
+a quality gate (coding tasks, Russian replies, mixed scripts) before it went live.
+
+What the fork adds for this model:
+
+- **DFlash2 drafting.** The drafter takes Qwen4's shapes: 16 query and 2 K/V heads, hidden width 2048. Upstream's
+  [QWEN4_35B.md §13](docs/QWEN4_35B.md#13-dflash2-through-the-server-a-config-chosen-pack-the-qwen4-tap-and-what-still-blocks-it)
+  names this port as the blocker. The drafter is the RadixArk Qwen4-35B-A3B-Dflash2 checkpoint, packed by
+  `tools/dflash2_pack.py` (§11 there), run with `--draft-tap block-input --draft-conf 0.3`. On the laptop: decode
+  +9.56 %, [+7.19, +11.94], over the MTP drafter at ~90K; 6 pairs ⚠.
+- **A greedy CJK ban.** `STRATA_SERVE_CJK_BAN=1` guards a greedy request whose last turn neither holds nor asks for
+  CJK text. Then neither the model nor the MTP draft head picks a CJK token. `STRATA_BAN_IDS` names the id file.
+- **`STRATA_IQ256_ON_512`.** The IQ4_XS gate/up expert rows take the AVX-2 kernels on an AVX-512 CPU. Opt-in; the
+  served forms leave it off.
+- **The fork's memory knobs carry over.** The desktop serves with `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
+  STRATA_VRAM_ONLY_MIB=1400`. The conversation cache parks two conversations in RAM on both boxes.
 
 ## Quick start
 
@@ -163,16 +204,18 @@ Every change with its knob, its value on each test box and its proof: [FORK.md](
 
 ## Tested hardware
 
-- Desktop: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
-- Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, 48 GB RAM, Linux.
-- Model: Qwen3.8-Flash-Next, 512 experts a layer. The expert mask code runs only for a 512-expert model.
+- Desktop: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux. The card runs at
+  a −175 mV GFX offset under a 190 W power cap.
+- Laptop: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Ryzen 7 250, 48 GB RAM, Linux.
+- Models: Qwen3.8-Flash-Next, 512 experts a layer; Qwen4-35B-A3B, 256 experts a layer. The expert mask code runs
+  only for a 512-expert model.
 - Not tested: the SYCL and Metal builds, Windows.
 
 ## Credits and support
 
 Strata is by Niko1221 and the Strata contributors; Scoria keeps its MIT license ([LICENSE](LICENSE)) and takes each
 upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)). The fork's own work is
-[its commits over v0.2.23](https://github.com/dzubakin/strata-scoria/compare/v0.2.23...main). GitHub's contributor
+[its commits over v0.2.26](https://github.com/dzubakin/strata-scoria/compare/v0.2.26...main). GitHub's contributor
 list shows the upstream authors first: the fork keeps the whole upstream history, so each upstream release merges
 cleanly.
 
@@ -189,12 +232,13 @@ cleanly.
 
 <p align="center">
   <a href="#плавающий-ярус">Плавающий ярус</a> · <a href="#замеры-против-стокового-strata">Замеры</a> ·
-  <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> ·
+  <a href="#qwen4-35b-a3b-1">Qwen4-35B-A3B</a> · <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> ·
   <a href="#проверенное-железо">Железо</a> · <a href="#авторы-и-поддержка">Авторы</a>
 </p>
 
 **Полная Qwen3.8-Flash-Next на 512 экспертов на видеокарте 16 GB или 8 GB и машине с 32-48 GB RAM.** Плавающий
 ярус экспертов MoE следует за разговором. Каждый прирост скорости измерен парами и 95 % интервалом.
+**Qwen4-35B-A3B тоже:** decode 88-113 tok/s на промпте ~90K токенов на тех же двух видеокартах.
 
 ![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, полная модель на 512 экспертов, промпт ~90K токенов: десктоп, ноутбук и ноутбук на файле UD-IQ3_XXS десктопа](docs/img/scoria-hero.svg)
 
@@ -211,10 +255,11 @@ cleanly.
 Плавающий ярус обслуживает 0.90 веса маршрутизации полной модели на ~90K
 ([данные, англ.](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-Strata Scoria — форк [Strata](https://github.com/Niko1221/Strata), локального движка LLM, на его релизе v0.2.23.
-Форк сделан под одну задачу: большая модель mixture-of-experts, например Qwen3.8-Flash-Next, на потребительской
-видеокарте с 8-16 GB VRAM, на Linux. Каждое изменение форка включается явно: если ни одна настройка форка не задана,
-движок ведёт себя как upstream v0.2.23. Это не официальный релиз Strata.
+Strata Scoria — форк [Strata](https://github.com/Niko1221/Strata), локального движка LLM, на его релизе v0.2.26.
+Форк сделан под одну задачу: большая модель mixture-of-experts, например Qwen3.8-Flash-Next или
+[Qwen4-35B-A3B](#qwen4-35b-a3b-1), на потребительской видеокарте с 8-16 GB VRAM, на Linux. Каждое изменение форка
+включается явно: если ни одна настройка форка не задана, движок ведёт себя как upstream v0.2.26. Это не официальный
+релиз Strata.
 
 ### Плавающий ярус
 
@@ -275,7 +320,8 @@ RAM машины на 32 или 48 GB. Стоковый Strata на каждом
 
 База каждого замера — немодифицированный стоковый Strata v0.2.23 на той же машине, модели и промпте (~90K токенов).
 Сторона форка — рабочая конфигурация машины: плавающий ярус, параметры памяти форка и настроенные параметры upstream
-вместе. В каждой папке данных лежат прогоны, скрипт подсчёта и метод.
+вместе. В каждой папке данных лежат прогоны, скрипт подсчёта и метод. Эти замеры сняты на базе v0.2.23 (релиз
+v0.2.23-scoria.1); после merge v0.2.26 их не переснимали.
 
 | Машина и модель | Стоковый v0.2.23 | Scoria | Прирост | Данные (англ.) |
 | --- | --- | --- | --- | --- |
@@ -295,6 +341,45 @@ RAM машины на 32 или 48 GB. Стоковый Strata на каждом
 Оба варианта замера читают одни и те же веса: тот же GGUF, тот же 8-битный K/V-кэш. Более низкий квант — это выбор под
 объём памяти, и он сдвигает оба варианта одинаково. Точные файлы с их SHA-256, шаг плотного Q6_K на ноутбуке, маски и
 рабочие настройки: [Reproduce the served forms (англ.)](FORK.md#reproduce-the-served-forms).
+
+### Qwen4-35B-A3B
+
+После merge v0.2.26 форк обслуживает и Qwen4-35B-A3B, модель `q4_lite` из upstream: 40 слоёв по 256 экспертов,
+8 экспертов на токен. Обе тестовые машины каждый день работают на ней как на локальной модели для кода, на GGUF
+UD-IQ4_XS от Unsloth. Соберите движок с `-DSTRATA_GEOMETRY=q4_lite` и подготовьте модель по
+[docs/QWEN4_35B.md из upstream (англ.)](docs/QWEN4_35B.md): вид trunk на 40 блоков, его пак и второй шард как
+`--ple-gguf`. Плавающий ярус и маски экспертов сделаны для модели на 512 экспертов, здесь они выключены.
+
+Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2:
+
+| Машина | Конфигурация | Prefill tok/s | Decode tok/s | Замер |
+| --- | --- | --- | --- | --- |
+| RX 7800 XT 16 GB, 32 GB RAM, HIP | рабочая конфигурация до флагов ниже | 2086-2130 | 87.7-95.0 | прогоны одного замера, без пар |
+| RX 7800 XT | плюс `STRATA_ATTN_LANECELL=0 STRATA_ATTN_PRE75=1` | 2023-2075 | 101.2-106.1 | decode +11.49 %, [+5.28, +17.71]; prefill −0.75 %, [−4.27, +2.77]; 3 пары |
+| RX 7800 XT | плюс `STRATA_ROUTE_WIN=1`: рабочая конфигурация сейчас | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` отдельно: decode +4.76 %, 8 пар |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | рабочая конфигурация | 1824-1826 ⚠ | 101.5-112.9 ⚠ | прогоны одного замера, без пар |
+
+⚠ Замерено на сборке, которая на один коммит движка старше этого релиза. Этот коммит меняет путь черновиков, который
+при этих настройках не работает (окно lookup больше 8 строк).
+
+Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W), поэтому
+держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Все три флага — переключатели
+upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_WIN=1` на gfx1101 не побитово точен, поэтому перед
+включением он прошёл гейт качества: задачи по коду, ответы на русском, смешанные алфавиты.
+
+Что форк добавляет для этой модели:
+
+- **Черновики DFlash2.** Драфтер принимает формы Qwen4: 16 голов запроса и 2 головы K/V, ширина скрытого слоя 2048.
+  [QWEN4_35B.md §13 из upstream (англ.)](docs/QWEN4_35B.md#13-dflash2-through-the-server-a-config-chosen-pack-the-qwen4-tap-and-what-still-blocks-it)
+  называет этот порт блокером. Драфтер — чекпойнт RadixArk Qwen4-35B-A3B-Dflash2, упакованный
+  `tools/dflash2_pack.py` (там же §11), с `--draft-tap block-input --draft-conf 0.3`. На ноутбуке: decode +9.56 %,
+  [+7.19, +11.94], против драфтера MTP на ~90K; 6 пар ⚠.
+- **Жадный запрет CJK.** `STRATA_SERVE_CJK_BAN=1` защищает жадный запрос, если его последний ход не содержит и не
+  просит текст CJK. Тогда ни модель, ни draft-голова MTP не выбирают токен CJK. `STRATA_BAN_IDS` задаёт файл с id.
+- **`STRATA_IQ256_ON_512`.** Строки gate/up экспертов IQ4_XS идут через ядра AVX-2 на процессоре с AVX-512.
+  Включается явно; рабочие конфигурации его не включают.
+- **Параметры памяти форка работают и здесь.** Десктоп работает с `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
+  STRATA_VRAM_ONLY_MIB=1400`. Кэш разговоров держит в RAM два разговора на обеих машинах.
 
 ### Быстрый старт
 
@@ -345,16 +430,18 @@ cmake --build build-cuda --target strata -j8
 
 ### Проверенное железо
 
-- Десктоп: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux.
-- Ноутбук: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, 48 GB RAM, Linux.
-- Модель: Qwen3.8-Flash-Next, 512 экспертов на слой. Код масок экспертов работает только для модели на 512 экспертов.
+- Десктоп: Radeon RX 7800 XT 16 GB (gfx1101), ROCm HIP, Ryzen 5 5600X, 32 GB RAM, NVMe SSD, Linux. Видеокарта
+  работает со смещением GFX −175 mV под лимитом мощности 190 W.
+- Ноутбук: GeForce RTX 5060 Laptop GPU 8 GB (sm_120), CUDA 13, Ryzen 7 250, 48 GB RAM, Linux.
+- Модели: Qwen3.8-Flash-Next, 512 экспертов на слой; Qwen4-35B-A3B, 256 экспертов на слой. Код масок экспертов
+  работает только для модели на 512 экспертов.
 - Не проверено: сборки SYCL и Metal, Windows.
 
 ### Авторы и поддержка
 
 Strata написан Niko1221 и участниками Strata. Scoria сохраняет его лицензию MIT ([LICENSE](LICENSE)) и берёт каждый
 релиз upstream через merge ([docs/FORK-SYNC.md, англ.](docs/FORK-SYNC.md)). Собственная работа форка —
-[его коммиты поверх v0.2.23](https://github.com/dzubakin/strata-scoria/compare/v0.2.23...main). Список контрибьюторов
+[его коммиты поверх v0.2.26](https://github.com/dzubakin/strata-scoria/compare/v0.2.26...main). Список контрибьюторов
 на GitHub показывает авторов upstream первыми: форк хранит всю историю upstream, поэтому каждый релиз upstream
 сливается чисто.
 
