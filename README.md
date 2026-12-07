@@ -147,7 +147,7 @@ What the fork adds for this model:
 - **DFlash2 drafting.** The drafter takes Qwen4's shapes: 16 query and 2 K/V heads, hidden width 2048. Upstream's
   [QWEN4_35B.md §13](docs/QWEN4_35B.md#13-dflash2-through-the-server-a-config-chosen-pack-the-qwen4-tap-and-what-still-blocks-it)
   names this port as the blocker. The drafter is the RadixArk Qwen4-35B-A3B-Dflash2 checkpoint, packed by
-  `tools/dflash2_pack.py` (§11 there), run with `--draft-tap block-input --draft-conf 0.3`. On the laptop: decode
+  `terminal/tools/dflash2_pack.py` (§11 there), run with `--draft-tap block-input --draft-conf 0.3`. On the laptop: decode
   +9.56 %, [+7.19, +11.94], over the MTP drafter at ~90K; 6 pairs ⚠.
 - **A greedy CJK ban.** `STRATA_SERVE_CJK_BAN=1` guards a greedy request whose last turn neither holds nor asks for
   CJK text. Then neither the model nor the MTP draft head picks a CJK token. `STRATA_BAN_IDS` names the id file.
@@ -372,7 +372,7 @@ upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_
 - **Черновики DFlash2.** Драфтер принимает формы Qwen4: 16 голов запроса и 2 головы K/V, ширина скрытого слоя 2048.
   [QWEN4_35B.md §13 из upstream (англ.)](docs/QWEN4_35B.md#13-dflash2-through-the-server-a-config-chosen-pack-the-qwen4-tap-and-what-still-blocks-it)
   называет этот порт блокером. Драфтер — чекпойнт RadixArk Qwen4-35B-A3B-Dflash2, упакованный
-  `tools/dflash2_pack.py` (там же §11), с `--draft-tap block-input --draft-conf 0.3`. На ноутбуке: decode +9.56 %,
+  `terminal/tools/dflash2_pack.py` (там же §11), с `--draft-tap block-input --draft-conf 0.3`. На ноутбуке: decode +9.56 %,
   [+7.19, +11.94], против драфтера MTP на ~90K; 6 пар ⚠.
 - **Жадный запрет CJK.** `STRATA_SERVE_CJK_BAN=1` защищает жадный запрос, если его последний ход не содержит и не
   просит текст CJK. Тогда ни модель, ни draft-голова MTP не выбирают токен CJK. `STRATA_BAN_IDS` задаёт файл с id.
