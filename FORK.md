@@ -1,8 +1,9 @@
 # Strata Scoria
 
-This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.23 release. It adds a
+This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.26 release. It adds a
 "float tier" of MoE experts: the engine keeps a fixed base set of experts a layer and swaps a few more in and out by
-demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes.
+demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes. Qwen4-35B-A3B
+runs too: [README](README.md#qwen4-35b-a3b).
 
 It is not an official Strata release. Use the upstream project unless you need one of the features below.
 
@@ -206,7 +207,8 @@ choice: it moves both arms alike.
 - Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS with dense projections at Q6_K (laptop), 512
   experts a layer ([Reproduce the served forms](#reproduce-the-served-forms)). The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
-- The base is v0.2.23. The fork takes each upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
+- The base is v0.2.26; the measured rows of this page were taken on the v0.2.23 base. The fork takes each upstream
+  release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 
 Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configuration and recommendations:
 [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
@@ -214,7 +216,7 @@ Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configur
 ## What the fork changes
 
 Every row below is a change of the fork's own code, from all its commits over upstream v0.2.23. Each is off until
-you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.23.
+you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.26.
 "Desktop / laptop" shows the knob in the served configuration of each test box ([docs/FORK-GUIDE.md](docs/FORK-GUIDE.md)
 §4). "Proof" links the proof directory of a measured row; "no separate measurement" means the change has none, and
 the fork claims no gain for it. The headline table above measures all rows together.
