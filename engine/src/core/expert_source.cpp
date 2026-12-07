@@ -7393,7 +7393,7 @@ bool ArenaExpertSource::float_read(int64_t layer, int64_t expert, int64_t slot) 
                 const uint64_t per[3] = {fm.up_off, fm.up_off, blob - fm.down_off};
                 const uint64_t at[3] = {0, fm.up_off, fm.down_off};
                 bool ok = true;
-                // #10839: the float swaps read ~150-250 MB/s during a request.  Buffered, those reads cycle the page cache
+                // The float swaps read ~150-250 MB/s during a request.  Buffered, those reads cycle the page cache
                 // on a host at its RAM edge: kswapd and compaction then move the pages the GPU maps, and KFD suspends
                 // the queues (the "graphics driver paused the GPU" lines).  O_DIRECT leaves the cache alone;
                 // STRATA_FLOAT_DIRECT=0 restores the buffered reads.

@@ -6397,7 +6397,7 @@ class Service:
             extras_lang = request_language(messages, tags)
             if extras_lang is not None:
                 req["strata_extras"] = extras_lang
-        ban = getattr(self, "cjk_ban", None)    # local patch (#12174): the CJK ban of a request that asks none
+        ban = getattr(self, "cjk_ban", None)    # local patch: the CJK ban of a request that asks none
         human = last_human_text(messages) or ""
         if req is not None and ban and not req.get("logit_bias") and not CJK_LETTER.search(human) and not CJK_ASK.search(human):
             req["_cjk_ban"] = ban               # _run turns it into a logit_bias once the sampling is known
@@ -6639,7 +6639,7 @@ class Service:
         if defaults:                   # the request's own fields win (explicit 0 stays greedy)
             req_values = {k: v for k, v in (sampling or {}).items() if v is not None}
             sampling = {**defaults, **req_values}
-        if isinstance(sampling, dict) and "_cjk_ban" in sampling:    # local patch (#12174): sampled requests only
+        if isinstance(sampling, dict) and "_cjk_ban" in sampling:    # local patch: sampled requests only
             # A logit_bias moves a greedy request off the engine's fused argmax head onto the sampled head (a decode
             # cost), and a greedy reply showed no CJK leak; so the ban rides only a request that samples.
             ban = sampling["_cjk_ban"]
@@ -10451,7 +10451,7 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     svc.launch_attestation = launch_attestation
     if cfg.get("arch") == "hy4-flash" and "--vision-shard" in cfg.get("args", []) and a.engine == "strata":
         svc.vision = Hy4FlashPictures(tmp_dir=Path(cfg["log"]).parent / "hy4-flash-pictures" if cfg.get("log") else None)
-    if str((cfg.get("env") or {}).get("STRATA_SERVE_CJK_BAN", "")) == "1":   # local patch (#12174)
+    if str((cfg.get("env") or {}).get("STRATA_SERVE_CJK_BAN", "")) == "1":   # local patch
         if hasattr(tok, "token_bytes"):
             svc.cjk_ban = cjk_ban_bias(tok)
             ban_file = str((cfg.get("env") or {}).get("STRATA_BAN_IDS", ""))   # O1: the engine reads it lazily
