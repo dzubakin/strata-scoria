@@ -1,6 +1,6 @@
 # Strata Scoria
 
-This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.26 release. It adds a
+This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.28 release. It adds a
 "float tier" of MoE experts: the engine keeps a fixed base set of experts a layer and swaps a few more in and out by
 demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes. Qwen4-35B-A3B
 runs too: [README](README.md#qwen4-35b-a3b).
