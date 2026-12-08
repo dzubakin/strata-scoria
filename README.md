@@ -9,7 +9,7 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/platform-Linux-informational" alt="Platform: Linux">
   <img src="https://img.shields.io/badge/GPU-ROCm%20HIP%20%7C%20CUDA-informational" alt="GPU: ROCm HIP or CUDA">
-  <a href="https://github.com/Niko1221/Strata"><img src="https://img.shields.io/badge/fork%20of-Niko1221%2FStrata%20v0.2.28-lightgrey" alt="Fork of Niko1221/Strata v0.2.28"></a>
+  <a href="https://github.com/Niko1221/Strata"><img src="https://img.shields.io/badge/fork%20of-Niko1221%2FStrata%20v0.2.29-lightgrey" alt="Fork of Niko1221/Strata v0.2.29"></a>
 </p>
 
 <p align="center">
@@ -34,10 +34,10 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
 The float tier serves 0.90 of the full model's routing weight at ~90K
 ([proof](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-Strata Scoria is a fork of [Strata](https://github.com/Niko1221/Strata), a local LLM engine, on its v0.2.28 release.
+Strata Scoria is a fork of [Strata](https://github.com/Niko1221/Strata), a local LLM engine, on its v0.2.29 release.
 It is for one setup: a big mixture-of-experts model such as Qwen3.8-Flash-Next or
 [Qwen4-35B-A3B](#qwen4-35b-a3b) on a consumer card with 8-16 GB of VRAM, on Linux. Every fork change is opt-in: with
-no fork knob set, the engine behaves as upstream v0.2.28. It is not an official Strata release.
+no fork knob set, the engine behaves as upstream v0.2.29. It is not an official Strata release.
 
 ## The float tier
 
@@ -238,7 +238,7 @@ Every change with its knob, its value on each test box and its proof: [FORK.md](
 
 Strata is by Niko1221 and the Strata contributors; Scoria keeps its MIT license ([LICENSE](LICENSE)) and takes each
 upstream release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)). The fork's own work is
-[its commits over v0.2.28](https://github.com/dzubakin/strata-scoria/compare/v0.2.28...main). GitHub's contributor
+[its commits over v0.2.29](https://github.com/dzubakin/strata-scoria/compare/v0.2.29...main). GitHub's contributor
 list shows the upstream authors first: the fork keeps the whole upstream history, so each upstream release merges
 cleanly.
 
@@ -278,10 +278,10 @@ cleanly.
 Плавающий ярус обслуживает 0.90 веса маршрутизации полной модели на ~90K
 ([данные, англ.](docs/bench-results/2026-11-30-float-tier-kept-mass/README.md)).
 
-Strata Scoria — форк [Strata](https://github.com/Niko1221/Strata), локального движка LLM, на его релизе v0.2.28.
+Strata Scoria — форк [Strata](https://github.com/Niko1221/Strata), локального движка LLM, на его релизе v0.2.29.
 Форк сделан под одну задачу: большая модель mixture-of-experts, например Qwen3.8-Flash-Next или
 [Qwen4-35B-A3B](#qwen4-35b-a3b-1), на потребительской видеокарте с 8-16 GB VRAM, на Linux. Каждое изменение форка
-включается явно: если ни одна настройка форка не задана, движок ведёт себя как upstream v0.2.28. Это не официальный
+включается явно: если ни одна настройка форка не задана, движок ведёт себя как upstream v0.2.29. Это не официальный
 релиз Strata.
 
 ### Плавающий ярус
@@ -488,7 +488,7 @@ cmake --build build-cuda --target strata -j8
 
 Strata написан Niko1221 и участниками Strata. Scoria сохраняет его лицензию MIT ([LICENSE](LICENSE)) и берёт каждый
 релиз upstream через merge ([docs/FORK-SYNC.md, англ.](docs/FORK-SYNC.md)). Собственная работа форка —
-[его коммиты поверх v0.2.28](https://github.com/dzubakin/strata-scoria/compare/v0.2.28...main). Список контрибьюторов
+[его коммиты поверх v0.2.29](https://github.com/dzubakin/strata-scoria/compare/v0.2.29...main). Список контрибьюторов
 на GitHub показывает авторов upstream первыми: форк хранит всю историю upstream, поэтому каждый релиз upstream
 сливается чисто.
 
