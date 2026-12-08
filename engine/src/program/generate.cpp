@@ -13415,6 +13415,14 @@ int main(int argc, char** argv) {
 #endif
         const std::vector<std::pair<int32_t, int32_t>>& rank_all = profile_all.empty() ? profile : profile_all;
         src.budget_is_automatic(ram_fallback_resident);   // its clamp line then names no flag
+        // STRATA_KV_HOST_LAZY=1: the lazy K/V copy grows into the RAM after this copy is sized.  Sized on the RAM
+        // available now, the copy takes the room the K/V grows into, and a long prompt under a hard memory limit is
+        // OOM-killed (a 13 GiB MemoryMax at a 90K prompt).  The headroom keeps the unpinned rest of the K/V free.
+        if (const uint64_t lazy_rest = strata::core::qsa_kv_host_lazy_unpinned_bytes(); lazy_rest > 0) {
+            o.resident_headroom += lazy_rest;
+            std::fprintf(stderr, "strata generate: the RAM copy keeps %.2f GiB more free for the lazy K/V copy's growth "
+                                 "to --max-context\n", (double) lazy_rest / 1073741824.0);
+        }
         bool resident_ok = src.pin_cache_complement(xcache, err, o.resident_pin, stage_pairs, lend_from,
                                                     o.resident_headroom, o.resident_budget, &rank_all);
 #if defined(STRATA_USE_HIP) && defined(_WIN32)
