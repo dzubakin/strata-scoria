@@ -169,6 +169,7 @@
 #include <signal.h>
 #include <unistd.h>
 #endif
+#include <csignal>   // signal(SIGTERM, SIG_IGN) of the conversation disk keep: <signal.h> above is Linux-only
 #include "strata/program/pipe_probe.hpp"
 #include "strata/kernels/cvec.hpp"
 #ifdef STRATA_WITH_LOOP
