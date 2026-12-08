@@ -110,6 +110,7 @@ struct ExpertMaskRow {
 
 struct ExpertMask {
     bool on = false;
+    long max_id = -1;
     std::vector<ExpertMaskRow> rows;   // by layer; a layer past the end keeps every expert
 };
 
@@ -144,6 +145,7 @@ ExpertMask expert_mask_parse(const char* what, const char* path) {
         for (long id; in >> id; ++n) {
             if (id < 0 || id >= 512) expert_mask_fail(what, path, at + "expert " + std::to_string(id) + " is outside 0..511");
             row.bits[id >> 5] |= 1u << (id & 31);
+            m.max_id = std::max(m.max_id, id);
         }
         if (!in.eof()) expert_mask_fail(what, path, at + "a token that is not an expert id");
         if (n < 10) expert_mask_fail(what, path, at + "fewer than 10 experts for a top-10");
@@ -254,8 +256,8 @@ void expert_mask_apply(float* logits, int64_t n_tok, int64_t layer, int64_t n_ex
     }
     const ExpertMask& m = expert_mask();
     if (!m.on || n_tok <= 0 || layer < 0 || layer >= (int64_t) m.rows.size()) return;
-    if (n_expert != 512) {   // the file names the 512-expert model's ids: on a pruned model they mean other experts
-        std::fprintf(stderr, "strata: STRATA_EXPERT_MASK needs the 512-expert model (this one has %lld)\n",
+    if (!expert_mask_ids_fit(m.max_id, n_expert)) {
+        std::fprintf(stderr, "strata: STRATA_EXPERT_MASK names expert %ld, this model has %lld a layer\n", m.max_id,
                      (long long) n_expert);
         std::exit(2);
     }

@@ -16,9 +16,12 @@ void route_prior_top10(const float* logits, const int32_t* res_layer, float lamb
 
 /// STRATA_EXPERT_MASK=<file> (opt-in, changes the output): the experts each layer may route to.  Every other expert
 /// gets the router logit -1e30 before the softmax and the top-k.  The full model then routes as the pruned model does.
-/// File: one line per layer, `<layer>: <id> <id> ...` (the 512-expert model's ids, commas or spaces; `#` starts a
+/// File: one line per layer, `<layer>: <id> <id> ...` (the model's own expert ids, commas or spaces; `#` starts a
 /// comment).  A layer without a line keeps every expert.  Unset: no kernel runs.
 bool expert_mask_on();
+/// Whether a mask whose highest id is `max_id` fits a model of `n_expert` experts a layer.  A 512-expert model's
+/// mask on a model pruned below 512 names an id past its experts, so that start stops instead of routing wrong.
+inline bool expert_mask_ids_fit(int64_t max_id, int64_t n_expert) { return n_expert <= 512 && max_id < n_expert; }
 /// The mask of `layer` on `n_tok` rows of `n_expert` router logits, in place (device memory, on `stream`).
 void expert_mask_apply(float* logits, int64_t n_tok, int64_t layer, int64_t n_expert, void* stream);
 /// Whether `layer` may route to `expert`, on the host.  True when the mask is off or has no line for the layer.
