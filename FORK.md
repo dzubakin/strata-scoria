@@ -21,6 +21,18 @@ prompt. It is the combined effect of every row of "What the fork changes" and of
 Both arms of each row read the same weights ([Same weights in both arms](#same-weights-in-both-arms)). Install,
 configuration and model choice: [docs/FORK-GUIDE.md](docs/FORK-GUIDE.md).
 
+## RAM savings
+
+Each row is a before/after pair of host RAM on the same box, model and prompt. The speed side of each row and the
+notes: [README](README.md#ram-savings).
+
+| Model, box | Change | RAM before → after | Proof |
+| --- | --- | --- | --- |
+| Qwen3.8-Flash-Next full 512-expert UD-IQ2_XS, laptop | the whole served fork form against stock v0.2.23, ~90K prompt | peak process RSS 39.9-41.2 → 28.1-28.2 GiB | [2026-11-30-fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| Qwen3.8-Flash-Next, desktop / laptop | `STRATA_KV_HOST_SHRINK=1` with `STRATA_KV_HOST_LAZY=1`, a 20K turn after a 200K one | RssAnon 27.15 → 25.03 / 28.07 → 25.95 GiB (−2.12 each) | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| Qwen4-35B-A3B UD-IQ4_XS, laptop | `--ple-io direct` (upstream setting) | peak process RSS 34.36 → 23.66 GiB at ~90K; file-backed pages, available RAM unchanged; prefill −1.33 %, decode held; 3 pairs | rows not in this repository |
+| Qwen4-35B-A3B UD-IQ4_XS, desktop | `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1` | process RSS idle after a ~90K turn 23.11 → 20.71 GiB; one row an arm | rows not in this repository |
+
 ## The float tier: the full model on a 32 GB RAM box
 
 Qwen3.8-Flash-Next has 512 experts a layer. Its GGUF is 83.6 GB at UD-IQ3_XXS and 75.8 GB at UD-IQ2_XS: the

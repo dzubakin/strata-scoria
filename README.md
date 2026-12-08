@@ -14,7 +14,7 @@ A float tier of MoE experts follows the conversation; every speed gain is measur
 
 <p align="center">
   <a href="#the-float-tier">Float tier</a> · <a href="#measured-against-stock-strata">Measured</a> ·
-  <a href="#qwen4-35b-a3b">Qwen4-35B-A3B</a> · <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
+  <a href="#qwen4-35b-a3b">Qwen4-35B-A3B</a> · <a href="#ram-savings">RAM savings</a> · <a href="#quick-start"><b>Quick start</b></a> · <a href="#what-else-the-fork-changes">Other changes</a> ·
   <a href="#tested-hardware">Hardware</a> · <a href="#credits-and-support">Credits</a> ·
   <a href="#русский">Русский</a>
 </p>
@@ -125,7 +125,7 @@ with `-DSTRATA_GEOMETRY=q4_lite` and prepare the model by upstream's [docs/QWEN4
 40-block trunk view, its pack, and shard 2 as `--ple-gguf`. The float tier and the expert masks are for the
 512-expert model and stay off here.
 
-One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting:
+One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting; measured on the v0.2.26 base:
 
 | Box | Form | Prefill tok/s | Decode tok/s | Read |
 | --- | --- | --- | --- | --- |
@@ -134,8 +134,14 @@ One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting:
 | RX 7800 XT | plus `STRATA_ROUTE_WIN=1`: the served form now | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` alone: decode +4.76 %, 8 pairs |
 | RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | the served form | 1824-1826 ⚠ | 101.5-112.9 ⚠ | rows of one bench, no pair |
 
-⚠ Measured on a build one engine commit older than this release. That commit changes a drafting path these
-settings do not take (a lookup window over 8 rows).
+⚠ Measured on a build one engine commit older than the v0.2.26 release state. That commit changes a drafting path
+these settings do not take (a lookup window over 8 rows).
+
+On v0.2.28 each box ran a parity bench of the new build against the v0.2.26 one in the same served form. The desktop
+reads the same: decode +0.14 %, [−1.95, +2.24], prefill −0.19 %, [−1.51, +1.14], 11 pairs. The laptop reads the
+prompt faster: prefill +4.78 %, [+4.72, +4.84], 6 pairs, from `STRATA_PF_FUSED_KQD`, upstream's v0.2.28 default on
+sm_120; decode is not proven either way (−1.03 %, [−2.38, +0.32]). The laptop serves v0.2.28 with
+`STRATA_GU_NT512=0 STRATA_GR_DOWN_RPW=4` (upstream settings; decode +0.18 %, [−2.30, +2.66], 6 pairs, not proven).
 
 The desktop card runs undervolted (−175 mV GFX offset) under a 190 W power cap (stock 212 W), so it holds higher
 clocks than a stock card. A stock card may read lower; that is not measured. The three flags are upstream switches;
@@ -155,6 +161,23 @@ What the fork adds for this model:
   served forms leave it off.
 - **The fork's memory knobs carry over.** The desktop serves with `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
   STRATA_VRAM_ONLY_MIB=1400`. The conversation cache parks two conversations in RAM on both boxes.
+
+## RAM savings
+
+Host RAM decides whether a big MoE model fits a 32-48 GB box at all, so the fork measures it like speed. Each row is a
+before/after pair on the same box, model and prompt; a row without its pair makes no claim here.
+
+| Model and box | Change | RAM before → after | Speed | Proof |
+| --- | --- | --- | --- | --- |
+| Qwen3.8-Flash-Next, full 512-expert UD-IQ2_XS; RTX 5060 Laptop 8 GB, 48 GB RAM | the whole served fork form against stock v0.2.23, ~90K-token prompt | peak process RSS 39.9-41.2 → 28.1-28.2 GiB (≈ −12 GiB) | faster too: decode ×1.19, prefill ×4.4 | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| Qwen3.8-Flash-Next; RX 7800 XT 16 GB, 32 GB RAM | `STRATA_KV_HOST_SHRINK=1` on top of `STRATA_KV_HOST_LAZY=1`: a 20K-token turn after a 200K one | RssAnon 27.15 → 25.03 GiB (−2.12); available RAM +2.2 GiB | a RAM lever, no speed claim | [kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| Qwen3.8-Flash-Next; RTX 5060 Laptop 8 GB, 48 GB RAM | the same | RssAnon 28.07 → 25.95 GiB (−2.12); available RAM +2.07 GiB | the 20K answer 18 s → 19 s, the 200K one 195 s → 194 s | [kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| Qwen4-35B-A3B UD-IQ4_XS; RTX 5060 Laptop 8 GB, 48 GB RAM | `--ple-io direct` (upstream setting): the engine reads the PLE table from disk instead of mapping it | peak process RSS 34.36 → 23.66 GiB (−10.7) at a ~90K-token prompt | prefill −1.33 %, [−1.45, −1.20]; decode held: +2.98 %, [−1.35, +7.31], inside the bench's 3.1 % A/A spread; 3 pairs | rows not in this repository |
+| Qwen4-35B-A3B UD-IQ4_XS; RX 7800 XT 16 GB, 32 GB RAM | `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1` | process RSS idle after a ~90K-token turn 23.11 → 20.71 GiB (−2.40); at start 22.65 → 20.23 GiB | no cost seen: decode 107.4 → 111.5 tok/s, prefill 2086.8 → 2082.7 tok/s; one row an arm, no interval | rows not in this repository |
+
+The `--ple-io direct` saving is file-backed: the mapped PLE pages were ones the kernel can drop, so available RAM
+stays the same (19.65 → 19.70 GiB). It takes ~11 GiB out of the engine's resident set, not out of the page cache.
+The KV rows are anonymous memory the engine gives back to the system. Each lever is on in its box's served form.
 
 ## Quick start
 
@@ -232,7 +255,7 @@ cleanly.
 
 <p align="center">
   <a href="#плавающий-ярус">Плавающий ярус</a> · <a href="#замеры-против-стокового-strata">Замеры</a> ·
-  <a href="#qwen4-35b-a3b-1">Qwen4-35B-A3B</a> · <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> ·
+  <a href="#qwen4-35b-a3b-1">Qwen4-35B-A3B</a> · <a href="#экономия-ram">Экономия RAM</a> · <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> ·
   <a href="#проверенное-железо">Железо</a> · <a href="#авторы-и-поддержка">Авторы</a>
 </p>
 
@@ -350,7 +373,7 @@ UD-IQ4_XS от Unsloth. Соберите движок с `-DSTRATA_GEOMETRY=q4_l
 [docs/QWEN4_35B.md из upstream (англ.)](docs/QWEN4_35B.md): вид trunk на 40 блоков, его пак и второй шард как
 `--ple-gguf`. Плавающий ярус и маски экспертов сделаны для модели на 512 экспертов, здесь они выключены.
 
-Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2:
+Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2; замерено на базе v0.2.26:
 
 | Машина | Конфигурация | Prefill tok/s | Decode tok/s | Замер |
 | --- | --- | --- | --- | --- |
@@ -359,8 +382,14 @@ UD-IQ4_XS от Unsloth. Соберите движок с `-DSTRATA_GEOMETRY=q4_l
 | RX 7800 XT | плюс `STRATA_ROUTE_WIN=1`: рабочая конфигурация сейчас | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` отдельно: decode +4.76 %, 8 пар |
 | RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | рабочая конфигурация | 1824-1826 ⚠ | 101.5-112.9 ⚠ | прогоны одного замера, без пар |
 
-⚠ Замерено на сборке, которая на один коммит движка старше этого релиза. Этот коммит меняет путь черновиков, который
-при этих настройках не работает (окно lookup больше 8 строк).
+⚠ Замерено на сборке, которая на один коммит движка старше итогового состояния релиза v0.2.26. Этот коммит меняет путь
+черновиков, который при этих настройках не работает (окно lookup больше 8 строк).
+
+На v0.2.28 каждая машина прошла замер паритета: новая сборка против сборки v0.2.26 в той же рабочей конфигурации.
+Десктоп показывает то же: decode +0.14 %, [−1.95, +2.24], prefill −0.19 %, [−1.51, +1.14], 11 пар. Ноутбук читает
+промпт быстрее: prefill +4.78 %, [+4.72, +4.84], 6 пар, за счёт `STRATA_PF_FUSED_KQD` — в v0.2.28 upstream включает его
+по умолчанию на sm_120; decode не доказан ни в одну сторону (−1.03 %, [−2.38, +0.32]). Ноутбук работает на v0.2.28 с
+`STRATA_GU_NT512=0 STRATA_GR_DOWN_RPW=4` (параметры upstream; decode +0.18 %, [−2.30, +2.66], 6 пар, не доказано).
 
 Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W), поэтому
 держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Все три флага — переключатели
@@ -380,6 +409,24 @@ upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_
   Включается явно; рабочие конфигурации его не включают.
 - **Параметры памяти форка работают и здесь.** Десктоп работает с `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
   STRATA_VRAM_ONLY_MIB=1400`. Кэш разговоров держит в RAM два разговора на обеих машинах.
+
+### Экономия RAM
+
+От объёма RAM зависит, влезет ли большая модель MoE на машину с 32-48 GB вообще, поэтому форк замеряет память так же,
+как скорость. Каждая строка — пара «до/после» на той же машине, модели и промпте; строка без пары здесь ничего не
+утверждает.
+
+| Модель и машина | Изменение | RAM до → после | Скорость | Данные (англ.) |
+| --- | --- | --- | --- | --- |
+| Qwen3.8-Flash-Next, полная UD-IQ2_XS на 512 экспертов; RTX 5060 Laptop 8 GB, 48 GB RAM | вся рабочая конфигурация форка против стокового v0.2.23, промпт ~90K токенов | пиковый RSS процесса 39.9-41.2 → 28.1-28.2 GiB (≈ −12 GiB) | и быстрее: decode ×1.19, prefill ×4.4 | [fork-vs-stock-rtx5060](docs/bench-results/2026-11-30-fork-vs-stock-rtx5060/README.md) |
+| Qwen3.8-Flash-Next; RX 7800 XT 16 GB, 32 GB RAM | `STRATA_KV_HOST_SHRINK=1` поверх `STRATA_KV_HOST_LAZY=1`: ход на 20K токенов после хода на 200K | RssAnon 27.15 → 25.03 GiB (−2.12); доступная RAM +2.2 GiB | параметр памяти, на скорость не претендует | [kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| Qwen3.8-Flash-Next; RTX 5060 Laptop 8 GB, 48 GB RAM | то же | RssAnon 28.07 → 25.95 GiB (−2.12); доступная RAM +2.07 GiB | ответ на 20K 18 с → 19 с, на 200K 195 с → 194 с | [kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| Qwen4-35B-A3B UD-IQ4_XS; RTX 5060 Laptop 8 GB, 48 GB RAM | `--ple-io direct` (параметр upstream): движок читает таблицу PLE с диска, а не отображает её в память | пиковый RSS процесса 34.36 → 23.66 GiB (−10.7) на промпте ~90K токенов | prefill −1.33 %, [−1.45, −1.20]; decode держится: +2.98 %, [−1.35, +7.31], внутри разброса A/A замера 3.1 %; 3 пары | прогонов нет в репозитории |
+| Qwen4-35B-A3B UD-IQ4_XS; RX 7800 XT 16 GB, 32 GB RAM | `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1` | RSS процесса в простое после хода ~90K токенов 23.11 → 20.71 GiB (−2.40); на старте 22.65 → 20.23 GiB | потерь не видно: decode 107.4 → 111.5 tok/s, prefill 2086.8 → 2082.7 tok/s; один прогон на вариант, без интервала | прогонов нет в репозитории |
+
+Экономия `--ple-io direct` — файловые страницы: отображённые страницы PLE ядро может сбросить, поэтому доступная RAM
+не меняется (19.65 → 19.70 GiB). Из резидентного набора движка уходит ~11 GiB, из страничного кэша — нет. Строки K/V —
+анонимная память, которую движок отдаёт системе. Каждый параметр включён в рабочей конфигурации своей машины.
 
 ### Быстрый старт
 
