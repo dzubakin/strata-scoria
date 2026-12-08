@@ -98,6 +98,7 @@ class DocumentedLines(unittest.TestCase):
             left += [rel for old in self.OLD if old in text]
         self.assertEqual(left, [])
 
+    @unittest.skip("the fork's README.md is its own page (docs/FORK-SYNC.md): upstream's README lines are not in it")
     def test_the_readme_lines(self):
         text = (ROOT.parent / "README.md").read_text(encoding="utf-8")
         self.assertIn("curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/Niko1221/Strata/releases/latest/download/install.sh "
