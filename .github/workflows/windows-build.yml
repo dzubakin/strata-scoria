@@ -1,0 +1,185 @@
+# Windows x86-64 test build of the fork: the cuda13 engine package and the per-user NSIS installer of the desktop app.
+#
+# Upstream builds both by hand on its release PC (tools/packaging/README.md, the windows-x86_64-cuda row). This workflow repeats those
+# steps on a clean GitHub runner: the fork gets a Windows build to try. What differs from a release:
+#   - nothing is signed: no Authenticode, no feed key, and no updater artifacts (tauri.conf.json keeps createUpdaterArtifacts: false);
+#   - the engine is built without PDBs (STRATA_KEEP_SYMBOLS=0); ENGINE_ARCHS or the dispatch input can narrow its architecture set;
+#   - the DeepSeek Harness is built here from its pinned commit (app/desktop/harness-pin.json); when that fails, the installer is built
+#     without it (resources/harness stays empty) and the run shows a warning.
+# No secrets are read. The CUDA toolkit comes from NVIDIA's redistributable archives, each checked against the SHA-256 of its manifest.
+
+name: Windows build
+
+on:
+  push:
+    branches: [ci/windows-build]
+  workflow_dispatch:
+    inputs:
+      archs:
+        description: 'Engine architectures (semicolons, e.g. 89 or 75;86;89;120); "all" = the cuda13 variant set'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # The architectures of a push build: the last one also gets PTX. "all" = the cuda13 set of build_cuda_windows.py (75;86;89;120 + 120 PTX).
+  ENGINE_ARCHS: 'all'
+  CUDA_REDIST_VERSION: '13.0.3'
+
+jobs:
+  engine:
+    name: Engine cuda13
+    runs-on: windows-2022
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Runner resources
+        shell: pwsh
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+          "RAM GB: " + [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)
+          "CPUs: $env:NUMBER_OF_PROCESSORS"
+      - name: CUDA toolkit (redistributable archives)
+        shell: python
+        run: |
+          import hashlib, json, os, shutil, urllib.request, zipfile
+          from pathlib import Path
+          base = "https://developer.download.nvidia.com/compute/cuda/redist/"
+          version = os.environ["CUDA_REDIST_VERSION"]
+          parts = ["cuda_cccl", "cuda_crt", "cuda_cudart", "cuda_nvcc", "libnvvm", "cuda_nvtx", "cuda_profiler_api", "cuda_nvml_dev",
+                   "libcublas", "libnvjitlink"]
+          root = Path("C:/cuda-" + version)
+          work = Path(os.environ["RUNNER_TEMP"]) / "cuda-redist"
+          work.mkdir(parents=True, exist_ok=True)
+          with urllib.request.urlopen(base + "redistrib_%s.json" % version) as r:
+              manifest = json.load(r)
+          for name in parts:
+              entry = manifest[name]["windows-x86_64"]
+              archive = work / Path(entry["relative_path"]).name
+              print("%s %s" % (name, manifest[name]["version"]), flush=True)
+              urllib.request.urlretrieve(base + entry["relative_path"], archive)
+              digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+              if digest != entry["sha256"]:
+                  raise SystemExit("%s: sha256 %s, the manifest says %s" % (archive.name, digest, entry["sha256"]))
+              with zipfile.ZipFile(archive) as z:
+                  z.extractall(work / "x")
+              (top,) = (work / "x").iterdir()                  # the archive holds one folder: <name>-windows-x86_64-<version>-archive
+              shutil.copytree(top, root, dirs_exist_ok=True)
+              shutil.rmtree(work / "x")
+              archive.unlink()
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write("CUDA_PATH=%s\nCUDA_PATH_V13_0=%s\n" % (root, root))
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path:
+              path.write(str(root / "bin") + "\n")
+          for sub in ("bin", "bin/x64", "lib/x64", "nvvm/bin"):
+              d = root / sub
+              print(sub + ": " + (" ".join(sorted(p.name for p in d.iterdir())[:40]) if d.is_dir() else "(none)"))
+      - name: Ninja
+        run: python -m pip install ninja
+      - name: Build the engine package
+        shell: cmd
+        env:
+          BUILD_JOBS: '3'                 # 4 cores, 16 GB: nvcc takes several GB a job
+          STRATA_KEEP_SYMBOLS: '0'
+          OUT: ${{ github.workspace }}\out-engine
+          ARCHS_PICK: ${{ github.event.inputs.archs || env.ENGINE_ARCHS }}
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "ARCHS=%ARCHS_PICK%"
+          if /i "%ARCHS%"=="all" set "ARCHS="
+          echo ARCHS=%ARCHS%
+          where cl nvcc cmake ninja
+          nvcc --version
+          py -3 tools\packaging\build_cuda_windows.py cuda13
+      - name: Upload the engine package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: strata-engine-windows-x86_64-cuda13
+          path: out-engine
+          if-no-files-found: error
+          retention-days: 14
+
+  app:
+    name: Desktop installer (NSIS)
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            app/host/package-lock.json
+            app/desktop/package-lock.json
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+      - name: The private Node runtime
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app\desktop\scripts\fetch-node.ps1
+      - name: The Control component
+        run: python app/desktop/scripts/stage-control.py
+      - name: The App Host UI
+        run: |
+          npm ci --prefix app/host
+          npm --prefix app/host run build
+      - name: The DeepSeek Harness (pinned commit)
+        id: harness
+        continue-on-error: true
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+          COREPACK_INTEGRITY_KEYS: '0'
+        run: |
+          $commit = (Get-Content app/desktop/harness-pin.json -Raw | ConvertFrom-Json).commit
+          $src = Join-Path $env:RUNNER_TEMP 'dsh'
+          git init -q $src
+          git -C $src config core.longpaths true
+          git -C $src fetch -q --depth 1 https://github.com/deepseek-ai/deepseek-harness $commit
+          if ($LASTEXITCODE) { exit 1 }
+          git -C $src checkout -q FETCH_HEAD
+          Push-Location $src
+          corepack pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit 1 }
+          corepack pnpm run build:artifacts
+          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
+          node app/desktop/scripts/stage-harness.mjs --src $src --out (Join-Path $env:RUNNER_TEMP 'harness-stage')
+          if ($LASTEXITCODE) { exit 1 }
+      - name: The Harness into the bundle
+        run: |
+          $dest = 'app/desktop/src-tauri/resources/harness'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          if ('${{ steps.harness.outcome }}' -eq 'success') {
+            Copy-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'harness-stage\*') $dest
+            Get-Content (Join-Path $dest 'BUNDLE.json') -TotalCount 12
+          } else {
+            '::warning::the Harness did not build: this installer carries none (the app agent chat needs it)'
+          }
+      - name: Build the installer
+        working-directory: app/desktop
+        run: |
+          npm ci
+          npx tauri build --bundles nsis
+      - name: Upload the installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: strata-desktop-windows-x64-nsis
+          path: app/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
