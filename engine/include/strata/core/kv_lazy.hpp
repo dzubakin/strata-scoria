@@ -53,6 +53,13 @@ inline int64_t kv_lazy_blocks(const KvLazy& l, int64_t cells) {
     return std::min(l.pages, ((cells + l.page_cells - 1) / l.page_cells + step - 1) / step * step);
 }
 
+/// The bytes of the copy not pinned yet: what its growth to the whole context still takes from the RAM.
+inline uint64_t kv_lazy_unpinned_bytes(const KvLazy& l) {
+    uint64_t n = 0;
+    for (const auto& a : l.arrays) n += (uint64_t) (l.pages - l.done) * a.second;
+    return n;
+}
+
 /// Pins the copy as far as `cells` (whole steps): one registration per array for the blocks past `done`.  false: a
 /// registration failed; the ones this call made are undone and `done` stays.
 inline bool kv_lazy_pin(KvLazy& l, int64_t cells, const KvLazyPin& pin, const KvLazyUnpin& unpin) {
