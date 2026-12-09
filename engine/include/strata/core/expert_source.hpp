@@ -183,6 +183,13 @@ int64_t choose_resident_keep_from(const std::vector<uint64_t>& slot_bytes, uint6
 /// (the caller copies out's bytes there).  False, and nothing changed, unless `in` is in the copy and `out` is not.
 bool exchange_cache_complement(std::vector<uint64_t>& offsets, size_t in, size_t out);
 
+/// The compact copy of `bytes` gives its last `give` bytes back (the copy is laid out hottest first, so its tail holds
+/// the coldest experts): every expert whose bytes reach past `bytes - give` leaves it (kNoCacheComplement: read from
+/// the files again).  `blob_bytes(index)` is the size of expert `index`.  Returns the copy's new size, `bytes - give`
+/// (0 when `give` is the whole copy or more).
+uint64_t cut_cache_complement_tail(std::vector<uint64_t>& offsets, const std::function<uint64_t(size_t)>& blob_bytes,
+                                   uint64_t bytes, uint64_t give);
+
 /// A layer split: add each stage's lend region to a plan built from the complement plus every stage's
 /// cache (the `additional_gpu_pairs` shape).  Each region lists one stage's (layer, expert) pairs, the
 /// pairs in its cache's highest slots first - the slots the prompt path borrows, from the tail in.  A pair
@@ -921,6 +928,12 @@ public:
     /// The budget passed to `pin_cache_complement` is the automatic RAM copy's (the engine chose it because the expert
     /// arena did not fit), not --resident-budget-gib: the line printed when it is cut names no flag.  Set BEFORE it.
     void budget_is_automatic(bool automatic) { budget_automatic_ = automatic; }
+    /// The RAM copy gives at least `bytes` of its coldest tail back to the OS (cut_cache_complement_tail, then the
+    /// whole pages past the cut are dropped): the room a growing lazy K/V copy takes.  Only a pageable copy that no
+    /// exchange is touching: nothing staged, no rotation, not page-locked, registered or locked in the working set.
+    /// The caller has quiesced the device and the adaptive tier's swaps.  Returns the bytes the copy shrank by (0:
+    /// refused or empty).
+    uint64_t give_back_complement(uint64_t bytes);
     void close();
 
     bool mapped() const { return base_ != nullptr; }

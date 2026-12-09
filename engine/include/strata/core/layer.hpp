@@ -320,6 +320,8 @@ bool qsa_kv_host_ensure(int64_t cells);
 bool qsa_kv_host_lazy();
 /// The lazy host copies' bytes not pinned yet (0: no lazy copy): the RAM their growth to --max-context still takes.
 uint64_t qsa_kv_host_lazy_unpinned_bytes();
+/// The lazy host copies' pinned bytes once they hold `cells` cells (kv_lazy_bytes_at; 0 cells: pinned now).
+uint64_t qsa_kv_host_pinned_bytes_at(int64_t cells);
 /// STRATA_KV_HOST_SHRINK=1 (opt-in) with the lazy copy: a conversation shorter than the pinned copy by two steps or
 /// more gives the steps past its own back (strata/core/kv_lazy.hpp).
 bool qsa_kv_host_shrink_on();
