@@ -3449,6 +3449,22 @@ bool FileExpertSource::read_direct(const Fill* fills, size_t n) const {
         sc.buf = posix_memalign(&p, (size_t) kSector, sc.cap) == 0 ? (uint8_t*) p : nullptr;
         if (sc.buf == nullptr) { sc.cap = 0; return false; }
     }
+    // The scratch keeps the size of the thread's largest batch.  The prefill stagers hold ~14-27 MiB each, ~0.44 GiB
+    // in all.  So between batches its pages go to the kernel as lazily free (MADV_FREE).  Where RAM is free, the next
+    // batch writes into the same pages with no fault.  Under memory pressure (a cgroup limit too), the reclaim takes
+    // them without swap, and the process lives.  Each return below runs it after the last read has completed.
+    // STRATA_SCRATCH_LAZYFREE=0 keeps the old resident scratch.
+    static const bool lazy_free = [] {
+        const char* v = std::getenv("STRATA_SCRATCH_LAZYFREE");
+        return v == nullptr || std::strcmp(v, "0") != 0;
+    }();
+    struct LazyFree {
+        Scratch& s;
+        bool on;
+        ~LazyFree() {
+            if (on && s.buf != nullptr && s.cap > 0) (void) madvise(s.buf, s.cap, MADV_FREE);
+        }
+    } lazy{sc, lazy_free};
     sc.got.assign(sc.req.size(), -1);
     sc.cb.resize(std::min<size_t>(sc.req.size(), (size_t) kDepth));
     sc.cbp.resize(sc.cb.size());

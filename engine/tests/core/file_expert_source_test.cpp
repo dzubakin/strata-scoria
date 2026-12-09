@@ -688,6 +688,25 @@ void test_unbuffered_reads() {
                 std::memcmp(copy.data(), bytes.data() + (size_t) (2 * BLOB), (size_t) BLOB) == 0,
             "an unbuffered copy_blob differs from the file");
     require(source.direct_fallbacks() == 0, "an unbuffered read fell back to the mapping");
+#if defined(__linux__)
+    // #12825: after a batch the read scratch is lazily free (MADV_FREE): the memory reclaim under a cgroup limit can
+    // take it.  smaps_rollup reports such pages as LazyFree; nothing else in this process frees lazily.
+    {
+        std::vector<uint8_t> out((size_t) (experts * BLOB));
+        const int32_t bl[experts] = {0, 0, 0}, be[experts] = {0, 1, 2};
+        uint8_t* const bd[experts] = {out.data(), out.data() + BLOB, out.data() + 2 * BLOB};
+        require(source.copy_blobs(bl, be, bd, (size_t) experts) &&
+                    std::memcmp(out.data(), bytes.data(), (size_t) (experts * BLOB)) == 0,
+                "an unbuffered copy_blobs batch differs from the file");
+        std::ifstream rollup("/proc/self/smaps_rollup");
+        std::string line;
+        long long lazy_kb = -1;
+        while (std::getline(rollup, line))
+            if (line.rfind("LazyFree:", 0) == 0) lazy_kb = std::atoll(line.c_str() + 9);
+        if (lazy_kb < 0) std::cout << "file_expert_source_test: LazyFree check skipped (no smaps_rollup field)\n";
+        else require(lazy_kb > 0, "the read scratch is not lazily free after a copy_blobs batch");
+    }
+#endif
     source.close();
 }
 
