@@ -861,6 +861,11 @@ bool qsa_kv_host_ensure(int64_t cells) {
     return true;
 }
 bool qsa_kv_host_lazy() { return !g_kv_lazy.empty(); }
+uint64_t qsa_kv_host_lazy_unpinned_bytes() {
+    uint64_t n = 0;
+    for (const KvLazy& l : g_kv_lazy) n += strata::core::kv_lazy_unpinned_bytes(l);
+    return n;
+}
 bool qsa_kv_host_shrink_on() {
     static const bool on = [] { const char* e = std::getenv("STRATA_KV_HOST_SHRINK"); return e != nullptr && e[0] == '1'; }();
     return on && !g_kv_lazy.empty();
