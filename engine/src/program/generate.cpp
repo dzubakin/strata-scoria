@@ -13598,6 +13598,24 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: the prompt path's expert reads %s\n",
                              pd ? "go unbuffered (STRATA_PROMPT_DIRECT=1)" : ("stay buffered: " + pw).c_str());
             }
+            // The file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
+            // reader (set_io_prefetch refuses an unbuffered source) and stayed off after the switch to the file cache:
+            // no read-ahead, no whole-blob preads on the prompt path.  Start them now under the same rule.  Measured on
+            // an 8 GB card (UD-IQ4_XS, 18 GiB memory cap, cold file, 3 pairs): decode 57.9 -> 67.9 tok/s (+17 %, 95 %
+            // interval +11..+23 %), a 90K prompt read in 70 s instead of 150 s.  The routing-aware prefetch started
+            // here too cost decode instead (-3..-23 %, one run a cap), so it stays as set up above.
+            if (!ub && ub != was && !src.io_prefetch() && !gpu_holds_all) {
+                const char* io_pf_env = std::getenv("STRATA_IO_PREFETCH");
+                const bool dflt = (io_pf_env == nullptr || io_pf_env[0] == '\0') && src.linux_io_defaults();
+                if (dflt || (io_pf_env != nullptr && std::atoi(io_pf_env) != 0)) {
+                    const char* th = std::getenv("STRATA_IO_PF_THREADS");
+                    src.set_io_prefetch(true, th != nullptr ? std::atoi(th) : 0);
+                    io_pf_by_default = dflt && src.io_prefetch();
+                    std::fprintf(stderr, "strata generate: the file tier's io prefetch %s after the switch to the file cache "
+                                         "(STRATA_IO_PREFETCH=0 keeps it off)\n",
+                                 src.io_prefetch() ? "starts" : "cannot start");
+                }
+            }
         }
 #endif
     }
