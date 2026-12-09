@@ -273,6 +273,10 @@ public:
     /// says how many of the run's tokens that is (-1 when the run read them all).  A read beside the batch slots
     /// (STRATA_PIPED_CONCURRENT) gives way to a waiting shorter request there.
     std::function<bool()> stop_at_chunk;
+    /// The host-memory room check between chunks: before every chunk but the first (the layer-major path: before
+    /// every super-chunk but the first).  The stager has finished the previous chunk's reads there, so nothing reads
+    /// the source's RAM copy and the caller may give part of it back (generate.cpp: the copy's room check).
+    std::function<void()> on_room;
     /// 149-prefetch (STRATA_RAM_ADAPT2): a layer's routed expert ids (T x k, -1 = none) after the prompt path downloaded them
     /// for its grouping on the host; a policy may count them. Not called on the paths that keep the ids on the GPU.
     std::function<void(int64_t layer, const int32_t* ids, int64_t n)> on_routes;

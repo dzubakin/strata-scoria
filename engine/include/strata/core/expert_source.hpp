@@ -209,6 +209,14 @@ int64_t append_stage_lend_regions(int64_t n_layers, int64_t n_expert, const std:
 /// "0" none (the complement first, as before #6583), "1".."99" that percent, anything else or unset: all (100).  `why` (optional) says which rule decided.
 int split_lend_reserve_percent(const char* env, std::string* why = nullptr);
 
+/// #12825: the bytes the pageable RAM copy gives back at a room check (generate.cpp: copy_room).  0 without a cgroup
+/// limit, with the check off (`floor` 0) or with the room at the floor or above.  Under the floor: enough to bring the
+/// room to twice the floor, so the next few chunks do not each give a sliver back.
+inline uint64_t copy_room_give(const HostMemory& m, uint64_t floor) {
+    if (floor == 0 || m.cgroup_limit == ~uint64_t{0} || m.cgroup_room >= floor) return 0;
+    return 2 * floor - m.cgroup_room;
+}
+
 }  // namespace detail
 
 

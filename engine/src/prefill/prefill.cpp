@@ -4660,6 +4660,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #endif
     for (int64_t c0 = 0; c0 < n; c0 += C) {
         if (should_stop && should_stop()) { err = "cancelled"; return false; }
+        if (c0 > 0 && on_room) on_room();   // the previous chunk's stager reads are done (its StagerDone below)
         // the first stage: end the run before this chunk (every chunk before it is handed on; the caller's drain
         // waits for the later stages to read them)
         if (c0 > 0 && hand_in_ == nullptr && stop_at_chunk && stop_at_chunk()) {
@@ -9918,6 +9919,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
     }
 #endif
     for (size_t sci = 0; sci < supers.size(); ++sci) {
+        if (sci > 0 && on_room) on_room();   // every layer's lm_experts finished its stager reads (its StagerDone)
         const std::vector<LmSub>& subs = supers[sci];
         int64_t Sn = 0;
         for (const LmSub& sb : subs) Sn = std::max(Sn, sb.t0 + sb.T);
