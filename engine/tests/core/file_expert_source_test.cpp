@@ -370,6 +370,24 @@ void test_resident_exchange() {
     require(offsets == before, "exchanging back did not restore the plan");
 }
 
+// #12825: the copy gives its tail back for the lazy K/V copy's growth: the experts reaching past the cut leave it
+void test_complement_tail_cut() {
+    using namespace strata::core::detail;
+    // 5 experts of 10 bytes packed hottest first at 0, 10, 20, 30, 40; index 2 is in the GPU cache
+    std::vector<uint64_t> offsets = {0, 10, kNoCacheComplement, 20, 30, 40};
+    const auto size = [](size_t) -> uint64_t { return 10; };
+    require(cut_cache_complement_tail(offsets, size, 50, 15) == 35, "the cut is not at bytes - give");
+    // (5) at 40 and (4) at 30 reach past 35: both leave; (4) ends at 40 > 35 though it starts below the cut
+    require(offsets[4] == kNoCacheComplement && offsets[5] == kNoCacheComplement, "an expert past the cut stayed");
+    require(offsets[0] == 0 && offsets[1] == 10 && offsets[3] == 20, "an expert below the cut left");
+    require(cut_cache_complement_tail(offsets, size, 35, 0) == 35 && offsets[3] == 20, "giving nothing changed the copy");
+    require(cut_cache_complement_tail(offsets, size, 35, 100) == 0, "giving more than the copy did not empty it");
+    for (uint64_t o : offsets) require(o == kNoCacheComplement, "an expert stayed in an empty copy");
+    std::vector<uint64_t> edge = {0, 10, 20, 30, 40};
+    require(cut_cache_complement_tail(edge, size, 50, 10) == 40 && edge[3] == 30 && edge[4] == kNoCacheComplement,
+            "an expert ending at the cut left the copy");
+}
+
 // #4051: the wait for the RAM an arena needs (an engine still exiting gives it back a few seconds late)
 void test_wait_for_ram() {
     using namespace strata::core::detail;
@@ -1458,6 +1476,7 @@ int main(int argc, char** argv) {
         test_resident_lend_region();
         test_split_lend_regions();
         test_resident_exchange();
+        test_complement_tail_cut();
         test_resident_memory_budget();
         test_pin_pacing();
         test_wait_for_ram();

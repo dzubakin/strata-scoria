@@ -60,6 +60,14 @@ inline uint64_t kv_lazy_unpinned_bytes(const KvLazy& l) {
     return n;
 }
 
+/// The bytes pinned once the copy holds `cells` cells: kv_lazy_blocks(cells), never fewer than the blocks pinned now.
+inline uint64_t kv_lazy_bytes_at(const KvLazy& l, int64_t cells) {
+    const int64_t blocks = std::max(l.done, cells > 0 ? kv_lazy_blocks(l, cells) : (int64_t) 0);
+    uint64_t n = 0;
+    for (const auto& a : l.arrays) n += (uint64_t) blocks * a.second;
+    return n;
+}
+
 /// Pins the copy as far as `cells` (whole steps): one registration per array for the blocks past `done`.  false: a
 /// registration failed; the ones this call made are undone and `done` stays.
 inline bool kv_lazy_pin(KvLazy& l, int64_t cells, const KvLazyPin& pin, const KvLazyUnpin& unpin) {

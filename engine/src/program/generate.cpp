@@ -13265,6 +13265,14 @@ int main(int argc, char** argv) {
         std::vector<strata::core::VmmChunk> spare;   // out of the cache, not (yet) in the K/V
         int64_t grows = 0, trims = 0, fresh = 0, evicted = 0, refilled = 0;
     } kvg;
+    // The pageable RAM copy of the experts beside the lazy K/V host copy (STRATA_KV_HOST_LAZY=1): the copy is sized
+    // without the room the K/V grows into and gives its coldest tail back as the K/V pins more than it ever held
+    // (FileExpertSource::give_back_complement).  Set where the copy is sized.
+    struct CopyYield {
+        bool on = false;
+        uint64_t high = 0;                // the K/V copy's most pinned bytes so far: the copy gave back all growth past
+        uint64_t given = 0;               // ... the pin at sizing, `given` in all
+    } copy_yield;
     // Pools made elastic at session init map only their first cells, so they grow whenever the session is elastic: a
     // cache that cannot give slots (no VMM range, residency table or expert source, or a top at or under the floor)
     // only means the K/V grows from new VRAM (kv_grow_rules.hpp).  Before, such a start left the pools at their first
@@ -13292,6 +13300,22 @@ int main(int argc, char** argv) {
     // Room for `cells` cells (rounded up to a step).  `quiesce` must leave nothing running on the device and land
     // the adaptive tier's swaps (a swap in flight could still be writing a slot given up here).
     auto kvg_ensure = [&](int64_t cells, const std::function<void()>& quiesce) -> bool {
+        // the RAM copy makes the room the lazy K/V copy is about to pin, before it pins it (under a hard memory limit
+        // the pin first would go over it)
+        if (copy_yield.on) {
+            const uint64_t after = strata::core::qsa_kv_host_pinned_bytes_at(std::min<int64_t>(o.max_context, cells));
+            if (after > copy_yield.high) {
+                quiesce();
+                const uint64_t want = after - copy_yield.high, gave = src.give_back_complement(want);
+                copy_yield.high = after;
+                copy_yield.given += gave;
+                std::fprintf(stderr, "strata: the RAM copy gave %.2f GiB of its coldest experts back for the lazy K/V copy's "
+                                     "growth (%.2f GiB in all, the copy holds %.2f GiB)%s\n",
+                             (double) gave / 1073741824.0, (double) copy_yield.given / 1073741824.0,
+                             (double) src.resident_bytes() / 1073741824.0,
+                             gave < want ? "; WARNING: it could not give all the room asked for" : "");
+            }
+        }
         // the lazy host copy (STRATA_KV_HOST_LAZY=1) first: every caller below is a place the cells grow
         if (!strata::core::qsa_kv_host_ensure(std::min<int64_t>(o.max_context, cells))) return false;
         if (!kvg.on || cells <= kvg.cells) return true;
@@ -13811,11 +13835,24 @@ int main(int argc, char** argv) {
         src.budget_is_automatic(ram_fallback_resident);   // its clamp line then names no flag
         // STRATA_KV_HOST_LAZY=1: the lazy K/V copy grows into the RAM after this copy is sized.  Sized on the RAM
         // available now, the copy takes the room the K/V grows into, and a long prompt under a hard memory limit is
-        // OOM-killed (a 13 GiB MemoryMax at a 90K prompt).  The headroom keeps the unpinned rest of the K/V free.
+        // OOM-killed (a 13 GiB MemoryMax at a 90K prompt).  A pageable copy (Linux) gives that room back as the K/V
+        // grows (kvg_ensure: copy_yield); a page-locked one, or STRATA_COPY_YIELD=0, keeps the unpinned rest of the K/V
+        // free from the start, which a 90K request at a 371,712-token window left 2.8 of 3.5 GiB unused (#12825).
         if (const uint64_t lazy_rest = strata::core::qsa_kv_host_lazy_unpinned_bytes(); lazy_rest > 0) {
-            o.resident_headroom += lazy_rest;
-            std::fprintf(stderr, "strata generate: the RAM copy keeps %.2f GiB more free for the lazy K/V copy's growth "
-                                 "to --max-context\n", (double) lazy_rest / 1073741824.0);
+            const char* const yv = std::getenv("STRATA_COPY_YIELD");
+#if defined(__linux__)
+            copy_yield.on = !o.resident_pin && !(yv != nullptr && yv[0] == '0');
+#endif
+            if (copy_yield.on) {
+                copy_yield.high = strata::core::qsa_kv_host_pinned_bytes_at(0);
+                std::fprintf(stderr, "strata generate: the RAM copy gives its coldest experts back as the lazy K/V copy "
+                                     "grows (up to %.2f GiB at --max-context; STRATA_COPY_YIELD=0 keeps that room free "
+                                     "from the start)\n", (double) lazy_rest / 1073741824.0);
+            } else {
+                o.resident_headroom += lazy_rest;
+                std::fprintf(stderr, "strata generate: the RAM copy keeps %.2f GiB more free for the lazy K/V copy's growth "
+                                     "to --max-context\n", (double) lazy_rest / 1073741824.0);
+            }
         }
         bool resident_ok = src.pin_cache_complement(xcache, err, o.resident_pin, stage_pairs, lend_from,
                                                     o.resident_headroom, o.resident_budget, &rank_all);

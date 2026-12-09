@@ -136,6 +136,10 @@ int main() {
     uint64_t per_block = 0;
     for (const auto& a : l.arrays) per_block += a.second;
     CHECK(sc::kv_lazy_unpinned_bytes(l) == (uint64_t) l.pages * per_block);   // nothing pinned: the whole copy
+    // #12825: what a pin to `cells` will hold, asked before the pin (the RAM copy makes that room first)
+    CHECK(sc::kv_lazy_bytes_at(l, 0) == 0);
+    CHECK(sc::kv_lazy_bytes_at(l, sc::kKvLazyFirstCells) == (uint64_t) first * per_block);
+    CHECK(sc::kv_lazy_bytes_at(l, (int64_t) l.pages * l.page_cells * 2) == (uint64_t) l.pages * per_block);
 
     // grow: the first pin, then one more registration per array to 150K cells
     CHECK(sc::kv_lazy_pin(l, sc::kKvLazyFirstCells, pin, unpin) && l.done == first);
@@ -143,6 +147,7 @@ int main() {
     const int64_t long_end = sc::kv_lazy_blocks(l, 150000);
     CHECK(l.done == long_end && l.ends.size() == 2 && ledger_matches(l, g));
     CHECK(sc::kv_lazy_unpinned_bytes(l) == (uint64_t) (l.pages - long_end) * per_block);
+    CHECK(sc::kv_lazy_bytes_at(l, 100) == (uint64_t) long_end * per_block);   // never below what is pinned now
     fill(l, 0, l.done);
 
     // a request about as long keeps its pins (less than two steps to give back)

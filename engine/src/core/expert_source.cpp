@@ -383,6 +383,14 @@ bool exchange_cache_complement(std::vector<uint64_t>& offsets, size_t in, size_t
     return true;
 }
 
+uint64_t cut_cache_complement_tail(std::vector<uint64_t>& offsets, const std::function<uint64_t(size_t)>& blob_bytes,
+                                   uint64_t bytes, uint64_t give) {
+    const uint64_t cut = give >= bytes ? 0 : bytes - give;
+    for (size_t i = 0; i < offsets.size(); ++i)
+        if (offsets[i] != kNoCacheComplement && offsets[i] + blob_bytes(i) > cut) offsets[i] = kNoCacheComplement;
+    return cut;
+}
+
 }  // namespace detail
 
 namespace {
@@ -4854,6 +4862,33 @@ bool FileExpertSource::pin_cache_complement(
     }
     std::fflush(stderr);
     return true;
+}
+
+uint64_t FileExpertSource::give_back_complement(uint64_t bytes) {
+#if defined(__linux__)
+    if (bytes == 0 || !complement_ready_ || complement_host_ == nullptr || complement_bytes_ == 0 || complement_pinned_ ||
+        complement_registered_ || complement_locked_ > 0 || exchange_storage_.active() || !staged_.empty())
+        return 0;
+    const uint64_t page = 4096, was = complement_bytes_;
+    // whole pages, so the cut gives back at least `bytes`: the page the cut falls in stays with the experts below it
+    const uintptr_t base = (uintptr_t) complement_host_;
+    const uintptr_t end = (base + (uintptr_t) was) / page * page;
+    const uint64_t give = bytes >= was ? was : bytes;
+    uintptr_t from = ((base + (uintptr_t) (was - give)) / page) * page;
+    if (from < base) from = base;
+    const uint64_t cut = detail::cut_cache_complement_tail(
+        complement_offsets_, [&](size_t i) { return layer_blob_bytes_[i / (size_t) n_expert_]; }, was,
+        was - (uint64_t) (from - base));
+    // the page holding the copy's first byte past `from` may be the allocation's own (malloc header): only the pages
+    // wholly inside [from, end) are dropped
+    const uintptr_t drop_from = (from + page - 1) / page * page;
+    if (end > drop_from) (void) madvise((void*) drop_from, (size_t) (end - drop_from), MADV_DONTNEED);
+    complement_bytes_ = cut;
+    return was - cut;
+#else
+    (void) bytes;
+    return 0;   // the copy's pages have no partial way back off Linux: its room is kept free from the start instead
+#endif
 }
 
 const uint8_t* FileExpertSource::resident_blob(size_t index) const {
