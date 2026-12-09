@@ -13299,6 +13299,33 @@ int main(int argc, char** argv) {
                      (double) strata::core::qsa_kv_elastic_full_bytes() / 1073741824.0, (long long) xcache.slots(),
                      (long long) top);
     };
+    // The copy's room check under a hard memory limit.  The copy is sized with the headroom only, and a prompt adds
+    // its own working set after that (the gemm workspaces, the stage claims, the checkpoint vectors: ~1.2 GiB at a
+    // 90K prompt).  When the cgroup's room falls under the floor, the copy gives its coldest tail back until the
+    // room is twice the floor.  Where RAM is free, the check only reads the counters.  It runs at the kvg_ensure
+    // quiesce point and between prompt chunks (Prefill::on_room).  STRATA_COPY_ROOM_FLOOR_GIB: the floor (default
+    // 0.5; 0 turns the check off).
+    auto copy_room = [&](const std::function<void()>& quiesce, const char* where) {
+        static const uint64_t floor = [] {
+            const char* v = std::getenv("STRATA_COPY_ROOM_FLOOR_GIB");
+            const double gib = v != nullptr ? std::atof(v) : 0.5;
+            return gib > 0.0 ? (uint64_t) (gib * 1073741824.0) : (uint64_t) 0;
+        }();
+        if (!copy_yield.on || floor == 0) return;
+        strata::core::detail::HostMemory hm;
+        if (!strata::core::detail::host_available_memory(hm)) return;
+        const uint64_t want = strata::core::detail::copy_room_give(hm, floor);
+        if (want == 0) return;
+        quiesce();
+        const uint64_t gave = src.give_back_complement(want);
+        copy_yield.given += gave;
+        std::fprintf(stderr, "strata: the RAM copy gave %.2f GiB of its coldest experts back at %s: the cgroup's room was "
+                             "%.2f GiB, under the %.2f GiB floor (%.2f GiB in all, the copy holds %.2f GiB)%s\n",
+                     (double) gave / 1073741824.0, where, (double) hm.cgroup_room / 1073741824.0,
+                     (double) floor / 1073741824.0, (double) copy_yield.given / 1073741824.0,
+                     (double) src.resident_bytes() / 1073741824.0,
+                     gave < want ? "; WARNING: it could not give all the room asked for" : "");
+    };
     // Room for `cells` cells (rounded up to a step).  `quiesce` must leave nothing running on the device and land
     // the adaptive tier's swaps (a swap in flight could still be writing a slot given up here).
     auto kvg_ensure = [&](int64_t cells, const std::function<void()>& quiesce) -> bool {
@@ -13317,6 +13344,7 @@ int main(int argc, char** argv) {
                              (double) src.resident_bytes() / 1073741824.0,
                              gave < want ? "; WARNING: it could not give all the room asked for" : "");
             }
+            copy_room(quiesce, "the request's start");
         }
         // the lazy host copy (STRATA_KV_HOST_LAZY=1) first: every caller below is a place the cells grow
         if (!strata::core::qsa_kv_host_ensure(std::min<int64_t>(o.max_context, cells))) return false;
@@ -18543,6 +18571,7 @@ int main(int argc, char** argv) {
             return true;
         };
         sp.should_stop = [&] { return stop_req.load(); };
+        if (copy_yield.on) sp.on_room = [&] { copy_room(adapt_quiesce, "a prompt chunk boundary"); };
 #if defined(STRATA_USE_HIP) && defined(__linux__)
         kfdq_exit::g_stop.store(&stop_req);   // EXIT (kfd_quiet.hpp): a signal ends the running request like STOP (nothing without the handler)
 #endif

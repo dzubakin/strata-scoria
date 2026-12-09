@@ -607,6 +607,25 @@ void test_cgroup_memory_budget() {
             "missing memory.stat counters did not fail closed");
 }
 
+// #12825: the copy's room check gives back only under a cgroup limit with the room under the floor, and then enough
+// to bring the room to twice the floor.
+void test_copy_room_give() {
+    using namespace strata::core::detail;
+    constexpr uint64_t GiB = 1ull << 30, half = GiB / 2;
+    HostMemory free_ram;
+    free_ram.cgroup_room = 0;   // no limit (cgroup_limit ~0): the room is not read
+    require(copy_room_give(free_ram, half) == 0, "the room check gave back without a cgroup limit");
+    HostMemory capped;
+    capped.cgroup_limit = 12 * GiB;
+    capped.cgroup_room = GiB;
+    require(copy_room_give(capped, half) == 0, "the room check gave back with the room above the floor");
+    capped.cgroup_room = half;
+    require(copy_room_give(capped, half) == 0, "the room check gave back with the room at the floor");
+    capped.cgroup_room = GiB / 8;
+    require(copy_room_give(capped, half) == GiB - GiB / 8, "the room check did not bring the room to twice the floor");
+    require(copy_room_give(capped, 0) == 0, "the room check gave back with the floor 0 (off)");
+}
+
 void set_env(const char* name, const char* value) {
 #if defined(_WIN32)
     _putenv_s(name, value != nullptr ? value : "");
@@ -1502,6 +1521,7 @@ int main(int argc, char** argv) {
         test_numa_slice_ranges();
         test_cgroup_memory_budget();
         test_room_cache_div();
+        test_copy_room_give();
         test_host_memory();
         test_canonical_layout();
         test_unbuffered_reads();
