@@ -13824,6 +13824,14 @@ int main(int argc, char** argv) {
 #endif
         const std::vector<std::pair<int32_t, int32_t>>& rank_all = profile_all.empty() ? profile : profile_all;
         src.budget_is_automatic(ram_fallback_resident);   // its clamp line then names no flag
+        // STRATA_KV_HOST_LAZY=1: the lazy K/V copy grows into the RAM after this copy is sized.  Sized on the RAM
+        // available now, the copy takes the room the K/V grows into, and a long prompt under a hard memory limit is
+        // OOM-killed (a 13 GiB MemoryMax at a 90K prompt).  The headroom keeps the unpinned rest of the K/V free.
+        if (const uint64_t lazy_rest = strata::core::qsa_kv_host_lazy_unpinned_bytes(); lazy_rest > 0) {
+            o.resident_headroom += lazy_rest;
+            std::fprintf(stderr, "strata generate: the RAM copy keeps %.2f GiB more free for the lazy K/V copy's growth "
+                                 "to --max-context\n", (double) lazy_rest / 1073741824.0);
+        }
         bool resident_ok = src.pin_cache_complement(xcache, err, o.resident_pin, stage_pairs, lend_from,
                                                     o.resident_headroom, o.resident_budget, &rank_all);
 #if defined(STRATA_USE_HIP) && defined(_WIN32)
@@ -13998,6 +14006,24 @@ int main(int argc, char** argv) {
                 const bool pd = src.open_prompt_direct(pw);
                 std::fprintf(stderr, "strata generate: the prompt path's expert reads %s\n",
                              pd ? "go unbuffered (STRATA_PROMPT_DIRECT=1)" : ("stay buffered: " + pw).c_str());
+            }
+            // The file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
+            // reader (set_io_prefetch refuses an unbuffered source) and stayed off after the switch to the file cache:
+            // no read-ahead, no whole-blob preads on the prompt path.  Start them now under the same rule.  Measured on
+            // an 8 GB card (UD-IQ4_XS, 18 GiB memory cap, cold file, 3 pairs): decode 57.9 -> 67.9 tok/s (+17 %, 95 %
+            // interval +11..+23 %), a 90K prompt read in 70 s instead of 150 s.  The routing-aware prefetch started
+            // here too cost decode instead (-3..-23 %, one run a cap), so it stays as set up above.
+            if (!ub && ub != was && !src.io_prefetch() && !gpu_holds_all) {
+                const char* io_pf_env = std::getenv("STRATA_IO_PREFETCH");
+                const bool dflt = (io_pf_env == nullptr || io_pf_env[0] == '\0') && src.linux_io_defaults();
+                if (dflt || (io_pf_env != nullptr && std::atoi(io_pf_env) != 0)) {
+                    const char* th = std::getenv("STRATA_IO_PF_THREADS");
+                    src.set_io_prefetch(true, th != nullptr ? std::atoi(th) : 0);
+                    io_pf_by_default = dflt && src.io_prefetch();
+                    std::fprintf(stderr, "strata generate: the file tier's io prefetch %s after the switch to the file cache "
+                                         "(STRATA_IO_PREFETCH=0 keeps it off)\n",
+                                 src.io_prefetch() ? "starts" : "cannot start");
+                }
             }
         }
 #endif
