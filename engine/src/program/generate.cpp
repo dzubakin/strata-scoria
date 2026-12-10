@@ -1262,6 +1262,9 @@ struct Options {
     /// conversation_cache_slots whatever its length, so without it a client that interleaves short side requests
     /// with one long conversation evicts the long one (oldest first).  0 = park every conversation.
     int64_t conversation_cache_min_tokens = 0;
+    /// --serve: a parked conversation idle (not parked again or borrowed from) for this many seconds leaves the cache, for
+    /// a client that ends a conversation without the DROP command.  0 = no limit.
+    int64_t conversation_cache_ttl_s = 0;
     /// --serve: park only after the conversation has advanced this many tokens past the copy it would supersede.
     /// A conversation that moved a few hundred tokens writes a full snapshot again, and the turn after that drops it
     /// (drop_superseded) after writing the same bytes once more, so on a long single conversation every turn pays a
@@ -1488,6 +1491,8 @@ void usage() {
                  "                       wins; 0 = none). Parking and session save/restore keep their floor under it\n"
                  "  --conversation-cache-min-tokens N  --serve: park only conversations of at least N tokens, so\n"
                  "                       short side requests do not take the slots a long one needs (default 0 = park any)\n"
+                 "  --conversation-cache-ttl S  --serve: a parked conversation idle for S seconds leaves the cache, for a\n"
+                 "                       client that never sends DROP for its conversation key (default 0 = no limit)\n"
                  "  --conversation-cache-park-gain N  --serve: park only after the conversation advanced N tokens past\n"
                  "                       the copy it would supersede, so a turn that grew by a few hundred tokens does not\n"
                  "                       write a whole snapshot that the next turn drops (default 0 = park every turn)\n"
@@ -4974,13 +4979,14 @@ int main(int argc, char** argv) {
         else if (a == "--conversation-cache-mib" || a == "--conversation-cache-slots" ||
                  a == "--conversation-cache-min-free-mib" || a == "--conversation-cache-min-tokens" ||
                  a == "--conversation-cache-park-gain" || a == "--conversation-spill-mib" ||
-                 a == "--conversation-cache-rewind-keep" ||
+                 a == "--conversation-cache-rewind-keep" || a == "--conversation-cache-ttl" ||
                  a == "--session-min-free-mib" || a == "--memory-limit-mib") {
             const std::string value = next(a.c_str());
             int64_t number = 0;
             const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
             const int64_t limit = (a == "--conversation-cache-slots" || a == "--conversation-cache-min-tokens" ||
-                                   a == "--conversation-cache-park-gain" || a == "--conversation-cache-rewind-keep")
+                                   a == "--conversation-cache-park-gain" || a == "--conversation-cache-rewind-keep" ||
+                                   a == "--conversation-cache-ttl")
                                       ? INT32_MAX : INT64_MAX / (1024 * 1024);
             if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || number < 0 || number > limit) {
                 std::fprintf(stderr, "%s needs a nonnegative integer within range\n", a.c_str());
@@ -4989,6 +4995,7 @@ int main(int argc, char** argv) {
             if (a == "--conversation-cache-mib") o.conversation_cache_mib = number;
             else if (a == "--conversation-cache-min-free-mib") o.conversation_cache_min_free_mib = number;
             else if (a == "--conversation-cache-min-tokens") o.conversation_cache_min_tokens = number;
+            else if (a == "--conversation-cache-ttl") o.conversation_cache_ttl_s = number;
             else if (a == "--conversation-cache-park-gain") o.conversation_cache_park_gain = number;
             else if (a == "--conversation-cache-rewind-keep") o.conversation_cache_rewind_keep = number;
             else if (a == "--session-min-free-mib") o.session_min_free_mib = number;
@@ -15776,6 +15783,7 @@ int main(int argc, char** argv) {
         std::vector<int32_t> live;
         std::vector<ImgKey> live_imgs, req_imgs;
         bool live_ok = false;
+        std::string live_key;   // the conv=K key of the request that left `live` ("": none); its park carries it
         int64_t live_max_new = 0;   // the new tokens the request that left `live` asked for (STRATA_CONV_DISK_MIN_REPLY)
         // #879: a window met non-finite logits: the next request drops every cached state first and reads from token 0
         bool nan_flush = false;
@@ -15840,6 +15848,20 @@ int main(int argc, char** argv) {
         strata::core::ConversationCache conversations(
             o.prompt_cache > 0 ? (size_t) o.conversation_cache_mib * 1024 * 1024 : 0,
             (size_t) o.conversation_cache_slots, o.conversation_cache_min_tokens);
+        // Every conversation the cache lets go without a restore writes one line: the cause, the client's key (or the
+        // token-hash id of a conversation without one), its tokens, bytes and idle time
+        conversations.on_evicted = [&conversations](const strata::core::ConversationEviction& e) {
+            char who[160];
+            if (!e.key.empty()) std::snprintf(who, sizeof who, "key=%s", e.key.c_str());
+            else std::snprintf(who, sizeof who, "id=%016llx", (unsigned long long) e.id);
+            std::fprintf(stderr, "strata serve: conversation cache: evicted %lld tokens (%s; %s; %.1f MiB, idle %.0f s); "
+                                 "parked=%zu bytes=%zu evictions=%zu\n",
+                         (long long) e.tokens, strata::core::evict_cause_name(e.cause), who, (double) e.bytes / 1048576.0,
+                         (double) e.idle_ms / 1000.0, conversations.size(), conversations.bytes(), conversations.evictions());
+        };
+        if (conversations.enabled() && o.conversation_cache_ttl_s > 0)
+            std::fprintf(stderr, "strata serve: conversation cache: a parked conversation idle for %lld s leaves the cache "
+                                 "(--conversation-cache-ttl)\n", (long long) o.conversation_cache_ttl_s);
         // The park pools (park_pool_policy.hpp): memory held idle between parks so a park does not pay the first touch of fresh pages.
         //   * the segment pool: one arena for the K/V buffers of parked conversations (STRATA_PARK_SEGPOOL_MIB=N sets its size, 0 turns it
         //     off; unset: min(2 GiB, a quarter of the cache); Linux only, the OS layer of Windows and macOS is not written yet: inert there);
@@ -16168,6 +16190,7 @@ int main(int argc, char** argv) {
             const strata::core::QsaState* draft_last;     ///< ... with the last stage's image (a split: the drafter's GPU)
             bool with_reuse;                              ///< the retained K/V describes this source (the main session's)
             std::string what;                             ///< the log's words after the token count ("", " from slot 1")
+            std::string key = {};                         ///< the client's conversation key (the main session's; "" for a batch slot)
         };
         // Save only on a switch/rewind, not on each continuing request. No graph
         // addresses change: all parked images live in ordinary host vectors.
@@ -16490,6 +16513,7 @@ int main(int argc, char** argv) {
                                  (long long) o.conversation_cache_min_free_mib, ram_note(mem_after).c_str());
                     return true;
                 }
+                image.key = src.key;
                 const size_t snapshot_bytes = image.bytes();
                 const bool stored = conversations.put(std::move(image), held);
                 std::fprintf(stderr, "strata serve: conversation cache: %s %zu tokens%s in %.1f ms; parked=%zu bytes=%zu evictions=%zu snapshot_bytes=%zu reused_kv_bytes=%zu\n",
@@ -16961,6 +16985,7 @@ int main(int argc, char** argv) {
 #endif
                            (n_st > 0 && !mtp_first) || !use_mtp ? nullptr : &mtp.kv_state(),
                            use_mtp && !mtp_first && n_st > 0 ? &mtp.kv_state() : nullptr, true, ""};
+            src.key = live_key;
             for (auto& st : stages) src.stage_sessions.push_back(&st->ss);
             return park_source(src, held);
         };
@@ -18495,8 +18520,26 @@ int main(int argc, char** argv) {
             st->eof = true;
             st->cv.notify_one();
         }).detach();
+        // --conversation-cache-ttl: between requests (the serve loop's top, and an idle wait for the next line wakes for it)
+        // the parked conversations idle past the TTL go; one pass per period (an eighth of the TTL, 1 to 60 s)
+        const int64_t ttl_ms = conversations.enabled() ? o.conversation_cache_ttl_s * 1000 : 0;
+        const auto ttl_period = std::chrono::milliseconds(std::clamp<int64_t>(ttl_ms / 8, 1000, 60000));
+        Clock::time_point ttl_last{};
+        auto ttl_tick = [&] {
+            if (ttl_ms <= 0 || conversations.size() == 0) return;
+            const auto now = Clock::now();
+            if (now - ttl_last < ttl_period) return;
+            ttl_last = now;
+            if (segpool != nullptr || ckpt_pool.on()) (void) cudaDeviceSynchronize();   // (as a park)
+            conversations.expire_idle(ttl_ms);
+        };
         auto next_line = [&](std::string& out) -> bool {
             std::unique_lock<std::mutex> lk(in_mu);
+            while (ttl_ms > 0 && !in_cv.wait_for(lk, ttl_period, [&] { return !in_lines.empty() || in_eof; })) {
+                lk.unlock();
+                ttl_tick();
+                lk.lock();
+            }
             in_cv.wait(lk, [&] { return !in_lines.empty() || in_eof; });
             if (in_lines.empty()) return false;
             out = std::move(in_lines.front());
@@ -18671,7 +18714,7 @@ int main(int argc, char** argv) {
                         "expert_slots_primary=%lld expert_cache_primary_mib=%lld spec=%d "
                         "mtp_max=%d lookup=%d vram_free_mib=%lld cvec=%s arena_mib=%lld pool_workers=%d pcie_frac=%.2f "
                         "spec_min_p=%.2f conversation_cache_mib=%lld conversation_cache_slots=%d "
-                        "conversation_cache_min_free_mib=%lld conversation_cache_min_tokens=%lld "
+                        "conversation_cache_min_free_mib=%lld conversation_cache_min_tokens=%lld conversation_cache_ttl=%lld "
                         "tail_role_token=%lld vram_elastic=%d "
 #ifdef STRATA_WITH_LOOP
                         "prefill_cap=%lld prefill_stages=%d stream_all_min=%lld prefill_pipe=%g%s%s engine=" STRATA_VERSION "\n",
@@ -18691,6 +18734,7 @@ int main(int argc, char** argv) {
                         pool.workers(), o.pcie_frac,
                         o.spec_min_p, (long long) o.conversation_cache_mib, o.conversation_cache_slots,
                         (long long) o.conversation_cache_min_free_mib, (long long) o.conversation_cache_min_tokens,
+                        (long long) o.conversation_cache_ttl_s,
                         (long long) o.tail_role_token, xcache.segmented() ? 1 : 0,
                         // the prompt path: its chunk cap (the VRAM command's relend can lower it later), the stages a
                         // prompt flows through, the chunk size from which a chunk streams every expert, --prefill-pipe
@@ -21260,6 +21304,7 @@ int main(int argc, char** argv) {
             // Between requests (nothing in flight): the park pools' upkeep, which the park and the prompt read leave alone
             if (!batch_on() && !(piped && pipe_inflight()) && !strata::core::progress().busy.load()) {
                 pool_topup();
+                ttl_tick();
                 segpool_kick();
             }
             if (batch_on() || (piped && pipe_inflight())) {
@@ -21322,6 +21367,35 @@ int main(int argc, char** argv) {
                 if (batch_on()) verr = "VRAM: not while batch slots are decoding";
                 else vram_command(line, verr);
                 if (!verr.empty()) std::printf("ERR %s\n", verr.c_str());
+                std::fflush(stdout);
+                continue;
+            }
+            // DROP <key>: the client is done with conversation <key> (conv=<key> on its requests).  Every parked image with
+            // that key leaves the cache (each writes its eviction line), and the live session, when it is that conversation,
+            // is not parked later: its checkpoints go now.  Answers DROPPED <images> <tokens> <bytes> <live 0|1>.
+            if (line.rfind("DROP ", 0) == 0) {
+                const std::string dkey = line.substr(5, 128);
+                // (as a park: no pool memory goes back while device work could still be pending)
+                if (segpool != nullptr || ckpt_pool.on()) (void) cudaDeviceSynchronize();
+                const auto dr = conversations.drop_key(dkey);
+                bool dlive = false;
+                if (!batch_on() && !dkey.empty() && dkey == live_key) {
+                    dlive = live_ok;
+                    live_ok = false;
+                    live_key.clear();
+                    if (ckpt_pool.on())
+                        for (ConvCheckpoint& c : checks) ckpt_pool.give(std::move(c));
+                    checks.clear();
+                    tail_ckpt_len = -1;
+                    (void) conversations.take_reuse();   // (retained K/V described that session)
+                    strata::core::release_free_heap();
+                }
+                std::fprintf(stderr, "strata serve: conversation cache: drop key=%s: %zu parked image%s, %lld tokens, %.1f MiB%s; "
+                                     "parked=%zu bytes=%zu evictions=%zu\n",
+                             dkey.c_str(), dr.count, dr.count == 1 ? "" : "s", (long long) dr.tokens,
+                             (double) dr.bytes / 1048576.0, dlive ? "; the live session too" : "",
+                             conversations.size(), conversations.bytes(), conversations.evictions());
+                std::printf("DROPPED %zu %lld %zu %d\n", dr.count, (long long) dr.tokens, dr.bytes, dlive ? 1 : 0);
                 std::fflush(stdout);
                 continue;
             }
@@ -21643,6 +21717,7 @@ int main(int argc, char** argv) {
                     }
                     conversations.take_reuse();   // retained K/V described the outgoing session
                     live_ok = false;
+                    live_key.clear();
                     // host -> device in synchronous copies of the whole state: one bounded allowance
                     blocking("transfer", bytes);
                     if (strata::core::conversation_snapshot_restore(image, ss, g, session_draft, err) !=
@@ -21743,6 +21818,10 @@ int main(int argc, char** argv) {
             // STRATA_FLOAT_TABLES the float extras aim at that table before the prompt is read; an unknown one, or no
             // key, keeps them.  The reserve's scope reads the tag too.
             std::string req_extras;
+            // conv=<key> (the server passes the client's conversation key, at most 128 characters): the session this request
+            // leaves carries it when it is parked, and DROP <key> removes it.  Absent: no key (the log names it by a token
+            // hash).  An older engine skips the key.
+            std::string req_conv;
             // hold=N:ID (the server's thinking budget, GEN only): end the request after N emitted tokens unless token ID
             // (</think>) came first, with the session at exactly what was emitted (serve_hold_remaining); DONE says "hold".
             // Absent = as before.  An older engine skips the key (unknown keys are skipped), and says no "hold" in READY.
@@ -21787,6 +21866,7 @@ int main(int argc, char** argv) {
                     else if (key == "prefill") req_prefill_only = std::atoi(tok.c_str() + eq + 1) != 0;
                     else if (key == "pin") req_pin = std::max<long long>(0, std::atoll(tok.c_str() + eq + 1));
                     else if (key == "extras") req_extras = tok.substr(eq + 1);
+                    else if (key == "conv") req_conv = tok.substr(eq + 1, 128);
                     else if (key == "hold") {
                         char* he = nullptr;
                         const long long hn = std::strtoll(tok.c_str() + eq + 1, &he, 10);
@@ -22864,8 +22944,10 @@ int main(int argc, char** argv) {
                                 const size_t snapshot_bytes = outgoing.bytes();
                                 bool stored = false;
                                 try {
-                                    if (conversations.can_fit(snapshot_bytes, incoming->bytes()))
+                                    if (conversations.can_fit(snapshot_bytes, incoming->bytes())) {
+                                        outgoing.key = live_key;
                                         stored = conversations.put_exchanged(std::move(outgoing), incoming->bytes());
+                                    }
                                 } catch (const std::bad_alloc&) {
                                     std::fprintf(stderr, "strata serve: conversation cache: allocation failed while publishing exchanged image\n");
                                 }
@@ -23044,6 +23126,7 @@ int main(int argc, char** argv) {
                 resume = parked.tokens;
                 from_live = false;
                 conversations.count_borrow();
+                conversations.touch(parked.serial);   // (in use: its --conversation-cache-ttl idle time starts again)
                 std::fprintf(stderr, "strata serve: conversation cache: borrowed %lld tokens from a parked "
                              "conversation, which stays parked, in %.1f ms; parked=%zu bytes=%zu borrowed=%zu\n",
                              (long long) resume, std::chrono::duration<double, std::milli>(Clock::now() - t0).count(),
@@ -23142,6 +23225,7 @@ int main(int argc, char** argv) {
             else
                 checks.erase(std::remove_if(checks.begin(), checks.end(), off_path), checks.end());
             live_ok = false;   // until this request has finished, the session is in between
+            live_key = req_conv;
             // the elastic K/V: the outgoing session is parked and this request rewrites every cell from `resume` on,
             // so cells past this prompt's are no longer anyone's - far more than it needs go back to the cache
             // STRATA_KV_GROW_HOLD=1 (opt-in): keep the K/V as long as the longest parked conversation; default: trim to this request alone, as 0.1.40
@@ -24833,6 +24917,17 @@ int main(int argc, char** argv) {
             }
             const double prompt_ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
             const double read_pass_ms = std::chrono::duration<double, std::milli>(Clock::now() - read_t0).count();
+            // a prompt that starts with a conversation the cache evicted earlier: what the eviction cost it
+            if (auto rr = conversations.take_reread(ids)) {
+                char who[160];
+                if (!rr->evicted.key.empty()) std::snprintf(who, sizeof who, "key=%s", rr->evicted.key.c_str());
+                else std::snprintf(who, sizeof who, "id=%016llx", (unsigned long long) rr->evicted.id);
+                std::fprintf(stderr, "strata serve: conversation cache: re-read after eviction: %s, %s %.0f s ago at %lld "
+                                     "tokens; this prompt starts with %lld of them; reused %lld, re-read %lld\n",
+                             who, strata::core::evict_cause_name(rr->evicted.cause), (double) rr->ago_ms / 1000.0,
+                             (long long) rr->evicted.tokens, (long long) rr->matched, (long long) resume,
+                             (long long) std::max<int64_t>(0, rr->matched - resume));
+            }
             std::printf("REUSED %lld\n", (long long) resume);   // the prompt is read; the first window comes next
             std::fflush(stdout);
             // the verify windows: the first holds the last prompt token alone (STRATA_ADMIT_MERGE_FIRST: the prompt
