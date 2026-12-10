@@ -238,7 +238,97 @@ void publication_allocation_failures() {
 }
 }
 
+
+// The client's conversation key: drop by key, idle expiry and the eviction notes (cause, key or id, tokens, bytes), and
+// the re-read of an evicted conversation.
+void keyed_drop_ttl_and_eviction_notes() {
+    int64_t now = 1000;
+    std::vector<ConversationEviction> notes;
+    auto keyed = [](std::initializer_list<int32_t> ids, const char* key) {
+        SavedConversation s = image(ids);
+        s.key = key;
+        return s;
+    };
+    {
+        ConversationCache cache(size_t(64) << 20, 8);
+        cache.clock_ms = [&] { return now; };
+        cache.on_evicted = [&](const ConversationEviction& n) { notes.push_back(n); };
+        check(cache.put(keyed({1, 2, 3}, "tab-a")) && cache.put(keyed({4, 5, 6}, "tab-b")) &&
+              cache.put(keyed({7, 8, 9, 10}, "tab-a")) && cache.put(image({11, 12})), "park four, two under one key");
+        const size_t b_bytes = cache.find(cache.best(std::vector<int32_t>{4, 5, 6, 99}, {}, true).serial)->bytes();
+        const auto r = cache.drop_key("tab-a");
+        check(r.count == 2 && r.tokens == 7 && cache.size() == 2, "drop_key removes every entry with that key");
+        check(cache.best(std::vector<int32_t>{1, 2, 3, 99}, {}, true).tokens == 0 &&
+              cache.best(std::vector<int32_t>{4, 5, 6, 99}, {}, true).tokens == 3, "the other key's entry stays");
+        check(notes.size() == 2 && notes[0].cause == EvictCause::drop && notes[0].key == "tab-a" && notes[0].tokens == 3 &&
+              notes[1].tokens == 4 && std::string(evict_cause_name(notes[0].cause)) == "drop", "a drop notes each entry");
+        check(cache.drop_key("").count == 0 && cache.drop_key("nobody").count == 0 && cache.size() == 2,
+              "an empty or unknown key drops nothing");
+        notes.clear();
+        now += 5000;
+        check(cache.expire_idle(0) == 0 && cache.expire_idle(6000) == 0 && cache.size() == 2, "nothing idle that long");
+        cache.put(keyed({20, 21, 22}, "tab-c"));   // parked at 6000
+        now += 1000;   // the first two idle 6000 ms, the new one 1000 ms
+        check(cache.expire_idle(6000) == 2 && cache.size() == 1, "TTL: the entries idle for ttl or longer go");
+        check(notes.size() == 2 && notes[0].cause == EvictCause::ttl && notes[0].key == "tab-b" && notes[0].bytes == b_bytes &&
+              notes[0].idle_ms == 6000 && notes[1].key.empty() &&
+              notes[1].id == conversation_token_hash(std::vector<int32_t>{11, 12}, 2), "a TTL note names key or id, bytes, idle");
+        check(cache.best(std::vector<int32_t>{20, 21, 22, 99}, {}, true).tokens == 3, "the fresh entry stays");
+        now += 5500;
+        cache.touch(cache.best(std::vector<int32_t>{20, 21, 22, 99}, {}, true).serial);   // a borrow read it
+        now += 1000;
+        check(cache.expire_idle(6000) == 0, "a borrow starts the idle time again");
+    }
+    {
+        // the slot cap and the RAM cap name themselves; the RAM floor is evict_oldest's default
+        notes.clear();
+        ConversationCache cache(size_t(64) << 20, 2);
+        cache.clock_ms = [&] { return now; };
+        cache.on_evicted = [&](const ConversationEviction& n) { notes.push_back(n); };
+        cache.put(keyed({1, 2, 3}, "a"));
+        cache.put(keyed({4, 5, 6}, "b"));
+        cache.put(keyed({7, 8, 9}, "c"));
+        check(notes.size() == 1 && notes[0].cause == EvictCause::slot_cap && notes[0].key == "a" && notes[0].tokens == 3,
+              "a slot-cap eviction is noted with its key");
+        check(cache.evict_oldest() && notes.size() == 2 && notes[1].cause == EvictCause::ram_floor && notes[1].key == "b",
+              "the RAM gate's eviction is noted as the RAM floor");
+        const size_t one = image({1, 2, 3}).bytes();
+        ConversationCache tight(one * 2, 8);
+        tight.on_evicted = [&](const ConversationEviction& n) { notes.push_back(n); };
+        tight.put(image({1, 2, 3}));
+        tight.put(image({4, 5, 6}));
+        tight.put(image({7, 8, 9}));
+        check(notes.size() == 3 && notes[2].cause == EvictCause::ram_cap && notes[2].key.empty(),
+              "a budget eviction is noted as the RAM cap");
+    }
+    {
+        // a later prompt that starts with an evicted conversation (its live state or a checkpoint) is a re-read, once
+        ConversationCache cache(size_t(64) << 20, 1);
+        cache.clock_ms = [&] { return now; };
+        SavedConversation a = keyed({1, 2, 3, 4, 5, 6}, "a");
+        ConversationCheckpoint root, c;
+        root.ids = {1, 2};
+        c.ids = {1, 2, 3, 4};
+        a.checkpoints.push_back(root);
+        a.checkpoints.push_back(c);
+        cache.put(std::move(a));
+        cache.put(image({9, 9, 9}));   // the slot cap evicts "a"
+        now += 2500;
+        check(!cache.take_reread(std::vector<int32_t>{1, 2, 7, 7, 7}).has_value(),
+              "a prompt sharing only a shallower checkpoint (a system-prompt root) is no re-read");
+        const auto r = cache.take_reread(std::vector<int32_t>{1, 2, 3, 4, 8, 8});
+        check(r && r->matched == 4 && r->evicted.key == "a" && r->evicted.tokens == 6 &&
+              r->evicted.cause == EvictCause::slot_cap && r->ago_ms == 2500, "a re-read through its checkpoint");
+        check(!cache.take_reread(std::vector<int32_t>{1, 2, 3, 4, 5, 6, 7}).has_value(), "a re-read is reported once");
+        cache.put(image({5, 5, 5}));   // evicts {9,9,9}
+        const auto whole = cache.take_reread(std::vector<int32_t>{9, 9, 9, 1});
+        check(whole && whole->matched == 3 && whole->evicted.key.empty(), "a re-read through its live state");
+        check(!cache.take_reread(std::vector<int32_t>{5, 5, 5, 1}).has_value(), "a parked (not evicted) one is no re-read");
+    }
+}
+
 int main() {
+    keyed_drop_ttl_and_eviction_notes();
     publication_allocation_failures();
     pool_reclaim_allocation_failure();
     {

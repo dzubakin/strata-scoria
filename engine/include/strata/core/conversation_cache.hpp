@@ -7,11 +7,14 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
@@ -231,6 +234,11 @@ struct SavedConversation {
     std::shared_ptr<void> pending;
     // STRATA_CKPT_ASYNC: the same for the background copy that fills `live.gdn` (the park's running state)
     std::shared_ptr<void> live_pending;
+    // The client's conversation key (the request key conv=K) of the session this image was parked from; empty: none.
+    // ConversationCache::drop_key() removes every image with a key, and the eviction log names it.  Run-time only.
+    std::string key;
+    // ConversationCache's clock (ms) when this image was parked or last borrowed from: --conversation-cache-ttl reads it
+    int64_t used_ms = 0;
 
     /// Holds a pinned shared prefix (see ConversationCheckpoint::pinned): the parked-conversation budget keeps it.
     bool pinned() const {
@@ -316,6 +324,54 @@ inline bool parse_conversation_cache_swap_block_mib(std::string_view text, int& 
 inline constexpr size_t conversation_cache_swap_block_bytes(int mib) {
     return (size_t) mib << 20;
 }
+
+/// Why a parked conversation left the cache without being restored: the slot count was full (slot cap), the byte budget
+/// (--conversation-cache-mib: RAM cap), the physical-RAM gate (RAM floor), --conversation-cache-ttl (TTL), the client's
+/// drop by key (drop), a session save that needed the RAM (session save).
+enum class EvictCause { slot_cap, ram_cap, ram_floor, ttl, drop, session_save };
+inline const char* evict_cause_name(EvictCause c) {
+    switch (c) {
+        case EvictCause::slot_cap: return "slot cap";
+        case EvictCause::ram_cap: return "RAM cap";
+        case EvictCause::ram_floor: return "RAM floor";
+        case EvictCause::ttl: return "TTL";
+        case EvictCause::drop: return "drop";
+        case EvictCause::session_save: return "session save";
+    }
+    return "?";
+}
+
+/// FNV-1a over token ids: the id that names a conversation without a key in the eviction log, and the mark a later prompt
+/// that starts with the same tokens is matched by (ConversationCache::take_reread).
+inline constexpr uint64_t conversation_hash_seed = 1469598103934665603ULL;
+inline uint64_t conversation_hash_step(uint64_t h, int64_t token) {
+    const uint64_t v = (uint64_t) token;
+    for (int b = 0; b < 8; ++b) { h ^= (v >> (8 * b)) & 0xffu; h *= 1099511628211ULL; }
+    return h;
+}
+template<class Token>
+uint64_t conversation_token_hash(const std::vector<Token>& ids, size_t n) {
+    uint64_t h = conversation_hash_seed;
+    for (size_t i = 0; i < n && i < ids.size(); ++i) h = conversation_hash_step(h, (int64_t) ids[i]);
+    return h;
+}
+
+/// One conversation the cache let go (on_evicted): the line the log writes for it.
+struct ConversationEviction {
+    EvictCause cause = EvictCause::slot_cap;
+    std::string key;          ///< the client's conversation key ("" : none; `id` names it)
+    uint64_t id = 0;          ///< conversation_token_hash of its live tokens
+    int64_t tokens = 0;       ///< its live tokens
+    size_t bytes = 0;         ///< the RAM its image held
+    int64_t idle_ms = 0;      ///< since it was parked (or last borrowed from)
+};
+
+/// A request whose prompt starts with a conversation the cache evicted earlier (ConversationCache::take_reread).
+struct ConversationReread {
+    ConversationEviction evicted;
+    int64_t matched = 0;      ///< the evicted conversation's tokens this prompt starts with (its live state or a checkpoint)
+    int64_t ago_ms = 0;       ///< since the eviction
+};
 
 class ConversationCache {
 public:
@@ -515,6 +571,87 @@ public:
     bool guard_blocked() const { return guard_blocked_; }
     size_t borrowed() const { return borrowed_; }
     void count_borrow() { ++borrowed_; }
+    /// A borrow read this entry: it is in use, so its idle time (--conversation-cache-ttl) starts again.
+    void touch(uint64_t serial) {
+        const size_t i = index_of(serial);
+        if (i != SIZE_MAX) entries_[i].used_ms = now_ms();
+    }
+
+    /// The clock the idle times read, in ms (empty: the steady clock).  A test sets its own.
+    std::function<int64_t()> clock_ms;
+    int64_t now_ms() const {
+        if (clock_ms) return clock_ms();
+        return (int64_t) std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    /// Gets every conversation the cache lets go without a restore (evictions by any cause, drops by key, TTL expiry) after
+    /// it left: size() and bytes() already count without it.  Not for superseded, taken or cleared ones.  Must not throw.
+    std::function<void(const ConversationEviction&)> on_evicted;
+
+    struct DropResult {
+        size_t count = 0, bytes = 0;
+        int64_t tokens = 0;
+    };
+    /// The client's drop: every parked conversation with this key goes (pinned ones too: the client says it is done
+    /// with them), the guarded donor excepted.  Nothing goes to the SSD tier.  An empty key drops nothing.
+    DropResult drop_key(std::string_view key) {
+        DropResult r;
+        if (key.empty()) return r;
+        for (size_t i = 0; i < entries_.size();) {
+            if (entries_[i].key != key || (guarded_ != 0 && serials_[i] == guarded_)) { ++i; continue; }
+            ++r.count;
+            r.bytes += entries_[i].bytes();
+            r.tokens += (int64_t) entries_[i].live.ids.size();
+            evict_at(i, EvictCause::drop, false);
+        }
+        if (r.count) release_free_heap();
+        return r;
+    }
+    /// --conversation-cache-ttl: every parked conversation idle for `ttl_ms` or longer goes (not a pinned shared prefix, not
+    /// the guarded donor); nothing goes to the SSD tier.  0 or less: nothing.  Returns how many went.
+    size_t expire_idle(int64_t ttl_ms) {
+        if (ttl_ms <= 0) return 0;
+        const int64_t now = now_ms();
+        size_t n = 0;
+        for (size_t i = 0; i < entries_.size();) {
+            const SavedConversation& e = entries_[i];
+            if (e.pinned() || (guarded_ != 0 && serials_[i] == guarded_) || now - e.used_ms < ttl_ms) { ++i; continue; }
+            evict_at(i, EvictCause::ttl, false);
+            ++n;
+        }
+        if (n) release_free_heap();
+        return n;
+    }
+
+    /// The evicted conversation this prompt starts with (the longest match over the last kEvictedMemory evictions: the
+    /// live state or a checkpoint of each), once: the match is forgotten.  The caller logs the re-read it costs.
+    static constexpr size_t kEvictedMemory = 64;
+    template<class Token>
+    std::optional<ConversationReread> take_reread(const std::vector<Token>& prompt) {
+        if (evicted_.empty() || prompt.empty()) return std::nullopt;
+        struct At { int64_t len; uint64_t hash; size_t rec; };
+        std::vector<At> marks;
+        for (size_t r = 0; r < evicted_.size(); ++r)
+            for (const auto& m : evicted_[r].marks)
+                if (m.first > 0 && m.first <= (int64_t) prompt.size()) marks.push_back({m.first, m.second, r});
+        if (marks.empty()) return std::nullopt;
+        std::sort(marks.begin(), marks.end(), [](const At& a, const At& b) { return a.len < b.len; });
+        uint64_t h = conversation_hash_seed;
+        int64_t at = 0, best = 0;
+        size_t best_rec = SIZE_MAX;
+        for (const At& m : marks) {
+            while (at < m.len) h = conversation_hash_step(h, (int64_t) prompt[(size_t) at++]);
+            if (h == m.hash && m.len >= best) { best = m.len; best_rec = m.rec; }
+        }
+        if (best_rec == SIZE_MAX) return std::nullopt;
+        ConversationReread out;
+        out.evicted = std::move(evicted_[best_rec].note);
+        out.matched = best;
+        out.ago_ms = now_ms() - evicted_[best_rec].at_ms;
+        evicted_.erase(evicted_.begin() + (std::ptrdiff_t) best_rec);
+        return out;
+    }
+    size_t evicted_remembered() const { return evicted_.size(); }
 
     // Reserve before allocating a snapshot. held is an incoming image removed
     // with take() but still alive during the exchange; count it against RAM too.
@@ -545,7 +682,7 @@ public:
         while (!entries_.empty() && (entries_.size() >= slots_ || bytes_ > budget_ - held - incoming)) {
             // the oldest entry that does not hold a pinned shared prefix leaves; with only pinned ones left the new
             // image does not fit (the caller skips parking it - the pinned prefix is what the queries come back to)
-            if (!drop_oldest()) return false;
+            if (!drop_oldest(entries_.size() >= slots_ ? EvictCause::slot_cap : EvictCause::ram_cap)) return false;
         }
         trim_pool(held + incoming);   // (an evicted image that lived in the pool left its bytes idle)
         return true;
@@ -559,8 +696,8 @@ public:
     // is handed back here (release_free_heap).  make_room() drops entries without it: its room is for the image
     // that is allocated right after, which reuses that memory.
     // False when none can go (empty, or only entries that hold a pinned shared prefix are left).
-    bool evict_oldest() {
-        if (!drop_oldest()) return false;
+    bool evict_oldest(EvictCause cause = EvictCause::ram_floor) {
+        if (!drop_oldest(cause)) return false;
         release_free_heap();
         return true;
     }
@@ -736,6 +873,7 @@ public:
         drop_superseded(image.live.ids, image.live.imgs, image.checkpoints, image.cvec);
 #endif
         if (!make_room(n, held)) return false;
+        image.used_ms = now_ms();
         entries_.push_back(std::move(image));
         serials_.push_back(next_serial_++);
         bytes_ += n;
@@ -766,6 +904,7 @@ public:
 #else
         drop_superseded(staged.live.ids, staged.live.imgs, staged.checkpoints, staged.cvec);
 #endif
+        staged.used_ms = now_ms();
         entries_.back() = std::move(staged);
         ++next_serial_;
         bytes_ += n;
@@ -781,19 +920,59 @@ private:
         if (incoming_and_held > budget_ || total > budget_ - incoming_and_held) pool_->shrink(total - (budget_ - std::min(budget_, incoming_and_held)));
     }
     // evict_oldest() without handing the memory back (make_room's loop)
-    bool drop_oldest() {
+    bool drop_oldest(EvictCause cause) {
         // the oldest entry that holds no pinned shared prefix and is not the guarded (borrowed) donor
         for (size_t i = 0; i < entries_.size(); ++i) {
             if (entries_[i].pinned() || (guarded_ != 0 && serials_[i] == guarded_)) continue;
-            bytes_ -= entries_[i].bytes();
-            if (on_evict) on_evict(entries_[i]);   // after the count: it may reshape the entry it gets
-            SavedConversation victim = sink_ ? std::move(entries_[i]) : SavedConversation{};
-            erase(i);
-            ++evictions_;
-            if (sink_) sink_(std::move(victim));   // (its RAM is freed when the sink is done with it)
+            evict_at(i, cause, true);
             return true;
         }
         return false;
+    }
+    // Entry i leaves: counted, remembered for take_reread, reported to on_evicted.  `tiers`: an eviction under pressure,
+    // which the SSD tier (sink_) and the disk tier (on_evict) may keep; a drop or a TTL expiry is not kept anywhere.
+    void evict_at(size_t i, EvictCause cause, bool tiers) {
+        const size_t b = entries_[i].bytes();
+        ConversationEviction note;
+        bool noted = false;
+        try {   // (only the log and take_reread read it: without the memory for it the eviction goes on unnamed)
+            const SavedConversation& e = entries_[i];
+            note.cause = cause;
+            note.key = e.key;
+            note.id = conversation_token_hash(e.live.ids, e.live.ids.size());
+            note.tokens = (int64_t) e.live.ids.size();
+            note.bytes = b;
+            note.idle_ms = now_ms() - e.used_ms;
+            remember(e, note);
+            noted = true;
+        } catch (...) {}
+        bytes_ -= b;
+        if (tiers && on_evict) on_evict(entries_[i]);   // after the count: it may reshape the entry it gets
+        SavedConversation victim = tiers && sink_ ? std::move(entries_[i]) : SavedConversation{};
+        erase(i);
+        ++evictions_;
+        if (tiers && sink_) sink_(std::move(victim));   // (its RAM is freed when the sink is done with it)
+        if (noted && on_evicted) on_evicted(note);
+    }
+    struct Evicted {
+        ConversationEviction note;
+        int64_t at_ms = 0;
+        std::vector<std::pair<int64_t, uint64_t>> marks;   // (tokens, conversation_token_hash): its live state and checkpoints
+    };
+    void remember(const SavedConversation& e, const ConversationEviction& note) {
+        Evicted r;
+        r.note = note;
+        r.at_ms = now_ms();
+        r.marks.emplace_back((int64_t) e.live.ids.size(), note.id);
+        // and its deepest checkpoint (the last turn boundary, which a client that re-renders the reply resumes from); not the
+        // shallower ones: a shared system-prompt root would match every new conversation
+        const ConversationCheckpoint* deepest = nullptr;
+        for (const auto& c : e.checkpoints)
+            if (!deepest || c.ids.size() > deepest->ids.size()) deepest = &c;
+        if (deepest && !deepest->ids.empty())
+            r.marks.emplace_back((int64_t) deepest->ids.size(), conversation_token_hash(deepest->ids, deepest->ids.size()));
+        if (evicted_.size() >= kEvictedMemory) evicted_.pop_front();
+        evicted_.push_back(std::move(r));
     }
     void erase(size_t index) {
         entries_.erase(entries_.begin() + (std::ptrdiff_t) index);
@@ -807,6 +986,7 @@ private:
     bool guard_blocked_ = false;
     ConversationKvReuse reuse_;
     SegmentPoolBudget* pool_ = nullptr;   // STRATA_PARK_SEGPOOL_MIB (not owned)
+    std::deque<Evicted> evicted_;         // the last kEvictedMemory evictions, oldest first (take_reread)
     std::function<void(SavedConversation&&)> sink_;   // P2: where an evicted conversation goes (set_evict_sink)
 };
 
