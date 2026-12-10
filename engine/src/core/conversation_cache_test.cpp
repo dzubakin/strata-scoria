@@ -298,6 +298,10 @@ int main() {
             check(!parse_conversation_cache_swap_block_mib(text, mib) && mib == 17,
                   "exchange block rejects invalid or partial numbers without changing the option");
         }
+        check(conversation_restore_retains(0, false, false), "exchange off: a restore keeps its K/V for a tail park");
+        check(!conversation_restore_retains(64, false, false), "exchange on: a plain restore keeps no K/V");
+        check(!conversation_restore_retains(0, true, false), "an exchanged restore keeps no K/V");
+        check(!conversation_restore_retains(0, false, true), "STRATA_SNAPSHOT_FULL_CAPTURE: a restore keeps no K/V");
     }
     {
         auto pattern_a = [](size_t i) { return uint8_t((i * 17 + 31) % 251); };
