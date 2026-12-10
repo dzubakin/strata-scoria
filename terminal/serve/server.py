@@ -766,6 +766,30 @@ def narrate_start(log_path: str, offset: int, args: list, done: threading.Event,
             print(f"[strata] still starting ({time.time() - t0:.0f} s) - please wait ...", flush=True)
 
 
+# A client names its conversation with this header on each request (a Claude Code tab: ANTHROPIC_CUSTOM_HEADERS); the
+# engine tags the conversation's parked images with it (GEN conv=<key>) and POST /v1/conversations/drop frees them.
+CONVERSATION_HEADER = "X-Strata-Conversation"
+CONVERSATION_KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def conversation_header(headers) -> str | None:
+    """The request's conversation key, or None: absent or malformed (_post answers a malformed one with 400)."""
+    v = headers.get(CONVERSATION_HEADER)
+    v = v.strip() if isinstance(v, str) else None
+    return v if v and CONVERSATION_KEY.fullmatch(v) else None
+
+
+def conversation_key_for(engine, cancel) -> str:
+    """The GEN key ` conv=<key>` for a request that carried X-Strata-Conversation; "" without one, and for the
+    engines whose GEN parser refuses unknown keys (the split engine, Hy4, Inkling, Ling-3.2, strata-q4-lite)."""
+    key = getattr(cancel, "_strata_conv", None)
+    if not isinstance(key, str) or not CONVERSATION_KEY.fullmatch(key):
+        return ""
+    if any(getattr(engine, a, False) for a in ("split_engine", "hy4_engine", "inkling_engine", "ling32_engine", "q4s_engine")):
+        return ""
+    return f" conv={key}"
+
+
 class ConvCacheLog:
     """#596: the engine's conversation cache as its log tells it (the engine writes "strata serve: conversation
     cache: parked N tokens ...; parked=P bytes=B evictions=E" and "restored N tokens ...; parked=P bytes=B" to stderr,
@@ -779,6 +803,9 @@ class ConvCacheLog:
     EVENT = re.compile(r"conversation cache: (parked|skipped|restored) (\d+) tokens.*?parked=(\d+) bytes=(\d+)"
                        r"(?: evictions=(\d+))?")
     DROPPED = re.compile(r"conversation cache: dropped \d+ superseded .*?parked=(\d+)")
+    # a conversation the cache let go without a restore (any cause: slot cap, RAM cap, RAM floor, TTL, drop, session
+    # save), and the summary line of a DROP <key>
+    EVICTED = re.compile(r"conversation cache: (?:evicted \d+ tokens \(|drop key=).*?parked=(\d+) bytes=(\d+) evictions=(\d+)")
     # #6081: a park the cache refused, by reason (the engine's "skip parking (...)" / "allocation failed" lines; a
     # "skipped N tokens" line is put()'s refusal).  The first match names the reason; any other text is the size
     # estimate's own error ("estimate").
@@ -906,6 +933,11 @@ class ConvCacheLog:
             m = self.DROPPED.search(line)
             if m:
                 self.state["parked"] = int(m.group(1))
+                continue
+            m = self.EVICTED.search(line)
+            if m:
+                st = self.state
+                st["parked"], st["bytes"], st["evictions"] = int(m.group(1)), int(m.group(2)), int(m.group(3))
                 continue
             m = self.SKIP.search(line)
             if m:
@@ -1559,6 +1591,36 @@ class StrataEngine:
     def vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None) -> dict:
         with self._exclusive_control():
             return self._vram(reserve_mib, timeout, device)
+
+    def drop_conversation(self, key: str, timeout: float = 60.0) -> dict:
+        with self._exclusive_control():
+            return self._drop_conversation(key, timeout)
+
+    def _drop_conversation(self, key: str, timeout: float = 60.0) -> dict:
+        """`DROP <key>` between requests (the caller holds the service's FIFO): the engine drops every parked image of
+        the conversation whose requests carried this key (X-Strata-Conversation), and no longer keeps the live session
+        when it is that conversation.  -> {"dropped", "tokens", "bytes", "live"}; NotImplementedError when the engine
+        has no such command (an older one answers ERR), EngineDied when it ended."""
+        if not self.alive():
+            raise EngineDied("the engine is not running")
+        self.proc.stdin.write(f"DROP {key}\n")
+        self.proc.stdin.flush()
+        deadline = time.time() + timeout
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0.1, deadline - time.time()))
+            except queue.Empty:
+                raise EngineDied("the engine did not answer the DROP command") from None
+            if line is None:
+                raise EngineDied("the engine ended")
+            line = line.strip()
+            if line.startswith("ERR"):
+                raise NotImplementedError("this engine cannot drop a conversation by its key")
+            if line.startswith("DROPPED "):
+                parts = line.split()[1:]
+                if len(parts) != 4 or not all(p.isdigit() for p in parts):
+                    raise EngineDied(f"the engine answered DROP with {line!r}")
+                return {"dropped": int(parts[0]), "tokens": int(parts[1]), "bytes": int(parts[2]), "live": parts[3] == "1"}
 
     def _vram(self, reserve_mib: int | None, timeout: float = 120.0, device: int | None = None) -> dict:
         """#533: `VRAM <reserve_mib>` between requests (the caller holds the service's FIFO): the engine shrinks its
@@ -3041,8 +3103,9 @@ class StrataEngine:
         self.lp_lines = LPLines(cancel)
         carry = NO_LINE                  # a line read for a token's LP line, held until it is used
         # an image request takes the same sampling keys as text (#75: it used to decode greedily whatever was asked)
-        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))} {embeddings}" if embeddings else \
-            f"GEN {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))}"
+        ck = conversation_key_for(self, cancel)
+        head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))}{ck} {embeddings}" if embeddings else \
+            f"GEN {int(max_new)}{self.sampling_keys(sampling or {}, hy4=getattr(self, 'hy4_engine', False), inkling=getattr(self, 'inkling_engine', False), ling32=getattr(self, 'ling32_engine', False), split=getattr(self, 'split_engine', False), q4s=getattr(self, 'q4s_engine', False))}{ck}"
         if prefill_only:                                 # split serving (serve/split.py): read the prompt, make no token
             if embeddings or int(max_new) != 0:
                 raise ValueError("prefill_only is a text prompt and max_new 0")
@@ -5601,6 +5664,44 @@ class Service:
                 ctl.release()
             self.fifo.release()
 
+    drop_wait_s = 3600.0                                 # how long a queued POST /v1/conversations/drop waits for the running request
+
+    def drop_conversation(self, key: str) -> tuple[int, dict]:
+        """POST /v1/conversations/drop: the client is done with the conversation it sent as X-Strata-Conversation.
+        Between requests at once (200 with the engine's figures); while a request runs, a thread waits for it and
+        drops then (202 queued).  An unloaded engine holds no conversation (200, nothing dropped).  NotImplementedError:
+        an engine without the command."""
+        if not self.loaded():
+            return 200, {"status": "not loaded", "dropped": 0, "tokens": 0, "bytes": 0, "live": False}
+        if not hasattr(self.engine, "drop_conversation"):
+            raise NotImplementedError("this engine cannot drop a conversation by its key")
+        if self.fifo.acquire(blocking=False):
+            try:
+                return 200, {"status": "ok", **self._drop_held(key)}
+            finally:
+                self.fifo.release()
+
+        def later():
+            if not self.fifo.acquire(timeout=self.drop_wait_s):
+                print(f"[strata] conversation drop {key}: a request still ran after {self.drop_wait_s:.0f} s; not dropped", flush=True)
+                return
+            try:
+                if self.loaded():
+                    self._drop_held(key)
+            except (EngineDied, NotImplementedError, ValueError) as e:
+                print(f"[strata] conversation drop {key}: {e}", flush=True)
+            finally:
+                self.fifo.release()
+        threading.Thread(target=later, name="conversation-drop", daemon=True).start()
+        return 202, {"status": "queued", "note": "dropped when the running request has finished"}
+
+    def _drop_held(self, key: str) -> dict:
+        """The drop with the FIFO held (a batch engine's control lines are taken by the engine call)."""
+        out = self.engine.drop_conversation(key)
+        print(f"[strata] conversation {key} dropped: {out['dropped']} parked image(s), {out['tokens']} tokens, "
+              f"{out['bytes'] >> 20} MiB{', and the live session' if out['live'] else ''}", flush=True)
+        return out
+
     def _say_died(self, e: Exception) -> None:
         """The server window's line for an engine that died (or was ended, #481) in the middle of a request."""
         note = self.engine.death_note() if hasattr(self.engine, "death_note") else ""
@@ -8057,6 +8158,9 @@ def make_handler(svc: Service):
             # #5004 (the config's "api_keys"): carry the key this request arrived on to Service.run(), where the
             # per-key limits count it.  Every inference path watches its cancel Event right after creating it.
             cancel._strata_key = getattr(self, "key_id", None)
+            # X-Strata-Conversation (checked in _post): the engine tags the conversation this request leaves with it, so
+            # POST /v1/conversations/drop can free it when the client is done
+            cancel._strata_conv = conversation_header(self.headers)
             with svc.status_lock:
                 svc.active_cancels.add(cancel)
             sock = self.connection
@@ -8599,6 +8703,11 @@ def make_handler(svc: Service):
             path = V1_V1_ALIASES.get(path, path)         # an Anthropic client given ".../v1" as its base posts /v1/v1/messages
             if (path.startswith("/v1/") or path == "/completion") and self._foreign_page():
                 return
+            raw_conv = self.headers.get(CONVERSATION_HEADER)
+            if raw_conv is not None and conversation_header(self.headers) is None:
+                self._json(400, {"error": {"type": "invalid_request_error", "message": f"{CONVERSATION_HEADER}: "
+                                           "1 to 128 characters of A-Z a-z 0-9 . _ : -"}})
+                return
             if path == "/settings":
                 self._settings()
                 return
@@ -8691,6 +8800,20 @@ def make_handler(svc: Service):
                             svc.fifo.release()
                         result = "loaded"
                     self._json(200, {"status": result, **svc.v1_status()})
+                    return
+                if path == "/v1/conversations/drop":         # the client is done with a conversation: its parked images go
+                    if not self._own_page("a conversation can be dropped"):
+                        return
+                    key = req.get("key")
+                    if not isinstance(key, str) or not CONVERSATION_KEY.fullmatch(key):
+                        raise ValueError("key: the conversation key the requests sent as X-Strata-Conversation "
+                                         "(1 to 128 characters of A-Z a-z 0-9 . _ : -)")
+                    try:
+                        self._json(*svc.drop_conversation(key))
+                    except NotImplementedError as e:
+                        self._json(501, {"error": {"type": "server_error", "message": str(e)}})
+                    except EngineDied as e:
+                        self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     return
                 if path == "/v1/vram":                       # #533: give VRAM back to other programs, or take it
                     if not self._own_page("the VRAM reserve can be changed"):
