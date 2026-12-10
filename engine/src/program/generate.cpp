@@ -23101,7 +23101,8 @@ int main(int argc, char** argv) {
 #endif
                 resume = taken.tokens;   // (parked.tokens unless the image came from the SSD tier)
                 from_live = taken.live;
-                if (!swapped_parked && std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") == nullptr) {
+                if (strata::core::conversation_restore_retains(o.conversation_cache_swap_block_mib, swapped_parked,
+                        std::getenv("STRATA_SNAPSHOT_FULL_CAPTURE") != nullptr)) {
                     std::vector<std::vector<strata::core::ConversationKv>> stage_kv;   // every stage's, for its next park
                     for (auto& si : incoming->stage_images) stage_kv.push_back(std::move(si.kv));
 #ifdef STRATA_WITH_LOOP

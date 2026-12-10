@@ -290,6 +290,12 @@ inline bool conversation_continues(uint64_t live_tokens, int64_t shared, int64_t
 }
 
 inline constexpr int conversation_cache_swap_default_block_mib = 0;
+// Whether a restore keeps the incoming image's K/V for the next park (ConversationCache::retain).  With the host K/V
+// exchange on it keeps none.  A retained K/V blocks the next exchange (has_reuse_for).  It also holds the live
+// conversation a second time beside the session K/V, and that copy pushed parked conversations out of RAM.
+inline bool conversation_restore_retains(int swap_block_mib, bool exchanged, bool full_capture) {
+    return swap_block_mib == 0 && !exchanged && !full_capture;
+}
 inline bool parse_conversation_cache_swap_block_mib(std::string_view text, int& mib) {
     if (text.empty()) return false;
     for (const char c : text) if (c < '0' || c > '9') return false;
