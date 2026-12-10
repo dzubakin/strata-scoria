@@ -302,6 +302,10 @@ int main() {
         check(!conversation_restore_retains(64, false, false), "exchange on: a plain restore keeps no K/V");
         check(!conversation_restore_retains(0, true, false), "an exchanged restore keeps no K/V");
         check(!conversation_restore_retains(0, false, true), "STRATA_SNAPSHOT_FULL_CAPTURE: a restore keeps no K/V");
+        int host = 0, alias = 0;
+        check(conversation_swap_mapping_verified(false, &host, &alias), "CUDA: the exchange maps a device alias to its CPU base");
+        check(conversation_swap_mapping_verified(true, &host, &host), "HIP: the lazy host copy (one address) exchanges");
+        check(!conversation_swap_mapping_verified(true, &host, &alias), "HIP: a split host mapping keeps the refusal");
     }
     {
         auto pattern_a = [](size_t i) { return uint8_t((i * 17 + 31) % 251); };
