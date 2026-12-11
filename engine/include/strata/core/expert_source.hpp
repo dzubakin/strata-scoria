@@ -1561,8 +1561,8 @@ public:
     bool notices_on_stdout = false;
     /// the RAM the engine still takes after the arena (buffers allocated later, the page cache it reads through).  Under a hard
     /// limit with the fallback allowed, the arena plus this (or the RAM to keep, when larger) must fit the room left in the limit now:
-    /// what was allocated before the arena (the pinned KV copy) is already charged there (ple_residency.hpp, arena_room_need).  0: the
-    /// arena alone.  Set before `open`.
+    /// what was allocated before the arena (the pinned KV copy) is already charged there (ple_residency.hpp, arena_room_need), but a
+    /// lazy KV copy's unpinned rest is not: the caller adds it here.  0: the arena alone.  Set before `open`.
     uint64_t after_arena_bytes = 0;
     bool ram_short() const { return ram_short_; }
     /// #633: set by `open` when the RAM available is less than the arena needs (a recommendation; it still loads)

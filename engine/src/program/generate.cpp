@@ -10467,12 +10467,20 @@ int main(int argc, char** argv) {
             return h;
         }();
         // the RAM the engine takes after the arena, checked in the room left under a hard limit (0.6-0.75 GiB measured
-        // on a 22 GiB group with a 17 GiB arena); STRATA_ARENA_AFTER_GIB changes the 1 GiB
+        // on a 22 GiB group with a 17 GiB arena; at a 90K prompt 0.26 GiB over 1 GiB plus the lazy rest still was
+        // OOM-killed under 20 GiB, so 1.5); STRATA_ARENA_AFTER_GIB changes the 1.5 GiB.  The lazy K/V copy's
+        // unpinned rest also grows in after the arena.  Uncounted, a 20 GiB group admitted a 17.75 GiB arena and was
+        // OOM-killed at a 90K prompt.  Counted, the arena falls back to the RAM copy (#12766).
         arena_src.after_arena_bytes = [] {
             const char* v = std::getenv("STRATA_ARENA_AFTER_GIB");
-            const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.0;
+            const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.5;
             return (uint64_t) (gib * 1073741824.0);
         }();
+        if (const uint64_t lazy_rest = strata::core::qsa_kv_host_lazy_unpinned_bytes(); lazy_rest > 0) {
+            arena_src.after_arena_bytes += lazy_rest;
+            std::fprintf(stderr, "strata generate: the expert arena counts %.2f GiB more after it for the lazy K/V copy's "
+                                 "growth to --max-context\n", (double) lazy_rest / 1073741824.0);
+        }
         if (o.ram_keep > 0)
             std::fprintf(stderr, "strata generate: --ram-keep-gib %.2f: the expert arena is used only if %.2f GiB of RAM stay available after it; "
                                  "otherwise the RAM copy of the hottest experts leaves %.2f GiB free (the larger of that and the %.0f GiB safety headroom, "
