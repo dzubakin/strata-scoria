@@ -4,7 +4,8 @@
 // code +5.1%, doc8k +10.9% (5/5 pairs faster in every class; the tier's wait per verify window fell from 1.4 ms to 0.14 ms).
 // On a CPU-bound box (RTX A4000, Xeon E5-2643 v3, 12 threads, CPU experts 35 of 55 ms per window) the same switch gave
 // story 0.99, code 1.00, doc8k 1.04 and a 4K-prompt decode 0.945: the helper thread competes with the expert pool.  So it
-// is neither always on nor always off: where the engine could run it (CUDA, `--serve`, one GPU, the expert arena, no batch
+// is neither always on nor always off: where the engine could run it (CUDA, `--serve`, one GPU, the expert arena or the
+// resident RAM mode, no batch
 // slots, no layer split) it starts on the blocking tier, measures ~64 windows, and only when the tier's wait is a large part
 // of a window does it try the asynchronous tier for ~64 windows and go back to the blocking tier if the decode got slower by more than 2%.
 // Off switches: `--adapt-async 0`, `STRATA_ADAPT_ASYNC=0`.  `--adapt-async 1` keeps its old meaning (always on).
@@ -23,6 +24,8 @@ struct AdaptAsyncAuto {
     bool serve = false;
     bool adaptive = false;       ///< --adapt-every and --adapt-swaps both above 0
     bool arena = false;          ///< the experts come from the RAM arena (every expert in RAM)
+    bool resident = false;       ///< the resident RAM mode (the form under a RAM cap); its blocking rounds run exchanges, and
+                                 ///< `--adapt-async 1` gave up to +11 % decode at 90K under a 20-22 GiB cap (one laptop)
     bool multi_gpu = false;      ///< a layer split
     bool pipeline_windows = false;
     bool batch = false;          ///< --batch slots
@@ -46,7 +49,7 @@ inline bool adapt_async_self_decides(const AdaptAsyncAuto& a, const char** why_n
     if (!a.cuda) return no("not a CUDA build");
     if (!a.serve) return no("it needs --serve");
     if (!a.adaptive) return no("the adaptive tier is off");
-    if (!a.arena) return no("not the expert arena");
+    if (!a.arena && !a.resident) return no("neither the expert arena nor the resident RAM mode");
     if (a.multi_gpu) return no("a layer split");
     if (a.pipeline_windows) return no("--pipeline-windows");
     if (a.batch) return no("--batch slots");
