@@ -161,6 +161,15 @@ What the fork adds for this model:
   served forms leave it off.
 - **The fork's memory knobs carry over.** The desktop serves with `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
   STRATA_VRAM_ONLY_MIB=1400`. The conversation cache parks two conversations in RAM on both boxes.
+- **The asynchronous adaptive tier under a RAM cap.** A cgroup cap at start, `--memory-limit-mib` or an expert arena
+  that did not fit turns the tier's VRAM swap rounds onto a helper thread by itself, as `--adapt-async 1` does. On the
+  laptop at a ~90K-token prompt, the served form under a 22 GiB cap: decode +6.2 %, [+3.2, +9.3], 5 pairs; prefill
+  flat. Under 16 GiB: decode +10.9 %, [−1.5, +23.3], 3 pairs; prefill −1.9 %. The default form at 22 GiB gains
+  nothing (−0.5 %, 3 pairs). With no cap the switch stays off. `--adapt-async 0` or `STRATA_ADAPT_ASYNC=0` keeps the
+  blocking tier. The expert arena's room check counts the lazy K/V copy's growth up to `--max-context`, so a capped
+  form sizes its context: under 22 GiB, `--max-context 262144` keeps the arena (decode 119 tok/s, prefill 2492 tok/s);
+  the full 371712 falls back to the RAM copy (decode 95.5 tok/s, prefill 1891 tok/s). The rows are not in this
+  repository.
 
 ## RAM savings
 
@@ -219,7 +228,8 @@ Then:
   head loaded beside the expert refill (the prompt tail 7.60 % shorter). Each has its proof directory.
 - **Serve.** An end-token floor against early stops (`STRATA_EOS_MIN`), a script lock against words that mix two
   scripts (parity and quality pass), a conversation disk tier, a CJK ban, a main-client-first hold and an eager
-  restart.
+  restart. A client drops its parked conversation by its own key (`X-Strata-Conversation`,
+  `POST /v1/conversations/drop`); `--conversation-cache-ttl` expires idle ones; the log names every eviction.
 - **Fixes.** Among them: `lm_run` takes the pack's expert count, `--prefill-head-alias` works with DFlash2 and
   restores the output head, and the serve stop bound runs on every backend.
 
@@ -409,6 +419,15 @@ upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_
   Включается явно; рабочие конфигурации его не включают.
 - **Параметры памяти форка работают и здесь.** Десктоп работает с `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
   STRATA_VRAM_ONLY_MIB=1400`. Кэш разговоров держит в RAM два разговора на обеих машинах.
+- **Асинхронный адаптивный ярус под лимитом RAM.** Лимит cgroup при старте, `--memory-limit-mib` или арена экспертов,
+  которая не влезла, сами переводят раунды подкачки яруса в VRAM на отдельный поток, как `--adapt-async 1`. На
+  ноутбуке при промпте ~90K, рабочая форма под лимитом 22 GiB: decode +6.2 %, [+3.2, +9.3], 5 пар; prefill не
+  меняется. Под 16 GiB: decode +10.9 %, [−1.5, +23.3], 3 пары; prefill −1.9 %. Форма по умолчанию при 22 GiB ничего
+  не выигрывает (−0.5 %, 3 пары). Без лимита переключатель не срабатывает. `--adapt-async 0` или
+  `STRATA_ADAPT_ASYNC=0` оставляют блокирующий ярус. Проверка места под арену экспертов учитывает рост ленивой копии
+  K/V до `--max-context`, поэтому форма под лимитом подбирает контекст: под 22 GiB `--max-context 262144` сохраняет
+  арену (decode 119 tok/s, prefill 2492 tok/s); полный 371712 уходит на копию в RAM (decode 95.5 tok/s, prefill
+  1891 tok/s). Строк замеров нет в этом репозитории.
 
 ### Экономия RAM
 
@@ -469,7 +488,9 @@ cmake --build build-cuda --target strata -j8
   draft-голова грузится рядом с подкачкой экспертов (хвост промпта короче на 7.60 %). У каждого есть своя папка данных.
 - **Serve.** Нижняя граница для токена конца против ранних остановок (`STRATA_EOS_MIN`), блокировка письменности
   против слов из двух алфавитов (паритет и качество пройдены), дисковый ярус разговоров, запрет CJK, приоритет
-  главного клиента и быстрый перезапуск.
+  главного клиента и быстрый перезапуск. Клиент сбрасывает свой отложенный разговор по своему ключу
+  (`X-Strata-Conversation`, `POST /v1/conversations/drop`); `--conversation-cache-ttl` убирает простаивающие; журнал
+  называет каждое вытеснение.
 - **Исправления.** Среди них: `lm_run` берёт число экспертов из пака, `--prefill-head-alias` работает с DFlash2 и
   восстанавливает выходную голову, а граница остановки serve работает на каждом бэкенде.
 
