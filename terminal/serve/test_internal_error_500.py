@@ -15,6 +15,7 @@ def handler(raise_this, answer_started=False):
     H = server.make_handler(svc)
     h = H.__new__(H)
     h.path = "/v1/chat/completions"
+    h.headers = {}
     h.record, h.watch_done, h.answer_started = None, None, answer_started
     h._authorized = lambda: True
     h._foreign_page = lambda: False
