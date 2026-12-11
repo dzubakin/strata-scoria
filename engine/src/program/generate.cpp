@@ -10470,7 +10470,7 @@ int main(int argc, char** argv) {
         // on a 22 GiB group with a 17 GiB arena; at a 90K prompt 0.26 GiB over 1 GiB plus the lazy rest still was
         // OOM-killed under 20 GiB, so 1.5); STRATA_ARENA_AFTER_GIB changes the 1.5 GiB.  The lazy K/V copy's
         // unpinned rest also grows in after the arena.  Uncounted, a 20 GiB group admitted a 17.75 GiB arena and was
-        // OOM-killed at a 90K prompt.  Counted, the arena falls back to the RAM copy (#12766).
+        // OOM-killed at a 90K prompt.  Counted, the arena falls back to the RAM copy.
         arena_src.after_arena_bytes = [] {
             const char* v = std::getenv("STRATA_ARENA_AFTER_GIB");
             const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.5;
