@@ -13532,7 +13532,17 @@ int main(int argc, char** argv) {
         aa.remote_opt = remote_opt != nullptr;
         aa.adapt_overlap = adapt_overlap();
         aa.fetch = adapt_fetch();   // #5814
-        o.adapt_async_self = strata::core::adapt_async_self_decides(aa);
+        const auto ram = strata::core::sample_host_memory();
+        const bool ram_capped = ram && ram->source != strata::core::MemorySource::meminfo;
+        aa.ram_short = ram_capped || ram_fallback_taken;
+        if (strata::core::adapt_async_ram_short_on(aa)) {
+            std::fprintf(stderr, "strata generate: the RAM budget is short (%s): the asynchronous adaptive tier is on, as with "
+                                 "--adapt-async 1 (--adapt-async 0 keeps the blocking tier)\n",
+                         ram_capped ? "a RAM cap" : "the expert arena did not fit");
+            o.adapt_async = 1;
+        } else {
+            o.adapt_async_self = strata::core::adapt_async_self_decides(aa);
+        }
     }
     if (o.adapt_async) {
         static const bool pl_async = [] {
