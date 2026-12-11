@@ -296,6 +296,12 @@ inline constexpr int conversation_cache_swap_default_block_mib = 0;
 inline bool conversation_restore_retains(int swap_block_mib, bool exchanged, bool full_capture) {
     return swap_block_mib == 0 && !exchanged && !full_capture;
 }
+// Whether the host K/V exchange may write a layer's K/V through its CPU base (conversation_kv_swap_prepare).  It writes
+// at the offsets of the device aliases.  A HIP build runs it only where both bases are one address: the lazy host copy's
+// mmap (layer.cpp).  Every other HIP mapping stays unverified; a Metal build refuses the exchange before this check.
+inline bool conversation_swap_mapping_verified(bool hip, const void* cpu_base, const void* device_base) {
+    return !hip || cpu_base == device_base;
+}
 inline bool parse_conversation_cache_swap_block_mib(std::string_view text, int& mib) {
     if (text.empty()) return false;
     for (const char c : text) if (c < '0' || c > '9') return false;

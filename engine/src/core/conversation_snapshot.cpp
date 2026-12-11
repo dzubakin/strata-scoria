@@ -840,11 +840,16 @@ bool swap_ranges_valid(const ConversationSwapPlan& plan, const uint8_t* scratch,
 bool conversation_kv_swap_prepare(ConversationSwapPlan& plan, SavedConversation& incoming,
                                   const SessionState& ss, const ModelGeometry& g,
                                   const QsaState* draft, int64_t active_tokens, std::string& error) {
-#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906) || defined(STRATA_GPU_METAL)
+#if defined(STRATA_GPU_METAL)
     (void) plan; (void) incoming; (void) ss; (void) g; (void) draft; (void) active_tokens;
     error = "conversation swap: host mapping is not verified on this backend";
     return false;
 #else
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+    constexpr bool hip = true;
+#else
+    constexpr bool hip = false;
+#endif
     const size_t main_layers = (size_t) std::max<int64_t>(ss.qsa_alloc, 0);
     if (!main_layers || incoming.kv.size() != main_layers + (draft ? 1 : 0)) {
         error = "conversation swap: incompatible layer count";
@@ -857,6 +862,10 @@ bool conversation_kv_swap_prepare(ConversationSwapPlan& plan, SavedConversation&
         const bool index = j < main_layers;
         const QsaState& st = index ? ss.qsa_states[(size_t) ss.qsa_ord0 + j] : *draft;
         ConversationKv& image = incoming.kv[j];
+        if (!conversation_swap_mapping_verified(hip, st.host_cpu_base, st.host_device_base)) {
+            error = "conversation swap: host mapping is not verified on this backend";
+            return false;
+        }
         Layout a{}, b{};
         if ((index && st.kv_mode != 1) || (!index && st.kv_mode != 1 && st.kv_mode != 2) ||
             image.dev_tag || image.pending || !st.host_cpu_base || !st.host_device_base || !st.host_allocation_bytes ||
