@@ -33,6 +33,7 @@ struct AdaptAsyncAuto {
     bool remote_opt = false;     ///< --remote-expert-opt
     bool adapt_overlap = false;  ///< the opt-in STRATA_ADAPT_OVERLAP tier, which excludes the asynchronous one
     int fetch = 0;               ///< STRATA_ADAPT_FETCH (1 / 2): the PCIe share's admissions into the VRAM tier, which serve turns off under --adapt-async
+    bool ram_short = false;      ///< a RAM cap (cgroup or --memory-limit-mib) is the binding term at start, or the expert arena did not fit
 };
 
 /// STRATA_ADAPT_ASYNC as the process sees it (-1 unset).
@@ -61,6 +62,20 @@ inline bool adapt_async_self_decides(const AdaptAsyncAuto& a, const char** why_n
     // The user asked for the admissions; the self-choice is a default: the session keeps the blocking tier and its admissions.
     if (a.fetch > 0) return no("STRATA_ADAPT_FETCH");
     return true;
+}
+
+/// true: the RAM budget is short, so the engine turns the asynchronous tier on from the start, as `--adapt-async 1` does.
+/// Serve then keeps the STRATA_ADAPT_FETCH admissions off.  Measured on an RTX 5060 Laptop (8 GB, Qwen4 at 90K):
+/// +7.6 % decode at a 22 GiB cap, +33 % at 20 GiB, +36 % at 16 GiB; with ample RAM it gave nothing, so ample RAM keeps
+/// adapt_async_self_decides.  The other gates are the self-choice's.
+inline bool adapt_async_ram_short_on(const AdaptAsyncAuto& a, const char** why_not = nullptr) {
+    if (!a.ram_short) {
+        if (why_not != nullptr) *why_not = "the RAM budget is not short";
+        return false;
+    }
+    AdaptAsyncAuto b = a;
+    b.fetch = 0;
+    return adapt_async_self_decides(b, why_not);
 }
 
 /// The measure -> trial -> keep or go back decision.  Feed it one finished decode window at a time (wall ms of the window,

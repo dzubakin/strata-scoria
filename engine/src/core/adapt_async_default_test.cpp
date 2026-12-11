@@ -61,6 +61,14 @@ int main() {
     // #5814: STRATA_ADAPT_FETCH (the PCIe share's admissions into the VRAM tier) keeps the self-choice off, as serve keeps the admissions
     // off under an explicit --adapt-async
     { AdaptAsyncAuto a = good(); a.fetch = 1; CHECK(!strata::core::adapt_async_self_decides(a, &why)); CHECK(why && std::strstr(why, "STRATA_ADAPT_FETCH")); }
+    // a short RAM budget turns the tier on from the start, fetch admissions or not; ample RAM leaves it to the self-choice
+    { AdaptAsyncAuto a = good(); a.fetch = 2; a.ram_short = true; CHECK(strata::core::adapt_async_ram_short_on(a)); }
+    { AdaptAsyncAuto a = good(); a.arena = false; a.resident = true; a.fetch = 2; a.ram_short = true; CHECK(strata::core::adapt_async_ram_short_on(a)); }
+    { AdaptAsyncAuto a = good(); a.fetch = 2; CHECK(!strata::core::adapt_async_ram_short_on(a, &why)); CHECK(why && std::strstr(why, "not short")); }
+    { AdaptAsyncAuto a = good(); a.ram_short = true; a.flag = 0; CHECK(!strata::core::adapt_async_ram_short_on(a)); }
+    { AdaptAsyncAuto a = good(); a.ram_short = true; a.env = 0; CHECK(!strata::core::adapt_async_ram_short_on(a)); }
+    { AdaptAsyncAuto a = good(); a.ram_short = true; a.cuda = false; CHECK(!strata::core::adapt_async_ram_short_on(a)); }
+    { AdaptAsyncAuto a = good(); a.ram_short = true; a.multi_gpu = true; CHECK(!strata::core::adapt_async_ram_short_on(a)); }
     { AdaptAsyncAuto a = good(); a.fetch = 2; CHECK(!strata::core::adapt_async_self_decides(a, &why)); CHECK(why && std::strstr(why, "STRATA_ADAPT_FETCH")); }
     { AdaptAsyncAuto a = good(); a.fetch = 0; CHECK(strata::core::adapt_async_self_decides(a)); }
     CHECK(!strata::core::adapt_async_self_decides(AdaptAsyncAuto{}));
