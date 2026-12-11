@@ -219,7 +219,7 @@ choice: it moves both arms alike.
 - Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS with dense projections at Q6_K (laptop), 512
   experts a layer ([Reproduce the served forms](#reproduce-the-served-forms)). The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
-- The base is v0.2.26; the measured rows of this page were taken on the v0.2.23 base. The fork takes each upstream
+- The base is v0.2.29; the measured rows of this page were taken on the v0.2.23 base. The fork takes each upstream
   release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 
 Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configuration and recommendations:
@@ -228,7 +228,7 @@ Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configur
 ## What the fork changes
 
 Every row below is a change of the fork's own code, from all its commits over upstream v0.2.23. Each is off until
-you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.26.
+you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.29.
 "Desktop / laptop" shows the knob in the served configuration of each test box ([docs/FORK-GUIDE.md](docs/FORK-GUIDE.md)
 §4). "Proof" links the proof directory of a measured row; "no separate measurement" means the change has none, and
 the fork claims no gain for it. The headline table above measures all rows together.
@@ -253,6 +253,7 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | --- | --- | --- | --- |
 | Lazy K/V host copy: pins the streamed copy only as far as the requests reach; its shrink gives the steps back to a shorter conversation | `STRATA_KV_HOST_LAZY=1`, `STRATA_KV_HOST_SHRINK=1` | on / on; not on Windows | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
 | The float arena fits the room left under a cgroup memory limit | `STRATA_ROOM_CACHE_DIV`, `STRATA_ARENA_AFTER_GIB`, `STRATA_ARENA_LIMIT_HEADROOM_GIB` | always on; the knobs tune it (Linux) | no separate measurement |
+| Under a short RAM budget (a cgroup cap at start, `--memory-limit-mib`, an expert arena that did not fit) the adaptive tier runs asynchronously by itself, as `--adapt-async 1`; the measured self-choice also covers the resident RAM mode | `--adapt-async 0`, `STRATA_ADAPT_ASYNC=0` turn it off | always on; acts only under a RAM cap | laptop, Qwen4 UD-IQ4_XS, ~90K, served form under a 22 GiB cap: decode +6.2 %, [+3.2, +9.3], 5 pairs; rows not in this repository |
 | Arena pages of the hottest cached experts around the predicted pick stay in VRAM only; the rest go back | `STRATA_VRAM_ONLY_MIB=<mib>` | 2300 / off | no speed gain; it makes the IQ3_XXS model fit on 16 GB |
 | `--prefill-head-alias` works with DFlash2; the drafter's experts can be lent to the alias layout; a 2560 MiB margin rung | `STRATA_ALIAS_DRAFT_ROOM`, `STRATA_ALIAS_MARGIN_MIB` | off / flag on, knobs off | no separate measurement |
 | `--prefill-head-alias` keeps the head for a short follow-up read through the decode windows | — | always on with the flag | no separate measurement |
@@ -294,6 +295,7 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | The lazy K/V host copy stops at each registered range | — | always on | — |
 | The ring: an unread prediction frees its slot after its layer; a copy that cannot land in time is dropped; the copy stream syncs every 1024 copies | — | with the ring | — |
 | `verify_parity` checks the deferred CPU verify kernels | — | test tool | — |
+| The host K/V exchange runs on HIP where the lazy host copy is one address; a restore with the exchange on keeps no retained K/V | — | always on | — |
 
 ### Serve and config
 
@@ -302,6 +304,7 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | End-token floor: an end token below `tau` is replaced by the best other token, at most `k` times a request | `STRATA_EOS_MIN=<tau>[,<k>]` | `0.9,8` / `0.9,8` | no separate measurement |
 | Picks that mix two scripts in a word or continue a word in another script are banned | `STRATA_SCRIPT_LOCK=1` | on / on | [2026-11-18-script-lock-universal-rtx5060](docs/bench-results/2026-11-18-script-lock-universal-rtx5060/README.md) (parity and quality, no speed claim) |
 | Conversation disk tier: a parked conversation goes to a session file, a second tier of the RAM cache; an index finds the copy that covers a conversation; a write guard (no park of a continued conversation, a kept copy, the SSD write counter); parks across engine runs and on a service stop; only long replies; no `--mtp` needed | `STRATA_CONV_DISK_DIR`, `STRATA_CONV_DISK_KEEP`, `STRATA_CONV_DISK_MIN_REPLY`, `STRATA_CONV_DISK_BENCH` | off / off | no separate measurement |
+| The conversation cache drops a conversation by a client key (`X-Strata-Conversation`, `POST /v1/conversations/drop`, `DROP <key>`), expires idle images and logs each eviction and re-read | `--conversation-cache-ttl <s>` | 7200 / 7200 | no separate measurement |
 | No park for a prompt that continues the live conversation | `STRATA_PARK_CONTINUE` | 50 / off | no separate measurement |
 | The serve settings below: a CJK ban, the main client first, an eager restart, the extras key, `logit_bias` for the end-token floor | see "Serve settings" | see the configs | no separate measurement |
 | Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close; the STOP of a request that ends early never raises | — | always on | — |
