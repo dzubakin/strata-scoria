@@ -7380,6 +7380,11 @@ class Service:
                 except GeneratorExit:                   # the client disconnected mid-stream
                     finish = "disconnect"
                     raise
+                except Exception:
+                    # local patch: any other failure ends the request in an error; the history row below must not keep
+                    # the "length" it starts with (a request that died after 0..100 tokens read as a runaway answer)
+                    finish = "error"
+                    raise
                 finally:
                     # #266: settle this request's status, history and totals while still holding the fifo: once
                     # it is released the next request sets its own status, which this must not record or clear
@@ -8591,7 +8596,9 @@ def make_handler(svc: Service):
                                  "family": svc.family,
                                  "images": svc.has_vision(), "api_key": bool(svc.api_key),
                                  "image_generation": svc.images is not None,
-                                 "loaded": svc.loaded(), "service": "strata"})
+                                 "loaded": svc.loaded(), "service": "strata",
+                                 # local patch: the console cannot be written (a full disk): its first error, None if fine
+                                 "console_error": CONSOLE.view()})
             elif path.startswith("/v1/images/files/"):
                 # response_format url: the name (32 random hex digits) is the access, as an OpenAI image URL is
                 f = svc.images.file(path[len("/v1/images/files/"):]) if svc.images is not None else None
@@ -10997,8 +11004,45 @@ def _main(argv=None, *, lifecycle_event=None, interrupt_exit_code: int = 0) -> i
     return exit_code
 
 
+class ConsoleState:
+    """local patch: whether the server's console (stdout and stderr) can be written.
+
+    A service that appends its output to a file cannot write it once the disk is full (ENOSPC).  A print with
+    flush=True then raised in the thread that printed: a running request prints a progress line once a second, so
+    every request past its first second ended with its connection dropped, while the engine itself stayed healthy.
+    The LineTimes streams drop what they cannot write and record it here; /health shows it as console_error until a
+    flush goes through again."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.failure = None
+
+    def reset(self):
+        with self.lock:
+            self.failure = None
+
+    def failed(self, error):
+        with self.lock:
+            if self.failure is None:
+                self.failure = {"errno": getattr(error, "errno", None), "error": str(error) or type(error).__name__,
+                                "since": time.time(), "dropped": 0}
+            self.failure["dropped"] += 1
+
+    def flushed(self):
+        with self.lock:
+            self.failure = None
+
+    def view(self):
+        with self.lock:
+            return dict(self.failure) if self.failure else None
+
+
+CONSOLE = ConsoleState()
+
+
 class LineTimes:
-    """local patch: each line of the run log starts with its wall-clock time."""
+    """local patch: each line of the run log starts with its wall-clock time.  A write or flush that fails is dropped
+    and recorded in CONSOLE: the console must never end the request or the thread that printed."""
 
     def __init__(self, out):
         self.out, self.at_start = out, True
@@ -11010,8 +11054,19 @@ class LineTimes:
                 parts.append(time.strftime("%m-%d %H:%M:%S "))
             parts.append(piece)
             self.at_start = piece.endswith("\n")
-        self.out.write("".join(parts))
+        try:
+            self.out.write("".join(parts))
+        except (OSError, ValueError) as e:              # ValueError: the stream was closed
+            CONSOLE.failed(e)
         return len(text)
+
+    def flush(self):
+        try:
+            self.out.flush()
+        except (OSError, ValueError) as e:
+            CONSOLE.failed(e)
+            return
+        CONSOLE.flushed()
 
     def __getattr__(self, name):
         return getattr(self.out, name)
