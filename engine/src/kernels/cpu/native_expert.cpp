@@ -897,7 +897,7 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
     // unset both gates below are false and the down runs the per-token dot, as before.
     static const bool q4k_down = [] { const char* v = std::getenv("STRATA_KQ_DOWN_Q4K"); return v != nullptr && std::atoi(v) != 0; }();
     static const int kq512_down_min = [] { const char* e = std::getenv("STRATA_KQ512_DOWN_MIN"); return e ? std::atoi(e) : 2; }();
-    static const bool kq512_q4k_down_ok = q4k_down && kq512 && kq512_ok(12);   // (checked once, see native_gu_rows)
+    static const bool kq512_q4k_down_ok = q4k_down && kq512 && kq512_ok(12, false);   // (checked once, see native_gu_rows)
     if (kq512_q4k_down_ok && f.d_type == 12 && f.tail_off == 0 && nt >= kq512_down_min &&
         (Arithmetic == NativeArithmetic::Default || flavour_avx2())) {
         kq512_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
