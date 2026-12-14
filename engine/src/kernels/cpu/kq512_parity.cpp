@@ -197,13 +197,14 @@ int main(int argc, char** argv) {
     std::printf("kq512_parity: %s\n", cpu::cpu_name().c_str());
     int bad = 0, cases = 0;
     for (const bool direct : {false, true}) {   // the default rows, then the STRATA_RDNA23 rows (a parameter since #795: kq_avx512.cpp reads no setting)
-        for (const int n : {256, 512, 2560}) bad += check(12, n, 24, cases, direct);       // gate/up: n_embd 2560 as the model has it, and shorter rows
+        for (const int n : {256, 512, 768, 2560}) bad += check(12, n, 24, cases, direct);  // gate/up rows, and 768: the live form's down width (three Q4_K blocks)
         for (const int n : {32, 96, 640}) bad += check(7, n, 24, cases, direct);           // down: n_ff 640 (20 blocks), an odd 3-block row
         for (const int n : {32, 96, 640}) bad += check(8, n, 24, cases, direct);
     }
     std::printf("kq512_parity: %d cases, %d differ: %s\n", cases, bad, bad == 0 ? "PASS" : "FAIL");
     if (do_bench) {
         bench(12, 2560, 256);
+        bench(12, 768, 256);   // the live form's down width, three Q4_K blocks (#13432)
         bench(7, 640, 256);
         bench(8, 640, 256);
     }

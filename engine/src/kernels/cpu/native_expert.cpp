@@ -889,6 +889,25 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
         kq256_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
+    // #13432, OPT-IN: STRATA_KQ_DOWN_Q4K=1 gives the Q4_K down of the live form its multi-token rows.
+    // The 512-bit arm takes kq512_rows' type-12 branch, the gate/up tile.  kq512_ok checks it bit-exact like
+    // the gate/up rows.  Its own floor is STRATA_KQ512_DOWN_MIN, default 2.  A down row is 2-3 Q4_K blocks.
+    // The gate/up floor of 8 was measured on 20-block rows.  The AVX-2 arm takes kq256_rows from 2 tokens up,
+    // without STRATA_KQ256.  A tail blob keeps the generic loop below, which applies s_down.  With the flag
+    // unset both gates below are false and the down runs the per-token dot, as before.
+    static const bool q4k_down = [] { const char* v = std::getenv("STRATA_KQ_DOWN_Q4K"); return v != nullptr && std::atoi(v) != 0; }();
+    static const int kq512_down_min = [] { const char* e = std::getenv("STRATA_KQ512_DOWN_MIN"); return e ? std::atoi(e) : 2; }();
+    static const bool kq512_q4k_down_ok = q4k_down && kq512 && kq512_ok(12);   // (checked once, see native_gu_rows)
+    if (kq512_q4k_down_ok && f.d_type == 12 && f.tail_off == 0 && nt >= kq512_down_min &&
+        (Arithmetic == NativeArithmetic::Default || flavour_avx2())) {
+        kq512_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
+        return;
+    }
+    if (q4k_down && f.d_type == 12 && f.tail_off == 0 && nt >= 2 && cpu_avx2_ok() &&
+        (Arithmetic == NativeArithmetic::Default || flavour_avx2())) {   // the Q4_K down's AVX-2 arm
+        kq256_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
+        return;
+    }
     // 0.2.12: Q5_0 down rows (ggml-cpu's dot, once a token) in 512-bit lanes, the same bits (q50_512_ok checks that on first use): the weights
     // of a block pair are decoded once for all the tokens.  STRATA_NO_Q50_512=1 keeps ggml's dot; STRATA_Q50_512_MIN=N: from N tokens on (default 2).
     static const bool q50_512 = cpu_vnni_ok() && std::getenv("STRATA_NO_Q50_512") == nullptr;
