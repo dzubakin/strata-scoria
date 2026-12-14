@@ -7933,6 +7933,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DF2_GEMM4_NC",
+   "backends": [
+    "cuda"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/dflash2.cu",
+     "line": 1152,
+     "backend": "cuda",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "opt-in column-specialized streaming Q4_0 DFlash2 GEMM, port of PR #9620. Unset, empty or 0 keeps the tree's table launch byte-identical. =1 fires gemm4_rows_nc_kernel on an sm_120-series card, auto mode only. The bands are the PR-base sm_120 table's: rows <= 3072 and <= 6144. Same step loop, fmaf and tsum reduction as gemm4_rows_kernel, hence bitwise identical (0-ULP class).",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DF2_GEMM_TC",
    "backends": [
     "cuda-hip"
@@ -15370,6 +15403,39 @@
    "status": "opt-in",
    "owner": "kernels/cuda",
    "note": "[reviewed] STRATA_GR_DOWN_TG=2 is an existing measured +2.4% tuning option. [phaseA-tests/notes-147-l620.md:106]",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_GR_DOWN_W1_CS",
+   "backends": [
+    "cuda"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/fused_gr.cu",
+     "line": 1463,
+     "backend": "cuda",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "flag",
+   "default_state": null,
+   "code_default": null,
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "kernels/cuda",
+   "note": "opt-in 1-warp-per-block streaming-weight HC down projection, port of PR #9620's STRATA_GB10_GR_DOWN_W1 (auto-ON for sm_121 there). Unset, empty or 0 keeps the staged launches byte-identical. =1 fires gr_down_w1_cs_kernel on an sm_120-series card when the live variant is staged. The exact-token launches of ct 1, 2, 3, 5 and 6 take it; T=4 keeps staged TG=2. Same chunks, order, warp_sum and epilogue as gr_down_staged_kernel, hence bitwise identical (0-ULP class).",
    "retire_after": "",
    "retired_in": ""
   },
