@@ -51314,6 +51314,39 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_PA_I8_TR",
+   "backends": [
+    "cuda-hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/kernels/cuda/qsa_prompt_attn.cu",
+     "line": 3012,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "first_commit": null,
+   "first_date": null,
+   "since": null,
+   "last_commit": null,
+   "last_date": null,
+   "status": "opt-in",
+   "owner": "",
+   "note": "[checked] transposed mma.m16n8k32 INT8 QSA prompt attention (engine/src/kernels/cuda/qsa_prompt_attn.cu:3012), port of PR #9540: values 1..4 pick the cp.async copy mode and the CTA swizzle, G=8 builds only, default 0.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_PA_RPF",
    "backends": [
     "hip"
