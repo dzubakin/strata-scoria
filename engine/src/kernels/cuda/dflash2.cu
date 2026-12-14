@@ -1119,6 +1119,115 @@ __global__ void __launch_bounds__(WARPS * 32) gemm4_rows_kernel(Df2Segs segs, co
     df2_reduce_store_cols<R>(acc, lane, ncols, sg, row0 + sub * R);
 }
 
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+// Column-specialized streaming Q4_0 GEMM.  Only the NC live columns compute.  The wasted columns cost
+// no acc registers and no activation dp4a.  Weight loads use ld.global.cs.  They do not evict xq/xd
+// from L1/L2.  Same step loop, same fmaf, same s26ts::tsum<R> reduction as gemm4_rows_kernel.  The
+// result is restricted to the NC columns, hence bitwise identical.  Port of PR #9620, retargeted to a
+// default-off opt-in.  STRATA_DF2_GEMM4_NC=1 fires it on an sm_120-series card.
+__device__ __forceinline__ uint2 df2_ld_cs_u2(const void* p) {
+    uint2 v;
+    asm("ld.global.cs.v2.u32 {%0, %1}, [%2];" : "=r"(v.x), "=r"(v.y) : "l"(p));
+    return v;
+}
+__device__ __forceinline__ uint16_t df2_ld_cs_u16(const void* p) {
+    uint16_t v;
+    asm("ld.global.cs.u16 %0, [%1];" : "=h"(v) : "l"(p));
+    return v;
+}
+template <int WARPS, int R, int NC>
+__global__ void __launch_bounds__(WARPS * 32) gemm4_rows_nc_kernel(Df2Segs segs, const int8_t* __restrict__ xq, const float* __restrict__ xd, int n_in) {
+    constexpr int SUBS = 8 / R;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int wi = blockIdx.x * WARPS + warp;
+    const int row_g = (wi / SUBS) * 8, sub = wi % SUBS;
+    const Df2Seg sg = df2_pick(segs, row_g);
+    const int row0 = row_g - sg.row0;
+    const int nb = n_in / 32, steps = nb / 16;
+    const uint2* __restrict__ wq = reinterpret_cast<const uint2*>(sg.q + (size_t) row0 * (n_in / 2)) + lane + sub * R * 32;
+    const __half* __restrict__ wd = sg.d + (size_t) row0 * nb + (lane >> 1) + sub * R * 16;
+    const int4* __restrict__ xv = reinterpret_cast<const int4*>(xq) + lane;
+    float acc[R][NC];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) acc[r][c] = 0.0f;
+#pragma unroll 1
+    for (int st = 0; st < steps; ++st) {
+        int4 w[R];
+        float dw[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            const uint2 raw = df2_ld_cs_u2(wq + (size_t) st * 256 + r * 32);
+            w[r] = make_int4((int) (raw.x & 0x0F0F0F0Fu), (int) ((raw.x >> 4) & 0x0F0F0F0Fu),
+                             (int) (raw.y & 0x0F0F0F0Fu), (int) ((raw.y >> 4) & 0x0F0F0F0Fu));
+            dw[r] = __half2float(__ushort_as_half(df2_ld_cs_u16(wd + (size_t) st * 128 + r * 16)));
+        }
+        float xs[NC];
+#pragma unroll
+        for (int c = 0; c < NC; ++c) xs[c] = __ldg(xd + (size_t) c * nb + st * 16 + (lane >> 1));
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const int4 x = __ldg(xv + (size_t) c * (n_in / 16) + st * 32);
+            int xsum = STRATA_DP4A(0x01010101, x.x, 0);
+            xsum = STRATA_DP4A(0x01010101, x.y, xsum);
+            xsum = STRATA_DP4A(0x01010101, x.z, xsum);
+            xsum = STRATA_DP4A(0x01010101, x.w, xsum);
+#pragma unroll
+            for (int r = 0; r < R; ++r) {
+                int isum = STRATA_DP4A(w[r].x, x.x, 0);
+                isum = STRATA_DP4A(w[r].y, x.y, isum);
+                isum = STRATA_DP4A(w[r].z, x.z, isum);
+                isum = STRATA_DP4A(w[r].w, x.w, isum);
+                acc[r][c] = fmaf(dw[r] * xs[c], (float) (isum - 8 * xsum), acc[r][c]);
+            }
+        }
+    }
+    const int row_base = row0 + sub * R;
+#pragma unroll
+    for (int c = 0; c < NC; ++c) {
+        float vr[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r) vr[r] = acc[r][c];
+        const float sum = s26ts::tsum<R>(vr, lane);
+        const int r_out = s26ts::tsum_token<R>(lane);
+        if (lane == s26ts::tsum_lane<R>(r_out)) sg.y[(size_t) c * sg.n_out + row_base + r_out] = sum;
+    }
+}
+template <int W, int R>
+void launch_gemm4_rows_nc(int rows, int ncols, cudaStream_t st, Df2Segs segs, const int8_t* xqp, const float* xd, int n_in) {
+    const dim3 g((rows / 8) * (8 / R) / W), b(W * 32);
+    switch (ncols) {
+        case 1: gemm4_rows_nc_kernel<W, R, 1><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 2: gemm4_rows_nc_kernel<W, R, 2><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 3: gemm4_rows_nc_kernel<W, R, 3><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 4: gemm4_rows_nc_kernel<W, R, 4><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 5: gemm4_rows_nc_kernel<W, R, 5><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 6: gemm4_rows_nc_kernel<W, R, 6><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 7: gemm4_rows_nc_kernel<W, R, 7><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        case 8: gemm4_rows_nc_kernel<W, R, 8><<<g, b, 0, st>>>(segs, xqp, xd, n_in); break;
+        default: break;
+    }
+}
+// STRATA_DF2_GEMM4_NC: unset, empty or "0" keeps the tree's own table launch.  Any other set value turns
+// it on, but only on an sm_120-series card.  Read once, like the tree's other per-process switches.
+static bool df2_nc4_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_DF2_GEMM4_NC");
+        if (e == nullptr || e[0] == '\0' || e[0] == '0') return false;
+        int dev = 0, maj = 0, mnr = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess ||
+            cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess ||
+            cudaDeviceGetAttribute(&mnr, cudaDevAttrComputeCapabilityMinor, dev) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return false;
+        }
+        return strata::is_sm120(maj, mnr);
+    }();
+    return on;
+}
+#endif
+
 // Clean-room MIT sm_80+ INT8 Tensor Core DFlash2 GEMM (Ampere RTX 3090 + Blackwell RTX 5090 / PRO 5000).
 // Uses PTX mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 matching DFlash2's exact ncols <= 8 shape:
 // each 128-thread CTA owns 16 output rows (two 8-row tiled groups), stages the 512-K activation step in smem (4.5 KB),
@@ -2254,6 +2363,25 @@ void df2_gemm(const Df2Mat* mats, int n, const void* xq, const float* xd, int n_
     if (mats[0].q4) {   // the Q4_0 pack: 4 warps a block when the rows allow, else 2; the rows-a-warp variants (bitwise the same results) by matrix size
         static const int tune4 = [] { const char* e = std::getenv("STRATA_DF2_GEMM4"); return e ? std::atoi(e) : 0; }();   // 0: the table; 1: 8 rows a warp as before; 10 and up: that variant for every matrix (bench / A/B)
         int v4 = g_gemm_variant != 0 ? g_gemm_variant : tune4 >= 10 ? tune4 : tune4 != 0 ? 1 : DF2_Q4_AUTO(rows);
+#if !defined(STRATA_USE_HIP) && !defined(__HIPCC__)
+        // The NC arm: STRATA_DF2_GEMM4_NC=1 on an sm_120-series card, auto mode only.  The
+        // column-specialized streaming kernel replaces the rows-a-warp launch.  The bands are the
+        // PR-base sm_120 table's: rows <= 3072 take the 1-warp-1-row shape.  Rows <= 6144 take the
+        // 1-warp-2-row shape.  Past the band the launch stays as it is.  ncols outside 1..8 stays on
+        // the tree's own launch, as in the PR.  Bitwise identical results.
+        if (g_gemm_variant == 0 && tune4 == 0 && ncols >= 1 && ncols <= 8 && df2_nc4_on()) {
+            if (rows <= 3072) {
+                launch_gemm4_rows_nc<1, 1>(rows, ncols, st, segs, xqp, xd, n_in);
+                check("gemm4_nc");
+                return;
+            }
+            if (rows <= 6144) {
+                launch_gemm4_rows_nc<1, 2>(rows, ncols, st, segs, xqp, xd, n_in);
+                check("gemm4_nc");
+                return;
+            }
+        }
+#endif
 #define DF2_ROWS4_CASE(V, W, R, U) case V: launch_pdl(gemm4_rows_kernel<W, R, U>, dim3((rows / 8) * (8 / R) / W), dim3(W * 32), 0, st, segs, xqp, xd, n_in, ncols); break;
         switch (v4) {
             DF2_ROWS4_CASE(10, 4, 4, 2)

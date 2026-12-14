@@ -1408,6 +1408,79 @@ __global__ void __launch_bounds__(THREADS) gr_down_staged_kernel(GrMulti m) {
     }
 }
 
+#if !defined(__HIPCC__)
+// 1-warp-per-block streaming-weight down projection.  0 shared memory, 0 __syncthreads.  Each of the
+// LR + HC blocks owns 1 output row.  w_down/w_inject stream with ld.global.cs.v4.u32.  They do not
+// evict xn from L1/L2; xn reads via __ldg.  The same 8-element chunks in the same ascending order as
+// gr_down_staged_kernel: lane l takes chunks l, l+32, ...  The staged kernel's (plane-0, plane-1)
+// float4 pair is one contiguous chunk, stage_htile splits the halves across the planes.  Same warp_sum
+// tree, same epilogue, hence bitwise identical.  Port of PR #9620's STRATA_GB10_GR_DOWN_W1: that key
+// is auto-ON for sm_121, this one is a default-off flag for sm_120: STRATA_GR_DOWN_W1_CS=1.
+__device__ __forceinline__ uint4 gr_ld_cs_u4(const uint4* p) {
+    uint4 v;
+    asm volatile("ld.global.cs.v4.u32 {%0,%1,%2,%3}, [%4];"
+                 : "=r"(v.x), "=r"(v.y), "=r"(v.z), "=r"(v.w) : "l"(p));
+    return v;
+}
+
+template <int MAX_T, int UNR = 2>
+__global__ void __launch_bounds__(32) gr_down_w1_cs_kernel(GrMulti m) {
+    constexpr int N_CHUNKS = D / 256;
+    const int lane = threadIdx.x;
+    const bool inject_block = (int) blockIdx.x >= LR;
+    const int row = inject_block ? ((int) blockIdx.x - LR) : (int) blockIdx.x;
+    if (inject_block && (m.a[0].w_inject == nullptr || row >= HC)) return;
+    const uint16_t* wrow = (inject_block ? m.a[0].w_inject : m.a[0].w_down) + (size_t) row * D;
+    const uint4* w4 = reinterpret_cast<const uint4*>(wrow);
+    float acc[MAX_T];
+#pragma unroll
+    for (int k = 0; k < MAX_T; ++k) acc[k] = 0.0f;
+#pragma unroll UNR
+    for (int j = 0; j < N_CHUNKS; ++j) {
+        const int idx = j * 32 + lane;
+        const Bf16x8 wvq = unpack8(gr_ld_cs_u4(w4 + idx));
+#pragma unroll
+        for (int k = 0; k < MAX_T; ++k) {
+            const float* pk = m.xn + (size_t) k * D + (size_t) idx * 8;
+            const float4 x0 = __ldg(reinterpret_cast<const float4*>(pk));
+            const float4 x1 = __ldg(reinterpret_cast<const float4*>(pk + 4));
+            acc[k] += dot8u(wvq, x0, x1);
+        }
+    }
+    float s[MAX_T];
+#pragma unroll
+    for (int k = 0; k < MAX_T; ++k) s[k] = warp_sum(acc[k]);
+#pragma unroll
+    for (int k = 0; k < MAX_T; ++k) {
+        if (lane != k) continue;
+        if (inject_block) {
+            m.a[k].inject_out[row] = s[k];
+        } else {
+            const float x = s[k] / (float) HC;
+            m.a[k].lo[row] = x / (1.0f + __expf(-x));
+        }
+    }
+}
+
+// STRATA_GR_DOWN_W1_CS: unset, empty or "0" keeps the staged launches.  Any other set value turns it
+// on, but only on an sm_120-series card.  Read once, like the tree's other per-process switches.
+static bool gr_down_w1_cs_on() {
+    static const bool on = [] {
+        const char* e = std::getenv("STRATA_GR_DOWN_W1_CS");
+        if (e == nullptr || e[0] == '\0' || e[0] == '0') return false;
+        int dev = 0, maj = 0, mnr = 0;
+        if (cudaGetDevice(&dev) != cudaSuccess ||
+            cudaDeviceGetAttribute(&maj, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess ||
+            cudaDeviceGetAttribute(&mnr, cudaDevAttrComputeCapabilityMinor, dev) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return false;
+        }
+        return strata::is_sm120(maj, mnr);
+    }();
+    return on;
+}
+#endif
+
 // the current device is Volta (sm_70): the fast norm/up is its default
 bool cur_dev_volta() {
 #if defined(__HIPCC__)
@@ -1841,8 +1914,22 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
         // (decided once per device: this runs per layer when decode is not captured)
         const bool max4 = ct <= 4 && gr_down_max4();
         if (staged) {
+#if !defined(__HIPCC__)
+            // STRATA_GR_DOWN_W1_CS=1 (sm_120 series): the 1-warp streaming-weight down kernel on the
+            // exact-token launches.  Bitwise identical to the staged launches.  T=4 keeps staged TG=2,
+            // as in the PR.
+            if (exact_t && gr_down_w1_cs_on() && (ct == 1 || ct == 2 || ct == 3 || ct == 5 || ct == 6)) {
+                const unsigned w1_grid = (unsigned) (LR + (c.a[0].w_inject != nullptr ? HC : 0));
+                if (ct == 1) gr_down_w1_cs_kernel<1, 4><<<w1_grid, 32, 0, st>>>(c);
+                else if (ct == 2) gr_down_w1_cs_kernel<2, 2><<<w1_grid, 32, 0, st>>>(c);
+                else if (ct == 3) gr_down_w1_cs_kernel<3, 2><<<w1_grid, 32, 0, st>>>(c);
+                else if (ct == 5) gr_down_w1_cs_kernel<5, 2><<<w1_grid, 32, 0, st>>>(c);
+                else gr_down_w1_cs_kernel<6, 2><<<w1_grid, 32, 0, st>>>(c);
+            } else
+#endif
             // #783 PR-g (stuchapin909): a launch of exactly ct <= 6 tokens is its own instantiation, the loop bounds
             // are compile-time (the same sums in the same order); STRATA_NO_MULTI_GR=1 keeps the generic kernels
+            {
             const int tg = down_tg(ct);
             if (exact_t && tg > 0 && tg < ct) {
                 const dim3 grid(DOWN_BLOCKS + 1, (unsigned) (ct / tg));
@@ -1859,6 +1946,7 @@ void launch_multi(const GrMulti& m, int variant, cudaStream_t st, unsigned long 
             else if (exact_t && ct == 6) gr_down_staged_kernel<6, true><<<DOWN_BLOCKS + 1, THREADS, smem, st>>>(c);
             else if (max4) gr_down_staged_kernel<4><<<DOWN_BLOCKS + 1, THREADS, smem, st>>>(c);
             else gr_down_staged_kernel<><<<DOWN_BLOCKS + 1, THREADS, smem, st>>>(c);
+            }
         } else if (tv == (N / 2)) {
             if (q8w) {   // STRATA_HC_REQ8
                 if (max4) gr_down_multi_kernel<(N / 2), 4, true><<<DOWN_BLOCKS + 1, THREADS, smem, st>>>(c);
