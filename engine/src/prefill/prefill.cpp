@@ -61,6 +61,7 @@
 #include "strata/kernels/native_qsa_indexer.hpp"
 #include "strata/kernels/ngram.hpp"
 #include "strata/kernels/ple.hpp"
+#include "strata/kernels/elementwise.hpp"
 #include "strata/kernels/native_ple_postops.hpp"
 #include "strata/kernels/iq_kernels.hpp"
 #include "strata/kernels/cpu/expert_layout.hpp"
@@ -382,6 +383,15 @@ inline bool stream_ahead_enabled() {
 // fallbacks (what an LXC container's memlock limit forces) run on a PC that can pin - for ASan / MALLOC_CHECK_=3 runs.
 inline bool force_pageable() {
     static const bool v = [] { const char* e = std::getenv("STRATA_TEST_PAGEABLE"); return e != nullptr && e[0] == '1'; }();
+    return v;
+}
+// STRATA_PREFILL_PULL=1: a chunk's host tables (the token ids, the QSA step records) and its PLE rows reach the device
+// through a kernel that reads them from mapped pinned memory, not through the copy engine.  The copy engine's queue
+// holds the expert stream's blobs: at each chunk start it takes the ring's ~500 blobs at once, and a small upload on the
+// compute stream waited behind them (RTX 5060 Laptop, 90K prompt: 60 ms at the step records and 28 ms at the PLE rows
+// per 4096-token chunk, ~1.9 s of a 33 s read).  The same bytes land in the same buffers: no result changes.
+inline bool pf_pull() {
+    static const bool v = [] { const char* e = std::getenv("STRATA_PREFILL_PULL"); return e != nullptr && e[0] == '1'; }();
     return v;
 }
 // #1057: the Stager threads wait by sleeping (atomic wait, blocking-sync events) instead of a yield spin.  On Linux the
@@ -1551,7 +1561,7 @@ struct PinnedUpload {
     cudaEvent_t ev = nullptr;
     void init(size_t count) {
         if (p || force_pageable()) return;
-        if (cudaHostAlloc((void**) &p, count * sizeof(int32_t), cudaHostAllocDefault) != cudaSuccess) {
+        if (cudaHostAlloc((void**) &p, count * sizeof(int32_t), pf_pull() ? cudaHostAllocMapped : cudaHostAllocDefault) != cudaSuccess) {
             cudaGetLastError();
             p = nullptr;
             return;
@@ -1570,6 +1580,10 @@ struct PinnedUpload {
         if (!p || count > n) return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyHostToDevice, s) == cudaSuccess;
         if (cudaEventSynchronize(ev) != cudaSuccess) return false;   // the previous upload is out of the buffer
         std::memcpy(p, src, bytes);
+        if (pf_pull()) {   // the kernel reads the pinned buffer itself: nothing queues behind the expert stream's copies
+            strata::kernels::copy_i32_from_mapped((int32_t*) dst, p, (int64_t) count, s);
+            return cudaGetLastError() == cudaSuccess && cudaEventRecord(ev, s) == cudaSuccess;
+        }
         return cudaMemcpyAsync(dst, p, bytes, cudaMemcpyHostToDevice, s) == cudaSuccess && cudaEventRecord(ev, s) == cudaSuccess;
     }
     void release() {
@@ -2772,7 +2786,8 @@ bool Prefill::init(const core::WeightTable& wt, const core::ModelGeometry& g, co
     pf_mark("init: routing tables (pinned, mapped)", tr_last);
     for (int b = 0; b < 2; ++b) {
         if (!m.ple_emb_host[b] &&
-            (force_pageable() || cudaHostAlloc((void**) &m.ple_emb_host[b], (size_t) T * N * 4, cudaHostAllocDefault) != cudaSuccess)) {
+            (force_pageable() || cudaHostAlloc((void**) &m.ple_emb_host[b], (size_t) T * N * 4,
+                                               pf_pull() ? cudaHostAllocMapped : cudaHostAllocDefault) != cudaSuccess)) {
             cudaGetLastError();
             m.ple_pageable[b].resize(T * N);          // pageable: the upload is staged before it returns
             m.ple_emb_host[b] = m.ple_pageable[b].data();
@@ -4849,6 +4864,8 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             if ((ple_side && cudaStreamWaitEvent(m.ple_copy, m.ple_raw_free, 0) != cudaSuccess) ||
                 (m.ple_compact[ple_buf]
                      ? cudaMemcpyAsync(m.ple_raw_dev, m.ple_emb_host[ple_buf], raw_bytes, cudaMemcpyHostToDevice, ple_up)
+                     : m.ple_pageable[ple_buf].empty() && pf_pull()
+                     ? (strata::kernels::copy_from_mapped(m.ple_emb, m.ple_emb_host[ple_buf], (int64_t) T * N, m.cs), cudaGetLastError())
                      : m.ple_pageable[ple_buf].empty()
                      ? cudaMemcpyAsync(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, cudaMemcpyHostToDevice, m.cs)
                      : m.up_ring.h2d(m.ple_emb, m.ple_emb_host[ple_buf], (size_t) T * N * 4, m.cs)) !=
