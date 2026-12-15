@@ -935,26 +935,8 @@ bool PleTable::gather_batch(const uint32_t* rows, size_t n_tokens, float* out, s
 
 bool PleTable::gather_raw_iq4nl(const uint32_t* rows, size_t n_tokens, uint8_t* out) const {
     std::lock_guard<std::recursive_mutex> lk(impl_->mu);
-    if (impl_->fmt == nullptr || impl_->fmt->id != PleFormat::IQ4_NL || impl_->rb != PLE_ROW_BYTES) return false;
+    if (impl_->data == nullptr || impl_->fmt->id != PleFormat::IQ4_NL || impl_->rb != PLE_ROW_BYTES) return false;
     const size_t n = n_tokens * (size_t) PLE_N_HEADS;
-    if (impl_->mode == PleIo::Direct) {
-        // --ple-io direct: the reader's raw bytes go out as they are, with no host decode (gather_batch's serial
-        // decode of 16 rows a token) and a 1,440-byte upload a token instead of 10,240 floats.  A row past the table
-        // stays all-zero bytes (the reader's fill): they decode to -0.0f, what gather_batch writes for it in this
-        // mode.  STRATA_PLE_RAW_DIRECT=0 keeps the float gather (the A/B).  `const` as `gather`: the reader's state
-        // is the table's I/O state.
-        static const bool raw_direct = [] { const char* v = std::getenv("STRATA_PLE_RAW_DIRECT"); return v == nullptr || v[0] != '0'; }();
-        if (!raw_direct || impl_->pending || !impl_->reader.is_open()) return false;
-        PleTable* self = const_cast<PleTable*>(this);
-        self->wait_prefetches();
-        std::string err;
-        const auto ticket = impl_->reader.issue(rows, n, out);
-        if (!impl_->reader.collect(ticket, err)) return false;   // the float gather then reads again and reports it
-        strata::core::progress_beat();
-        impl_->bytes_read += (uint64_t) n * PLE_ROW_BYTES;
-        return true;
-    }
-    if (impl_->data == nullptr) return false;
     for (size_t i = 0; i < n; ++i) {
         uint8_t* o = out + i * PLE_ROW_BYTES;
         if (rows[i] >= impl_->n_rows) {
