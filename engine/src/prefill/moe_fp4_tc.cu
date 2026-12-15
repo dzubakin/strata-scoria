@@ -15,6 +15,7 @@
 //     using only a single __syncthreads() per K=64 step (~21.2 KB smem, 0 spills).
 #include "strata/prefill/moe_fp4_tc.hpp"
 
+#include <cuda.h>
 #include <cuda_bf16.h>
 #include <cuda_fp4.h>
 #include <cuda_fp8.h>
@@ -498,9 +499,11 @@ __global__ void __launch_bounds__(NT, 1) fp4_tc_kernel(Batch b, NativeGeom geo, 
 //     block_nvfp4's split-half order, group i at byte 8 i) and 16 UE4M3 scales (group i at byte 128 + i), then one
 //     FP32 row scale: 1168 bytes a hidden row, 304 bytes an H row.  One row scale lets each output keep a plain MMA
 //     chain over K (the per-64 FP32 scale of quant_act_fp4_kernel costs four FMAs a product);
-//   - a weight row's stage is four in-place NVFP4 blocks (144 bytes) and an activation row's stage is 144 bytes too,
-//     each one cp.async.bulk into a 144-byte smem row: no tensor maps, and both operands read without bank conflicts
-//     (a 144-byte row is 36 words: eight rows land on eight distinct 4-bank groups);
+//   - a weight row's stage is four in-place NVFP4 blocks (144 bytes): one tensor-map copy a branch lands the tile's
+//     rows as 144-byte smem rows (a copy a row costs the copy engine ~2.6x the time at 8 routed rows an expert);
+//   - an activation row's stage is 144 bytes too, nine 16-byte cp.async of the producer warp (a lane pair covers 32
+//     contiguous bytes); both operands read without bank conflicts (a 144-byte row is 36 words: eight rows land on
+//     eight distinct 4-bank groups);
 //   - gate/up stores SwiGLU H as BF16 into the first 1 KiB of each row's dm slot (dm is the down's output and free
 //     until then), pipe_quant_kernel turns it into pipe-form H rows in `ha`, and down writes dm in FP32.
 namespace pipe {
@@ -512,6 +515,37 @@ constexpr int kXRow = GU_ROWS_K / kStep * kRowStage + 16;   // a hidden row in t
 constexpr int kHRow = D_ROWS_K / kStep * kRowStage + 16;    // an H row in the pipe form
 
 using strata::prefill::fused::kMaxBatch;
+
+// The weight tensor maps of one launch, a kernel argument: 128 maps of 128 bytes stay under the 32 KiB argument
+// limit beside the Batch, so a batch of more experts runs as launches of kMapBatch.  The 64-byte alignment the copy
+// engine needs is spelled out here: CUtensorMap's own alignas does not hold for a by-value argument on every host
+// compiler.
+constexpr int kMapBatch = 128;
+struct alignas(64) MapBytes {
+    unsigned long long w[16];
+};
+static_assert(sizeof(MapBytes) == sizeof(CUtensorMap), "a map argument is the descriptor's size");
+struct Maps {
+    MapBytes w[kMapBatch];
+};
+
+// cuTensorMapEncodeTiled through the runtime's driver entry point (no libcuda link); nullptr when the driver lacks it
+using EncodeFn = CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
+                              const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
+                              CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
+EncodeFn encode_fn() {
+    static const EncodeFn f = [] {
+        void* q = nullptr;
+        cudaDriverEntryPointQueryResult r{};
+        if (cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &q, 12000, cudaEnableDefault, &r) != cudaSuccess ||
+            r != cudaDriverEntryPointSuccess) {
+            (void) cudaGetLastError();
+            return (EncodeFn) nullptr;
+        }
+        return reinterpret_cast<EncodeFn>(q);
+    }();
+    return f;
+}
 
 template <bool GU> struct Shape {
     static constexpr int tok = GU ? 192 : 128;          // routed rows a block
@@ -552,23 +586,27 @@ __device__ __forceinline__ void mbar_arrive(uint64_t* b) {
 __device__ __forceinline__ void mbar_expect_tx(uint64_t* b, uint32_t bytes) {
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(smem_u32(b)), "r"(bytes) : "memory");
 }
-__device__ __forceinline__ void bulk_g2s(void* dst, const void* src, uint32_t bytes, uint64_t* bar) {
-    asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
-                 ::"r"(smem_u32(dst)), "l"(src), "r"(bytes), "r"(smem_u32(bar)) : "memory");
+// the barrier's arrival once every cp.async this thread issued has landed (noinc: the barrier's count holds it)
+__device__ __forceinline__ void cp_arrive(uint64_t* b) {
+    asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];" ::"r"(smem_u32(b)) : "memory");
+}
+__device__ __forceinline__ void tma_load_2d(void* dst, const CUtensorMap* map, int c0, int c1, uint64_t* bar) {
+    asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                 ::"r"(smem_u32(dst)), "l"(map), "r"(c0), "r"(c1), "r"(smem_u32(bar)) : "memory");
 }
 #endif
 
-// The batch's experts [b.e0, b.e1): rows `off` of the group order, a weight matrix of `steps` stages a row.  GU:
-// act = the hidden rows in the pipe form gathered through src, H as BF16 into dm's rows; down: act = the H rows in
-// the pipe form (group order), the products into dm in FP32.
+// The batch's experts [b.e0, b.e1) (at most kMapBatch; maps.w[i] = the weight matrix of b.blob[i]): rows `off` of the
+// group order, a weight matrix of `steps` stages a row.  GU: act = the hidden rows in the pipe form gathered through
+// src, H as BF16 into dm's rows; down: act = the H rows in the pipe form (group order), the products into dm in FP32.
 template <bool GU>
 __global__ void __launch_bounds__(Shape<GU>::threads, 1)
-pipe_kernel(const Batch b, const NativeGeom geo, const int32_t* __restrict__ off, const uint8_t* __restrict__ act,
-            const int32_t* __restrict__ src, float* __restrict__ dm) {
+pipe_kernel(const __grid_constant__ Maps maps, const Batch b, const NativeGeom geo, const int32_t* __restrict__ off,
+            const uint8_t* __restrict__ act, const int32_t* __restrict__ src, float* __restrict__ dm) {
 #if defined(STRATA_FP4_TC_DEV)
     if constexpr (!kShape) return;
     using S = Shape<GU>;
-    extern __shared__ __align__(128) uint8_t smem[];
+    extern __shared__ __align__(1024) uint8_t smem[];
     uint64_t* full = reinterpret_cast<uint64_t*>(smem + S::bar_off);
     uint64_t* empty = full + kStages;
     int32_t* s_bo = reinterpret_cast<int32_t*>(empty + kStages);   // blocks before expert i; s_bo[n] = all
@@ -600,7 +638,7 @@ pipe_kernel(const Batch b, const NativeGeom geo, const int32_t* __restrict__ off
         if (lane == 0) {
             s_bo[n] = carry;
             for (int s = 0; s < kStages; ++s) {
-                mbar_init(full + s, 1);   // the producer's expect_tx arrival; the bulk copies complete its bytes
+                mbar_init(full + s, 33);   // lane 0's expect_tx arrival (the map copies complete its bytes), 32 cp.async arrivals
                 mbar_init(empty + s, S::warps);
             }
             asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
@@ -630,41 +668,39 @@ pipe_kernel(const Batch b, const NativeGeom geo, const int32_t* __restrict__ off
             const int r0 = s_r0[j], first = blk * S::tok;
             const int cols = min(S::tok, s_cnt[j] - first);
             const int rows_ld = (cols + 63) & ~63;   // whole 64-row groups; a padded row reads the block's first row
-            const uint8_t* blob = b.blob[j];
-            const uint8_t* w_src[S::w_rows / 32];
+            const CUtensorMap* wm = reinterpret_cast<const CUtensorMap*>(&maps.w[j]);
+            // GU: the up rows follow the gate rows in the map, at row `half`
+            const int half = GU ? (int) (geo.up_off / geo.gu_row) : 0;
+            // the lane pair (lane >> 1) copies rows (lane >> 1) + 16 i, lane & 1 the even or odd 16-byte chunks
+            const uint8_t* a_src[S::tok / 16];
 #pragma unroll
-            for (int i = 0; i < S::w_rows / 32; ++i) {
-                const int r = lane + 32 * i;
-                if constexpr (GU) {
-                    w_src[i] = blob + (r >= S::feat ? geo.up_off : 0) + (size_t) (rb * S::feat + r % S::feat) * geo.gu_row;
-                } else {
-                    w_src[i] = blob + geo.down_off + (size_t) (rb * S::feat + r) * geo.d_row;
-                }
-            }
-            const uint8_t* a_src[S::tok / 32];
-#pragma unroll
-            for (int i = 0; i < S::tok / 32; ++i) {
-                const int r = lane + 32 * i;
+            for (int i = 0; i < S::tok / 16; ++i) {
+                const int r = (lane >> 1) + 16 * i;
                 const int64_t row = (int64_t) r0 + first + (r < cols ? r : 0);
-                a_src[i] = act + (size_t) (GU ? src[row] : row) * S::act_row;
+                a_src[i] = act + (size_t) (GU ? src[row] : row) * S::act_row + 16 * (lane & 1);
             }
-            const uint32_t tx = (uint32_t) (S::w_rows + rows_ld) * kRowStage;
             for (int kt = 0; kt < S::steps; ++kt, ++step) {
                 const int st = step % kStages;
                 mbar_wait(empty + st, ((step / kStages) & 1) ^ 1);
                 uint8_t* as = smem + st * S::stage;
                 uint8_t* ws = as + S::a_bytes;
-                if (lane == 0) mbar_expect_tx(full + st, tx);
-                __syncwarp();
+                if (lane == 0) {
+                    mbar_expect_tx(full + st, (uint32_t) (S::w_rows * kRowStage));
+#pragma unroll
+                    for (int br = 0; br < S::branches; ++br)
+                        tma_load_2d(ws + br * S::feat * kRowStage, wm, kt * kRowStage, br * half + rb * S::feat, full + st);
+                }
                 const size_t ko = (size_t) kt * kRowStage;
 #pragma unroll
-                for (int i = 0; i < S::w_rows / 32; ++i)
-                    bulk_g2s(ws + (lane + 32 * i) * kRowStage, w_src[i] + ko, kRowStage, full + st);
+                for (int i = 0; i < S::tok / 16; ++i) {
+                    const int r = (lane >> 1) + 16 * i;
+                    if (r >= rows_ld) continue;
+                    uint8_t* d = as + r * kRowStage + 16 * (lane & 1);
 #pragma unroll
-                for (int i = 0; i < S::tok / 32; ++i) {
-                    const int r = lane + 32 * i;
-                    if (r < rows_ld) bulk_g2s(as + r * kRowStage, a_src[i] + ko, kRowStage, full + st);
+                    for (int v = 0; v < kRowStage / 32; ++v) cp16_async(d + 32 * v, a_src[i] + ko + 32 * v);
+                    if ((lane & 1) == 0) cp16_async(d + kRowStage - 16, a_src[i] + ko + kRowStage - 16);
                 }
+                cp_arrive(full + st);
             }
         }
         return;
@@ -877,7 +913,7 @@ const DevState& dev_state() {
                     st.occ_gu = o_gu;
                     st.occ_d = o_d;
                     int p_gu = 0, p_d = 0;
-                    if (pipe::kShape &&
+                    if (pipe::kShape && pipe::encode_fn() != nullptr &&
                         cudaFuncSetAttribute(pipe::pipe_kernel<true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
                                              pipe::Shape<true>::smem) == cudaSuccess &&
                         cudaFuncSetAttribute(pipe::pipe_kernel<false>, cudaFuncAttributeMaxDynamicSharedMemorySize,
@@ -926,7 +962,7 @@ bool pipe_wanted() {
     if (!asked || !dev_state().pipe) return false;
     if (static bool said = false; !said) {
         said = true;
-        std::fprintf(stderr, "strata: prompt NVFP4 experts on the pipelined bulk-copy kernels (STRATA_PF_FP4_PIPE=1)\n");
+        std::fprintf(stderr, "strata: prompt NVFP4 experts on the pipelined tensor-map kernels (STRATA_PF_FP4_PIPE=1)\n");
     }
     return true;
 }
@@ -993,22 +1029,59 @@ void experts(const Batch& b, const NativeGeom& g, int n_expert, int64_t n, const
                             (g.up_off & 15u) == 0 && (g.down_off & 15u) == 0;
         bool al = true;
         for (int i = 0; i < b.e1 - b.e0; ++i) al = al && (((uintptr_t) b.blob[i] & 15u) == 0);
-        if (!geo_ok || !al || b.e1 - b.e0 > pipe::kMaxBatch) {
+        // the maps' row strides are whole 16 bytes, the up rows start on a gate row boundary
+        const bool map_ok = g.gu_row % 16 == 0 && g.d_row % 16 == 0 && g.up_off % g.gu_row == 0 &&
+                            g.up_off / g.gu_row >= (size_t) kMoeFF;
+        if (!geo_ok || !map_ok || !al || b.e1 - b.e0 > pipe::kMaxBatch) {
             std::fprintf(stderr, "fp4_tc::experts (STRATA_PF_FP4_PIPE=1): the batch does not fit the pipe kernels "
                                  "(rows %zu / %zu bytes, offsets %zu / %zu, blobs 16-byte aligned %d, %d experts)\n",
                          g.gu_row, g.d_row, g.up_off, g.down_off, (int) al, b.e1 - b.e0);
             std::exit(1);
         }
+        ck(cudaGetLastError(), "fp4_tc::experts (pipe): an earlier call");
         using SG = pipe::Shape<true>;
         using SD = pipe::Shape<false>;
-        const int64_t nb = b.e1 - b.e0;
-        const unsigned grid_gu = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SG::tok + nb) * SG::row_tiles, d.sms));
-        const unsigned grid_d = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SD::tok + nb) * SD::row_tiles, d.sms));
+        const pipe::EncodeFn enc = pipe::encode_fn();
+        static thread_local pipe::Maps maps;
+        // the launches of up to kMapBatch experts each: maps.w[i] = the matrix of c.blob[i]
+        auto each = [&](bool gu, auto&& launch) {
+            for (int e = b.e0; e < b.e1; e += pipe::kMapBatch) {
+                Batch c;
+                c.e0 = e;
+                c.e1 = std::min(b.e1, e + pipe::kMapBatch);
+                for (int i = 0; i < c.e1 - c.e0; ++i) {
+                    c.blob[i] = b.blob[e - b.e0 + i];
+                    if (c.blob[i] == nullptr) continue;   // an expert without rows: the kernels never read its map
+                    const uint64_t rb = gu ? g.gu_row : g.d_row;
+                    const cuuint64_t dim[2] = {rb, gu ? (cuuint64_t) (g.up_off / g.gu_row + kMoeFF) : (cuuint64_t) kMoeEmbd};
+                    const cuuint64_t str[1] = {rb};
+                    const cuuint32_t box[2] = {(cuuint32_t) pipe::kRowStage, (cuuint32_t) (gu ? SG::feat : SD::feat)};
+                    const cuuint32_t es[2] = {1, 1};
+                    void* base = const_cast<uint8_t*>(c.blob[i] + (gu ? 0 : g.down_off));
+                    if (enc(reinterpret_cast<CUtensorMap*>(&maps.w[i]), CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, base, dim, str, box,
+                            es, CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE,
+                            gu ? CU_TENSOR_MAP_L2_PROMOTION_L2_128B : CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                            CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_SUCCESS) {
+                        std::fprintf(stderr, "fp4_tc::experts (STRATA_PF_FP4_PIPE=1): the tensor map of expert %d failed\n", e + i);
+                        std::exit(1);
+                    }
+                }
+                launch(c, (int64_t) (c.e1 - c.e0));
+            }
+        };
         const unsigned grid_q = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n + 7) / 8, (int64_t) d.sms * 16));
-        pipe::pipe_kernel<true><<<grid_gu, SG::threads, SG::smem, s>>>(b, g, tb.off, (const uint8_t*) xa, src, dm);
+        each(true, [&](const Batch& c, int64_t nb) {
+            const unsigned grid = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SG::tok + nb) * SG::row_tiles, d.sms));
+            pipe::pipe_kernel<true><<<grid, SG::threads, SG::smem, s>>>(maps, c, g, tb.off, (const uint8_t*) xa, src, dm);
+            ck(cudaGetLastError(), "fp4_tc::experts (pipe gate/up)");
+        });
         pipe::pipe_quant_kernel<D_ROWS_K, true><<<grid_q, 256, 0, s>>>(dm, 2 * (int64_t) kMoeEmbd, tb.off, b.e0, b.e1, n, (uint8_t*) ha);
-        pipe::pipe_kernel<false><<<grid_d, SD::threads, SD::smem, s>>>(b, g, tb.off, (const uint8_t*) ha, nullptr, dm);
-        ck(cudaGetLastError(), "fp4_tc::experts (pipe)");
+        ck(cudaGetLastError(), "fp4_tc::experts (pipe H quantize)");
+        each(false, [&](const Batch& c, int64_t nb) {
+            const unsigned grid = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SD::tok + nb) * SD::row_tiles, d.sms));
+            pipe::pipe_kernel<false><<<grid, SD::threads, SD::smem, s>>>(maps, c, g, tb.off, (const uint8_t*) ha, nullptr, dm);
+            ck(cudaGetLastError(), "fp4_tc::experts (pipe down)");
+        });
         return;
     }
     const int64_t tiles = (n + TR - 1) / TR + (b.e1 - b.e0);
