@@ -789,6 +789,7 @@ int main(int argc, char** argv) {
     run_parity_case(17, 16, 2, s);
     run_parity_case(65, 32, 0, s);
     run_parity_case(517, 64, 2, s);
+    run_parity_case(200, 160, 0, s);   // more experts than one pipe launch maps (128)
     run_dense_fp4_parity_case(33, 192, 256, 0.0f, s);
     run_dense_fp4_parity_case(65, 320, 512, 1.0f, s);
     run_dense_fp4_parity_case(130, 2560, 2560, 0.0f, s);
