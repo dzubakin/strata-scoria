@@ -90,7 +90,20 @@ float quantize_e2m1_host(float v) {
     return neg ? -lut[best] : lut[best];
 }
 
-void quantize_act_nvfp4_host(const float* in, int cols, float* out) {
+// row_scale: the pipe experts' form (STRATA_PF_FP4_PIPE=1), one FP32 scale a row (amax / (6 * 448)), not one a
+// 64-value block; their SwiGLU H is rounded to BF16 before its quantization
+float bf16_host(float v) {
+    uint32_t u;
+    std::memcpy(&u, &v, 4);
+    u += 0x7fffu + ((u >> 16) & 1u);
+    u &= 0xffff0000u;
+    std::memcpy(&v, &u, 4);
+    return v;
+}
+
+void quantize_act_nvfp4_host(const float* in, int cols, float* out, bool row_scale = false) {
+    float am_row = 0.0f;
+    for (int c = 0; c < cols; ++c) am_row = std::max(am_row, std::fabs(in[c]));
     for (int b = 0; b < cols; b += 64) {
         float am_64 = 0.0f;
         float am_sub[4] = {};
@@ -100,7 +113,7 @@ void quantize_act_nvfp4_host(const float* in, int cols, float* out) {
             am_sub[sub] = m;
             am_64 = std::max(am_64, m);
         }
-        const float g_blk = am_64 * (1.0f / (6.0f * 448.0f));
+        const float g_blk = (row_scale ? am_row : am_64) * (1.0f / (6.0f * 448.0f));
         for (int sub = 0; sub < 4; ++sub) {
             float s_sub = 0.0f;
             (void) encode_ue4m3_host(g_blk > 0.0f ? (am_sub[sub] / (g_blk * 6.0f)) : 0.0f, s_sub);
@@ -187,6 +200,7 @@ void run_long_quantize_case(cudaStream_t s) {
 }
 
 void run_parity_case(int T, int E, size_t blob_shift, cudaStream_t s) {
+    if (fp4_tc::pipe_wanted() && (blob_shift & 15u) != 0) blob_shift = 16;   // the pipe kernels take 16-byte blobs only
     const size_t gu_row = (size_t) (N / 64) * BS;
     const size_t d_row = (size_t) (FF / 64) * BS;
     const size_t up_off = (size_t) FF * gu_row;
@@ -280,7 +294,7 @@ void run_parity_case(int T, int E, size_t blob_shift, cudaStream_t s) {
         float tail[4];
         std::memcpy(tail, bp + tail_off, 16);
         const float* xrow = h_x.data() + (size_t) t * N;
-        quantize_act_nvfp4_host(xrow, N, x_q4.data());
+        quantize_act_nvfp4_host(xrow, N, x_q4.data(), fp4_tc::pipe_wanted());
 
         for (int f = 0; f < FF; ++f) {
             dequant_nvfp4_row(bp + (size_t) f * gu_row, N, w_buf.data());
@@ -301,8 +315,9 @@ void run_parity_case(int T, int E, size_t blob_shift, cudaStream_t s) {
             const double gt4 = g_q4 * (double) tail[0];
             const double up4 = u_q4 * (double) tail[1];
             h_f32[(size_t) f] = (float) ((gt4 / (1.0 + std::exp(-gt4))) * up4);
+            if (fp4_tc::pipe_wanted()) h_f32[(size_t) f] = bf16_host(h_f32[(size_t) f]);
         }
-        quantize_act_nvfp4_host(h_f32.data(), FF, h_q4.data());
+        quantize_act_nvfp4_host(h_f32.data(), FF, h_q4.data(), fp4_tc::pipe_wanted());
         const float* got = h_dm.data() + (size_t) h_slot[(size_t) r] * N;
         for (int o = 0; o < N; ++o) {
             dequant_nvfp4_row(bp + down_off + (size_t) o * d_row, FF, w_buf.data());
@@ -722,7 +737,7 @@ void run_long_moe_case(int T, cudaStream_t s) {
         const int e = h_ids[(size_t) t];
         const uint8_t* bp = h_blobs.data() + (size_t) e * stride;
         const float* xrow = h_x.data() + (size_t) t * N;
-        quantize_act_nvfp4_host(xrow, N, x_q4.data());
+        quantize_act_nvfp4_host(xrow, N, x_q4.data(), fp4_tc::pipe_wanted());
         for (int f = 0; f < FF; ++f) {
             dequant_nvfp4_row(bp + (size_t) f * gu_row, N, w_buf.data());
             double g_q4 = 0.0;
@@ -733,8 +748,9 @@ void run_long_moe_case(int T, cudaStream_t s) {
             const double gt4 = g_q4 * 0.003;
             const double up4 = u_q4 * 0.003;
             h_f32[(size_t) f] = (float) ((gt4 / (1.0 + std::exp(-gt4))) * up4);
+            if (fp4_tc::pipe_wanted()) h_f32[(size_t) f] = bf16_host(h_f32[(size_t) f]);
         }
-        quantize_act_nvfp4_host(h_f32.data(), FF, h_q4.data());
+        quantize_act_nvfp4_host(h_f32.data(), FF, h_q4.data(), fp4_tc::pipe_wanted());
         const float* got = h_dm.data() + (size_t) h_slot[(size_t) t] * N;
         for (int o = 0; o < N; o += 16) {
             dequant_nvfp4_row(bp + down_off + (size_t) o * d_row, FF, w_buf.data());
@@ -767,7 +783,8 @@ int main(int argc, char** argv) {
     }
     cudaStream_t s = nullptr;
     ck(cudaStreamCreate(&s), "cudaStreamCreate");
-    run_long_quantize_case(s);
+    if (fp4_tc::pipe_wanted()) std::printf("prefill_fp4_tc_test: STRATA_PF_FP4_PIPE=1, the pipe kernels\n");
+    else run_long_quantize_case(s);   // the per-64-block form's byte layout
     run_parity_case(1, 16, 0, s);
     run_parity_case(17, 16, 2, s);
     run_parity_case(65, 32, 0, s);

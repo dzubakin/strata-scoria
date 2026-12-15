@@ -3135,9 +3135,11 @@ bool Prefill::carve(size_t T, void* alloc) {
         // OWNED buffers: the ring in ONE allocation.  384 separate 2.7 MiB cudaMallocs each round up to a 2 MiB page
         // (~1.3 MiB a slot, ~0.5 GiB in all) that no count ever saw.  A borrowed region keeps its per-slot layout (and
         // so its price, `bytes_needed`: the loans' slot counts do not move).
-        uint8_t* ring_base = o.take<uint8_t>((size_t) nstage * (size_t) MAXBLOB(), ok);
+        // STRATA_PF_FP4_PIPE=1: the pipe kernels bulk-copy the blobs, so a slot starts at 16 bytes
+        const size_t per = fp4_tc::pipe_wanted() ? ((size_t) MAXBLOB() + 15) & ~(size_t) 15 : (size_t) MAXBLOB();
+        uint8_t* ring_base = o.take<uint8_t>((size_t) nstage * per, ok);
         for (int i = 0; ok && i < nstage; ++i) {
-            m.stage_dev[i] = ring_base + (size_t) i * (size_t) MAXBLOB();
+            m.stage_dev[i] = ring_base + (size_t) i * per;
             m.stage_live[i] = false;
             m.used_of[i] = i;
         }

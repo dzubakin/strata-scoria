@@ -12,6 +12,7 @@ namespace strata::prefill::fp4_tc {
 bool built() { return false; }
 bool available() { return false; }
 bool wanted() { return false; }
+bool pipe_wanted() { return false; }
 void set_model_has_input_scale(bool) {}
 bool model_has_input_scale() { return true; }
 

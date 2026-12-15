@@ -15,6 +15,7 @@
 //     using only a single __syncthreads() per K=64 step (~21.2 KB smem, 0 spills).
 #include "strata/prefill/moe_fp4_tc.hpp"
 
+#include <cuda_bf16.h>
 #include <cuda_fp4.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
@@ -487,8 +488,359 @@ __global__ void __launch_bounds__(NT, 1) fp4_tc_kernel(Batch b, NativeGeom geo, 
 #endif
 }
 
+// ------------------------------------------------------------------ STRATA_PF_FP4_PIPE=1: the pipelined expert path
+// A persistent block walks the batch's tiles with one producer warp beside the consumer warps over a two-stage
+// mbarrier full/empty ring; the producer runs ahead into the next tile while the consumers finish the last.  The
+// schedule (K 256 a stage, the gate/up tile 192 routed rows x 64 gate rows x the same 64 up rows, the down tile
+// 128 routed rows x 128 output rows) follows NInfer's shape-specialised NVFP4 expert kernel (Apache-2.0) as Basalt
+// runs it; the code, the activation form and the copy path are Strata's own:
+//   - an activation row in the pipe form is its stages of 256 values, each 128 code bytes (the 16-value groups in
+//     block_nvfp4's split-half order, group i at byte 8 i) and 16 UE4M3 scales (group i at byte 128 + i), then one
+//     FP32 row scale: 1168 bytes a hidden row, 304 bytes an H row.  One row scale lets each output keep a plain MMA
+//     chain over K (the per-64 FP32 scale of quant_act_fp4_kernel costs four FMAs a product);
+//   - a weight row's stage is four in-place NVFP4 blocks (144 bytes) and an activation row's stage is 144 bytes too,
+//     each one cp.async.bulk into a 144-byte smem row: no tensor maps, and both operands read without bank conflicts
+//     (a 144-byte row is 36 words: eight rows land on eight distinct 4-bank groups);
+//   - gate/up stores SwiGLU H as BF16 into the first 1 KiB of each row's dm slot (dm is the down's output and free
+//     until then), pipe_quant_kernel turns it into pipe-form H rows in `ha`, and down writes dm in FP32.
+namespace pipe {
+
+constexpr int kStep = 256;                         // K values a stage
+constexpr int kRowStage = kStep / 64 * BS_NVFP4;   // 144: a row's bytes in one stage, weights and activations alike
+constexpr int kStages = 2;
+constexpr int kXRow = GU_ROWS_K / kStep * kRowStage + 16;   // a hidden row in the pipe form
+constexpr int kHRow = D_ROWS_K / kStep * kRowStage + 16;    // an H row in the pipe form
+
+using strata::prefill::fused::kMaxBatch;
+
+template <bool GU> struct Shape {
+    static constexpr int tok = GU ? 192 : 128;          // routed rows a block
+    static constexpr int feat = GU ? 64 : 128;          // weight rows a branch
+    static constexpr int branches = GU ? 2 : 1;
+    static constexpr int row_warps = GU ? 2 : 4, tok_warps = GU ? 6 : 2;
+    static constexpr int warps = row_warps * tok_warps, threads = (warps + 1) * 32;
+    static constexpr int warp_tok = tok / tok_warps, warp_feat = feat / row_warps;
+    static constexpr int mt = warp_tok / 16, nt = warp_feat / 8;
+    static constexpr int w_rows = branches * feat;
+    static constexpr int a_bytes = tok * kRowStage, stage = (tok + w_rows) * kRowStage;
+    static constexpr int k = GU ? GU_ROWS_K : D_ROWS_K;
+    static constexpr int steps = k / kStep;
+    static constexpr int row_tiles = (GU ? kMoeFF : kMoeEmbd) / feat;
+    static constexpr int act_row = GU ? kXRow : kHRow;
+    // the stages, the full and empty barriers, then the batch's blocks prefix [kMaxBatch + 1], first rows and counts
+    static constexpr int bar_off = kStages * stage;
+    static constexpr int smem = bar_off + 2 * kStages * 8 + (3 * kMaxBatch + 1) * 4;
+    static_assert(w_rows % 32 == 0 && tok % 64 == 0 && warp_tok % 16 == 0 && warp_feat % 8 == 0, "pipe tile shape");
+};
+
+constexpr bool kShape = (GU_ROWS_K % 512 == 0) && (D_ROWS_K % 512 == 0) && (kMoeFF % 64 == 0) && (kMoeEmbd % 128 == 0) &&
+                        Shape<true>::smem <= 101376 && Shape<false>::smem <= 101376;
+
+#if defined(STRATA_FP4_TC_DEV)
+__device__ __forceinline__ void mbar_init(uint64_t* b, uint32_t n) {
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" ::"r"(smem_u32(b)), "r"(n) : "memory");
+}
+__device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t parity) {
+    asm volatile("{\n.reg .pred done;\nwait_%=:\n"
+                 "mbarrier.try_wait.parity.shared::cta.b64 done, [%0], %1, %2;\n"
+                 "@!done bra wait_%=;\n}\n" ::"r"(smem_u32(b)), "r"(parity), "r"(0x989680u)
+                 : "memory");
+}
+__device__ __forceinline__ void mbar_arrive(uint64_t* b) {
+    asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" ::"r"(smem_u32(b)) : "memory");
+}
+__device__ __forceinline__ void mbar_expect_tx(uint64_t* b, uint32_t bytes) {
+    asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(smem_u32(b)), "r"(bytes) : "memory");
+}
+__device__ __forceinline__ void bulk_g2s(void* dst, const void* src, uint32_t bytes, uint64_t* bar) {
+    asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                 ::"r"(smem_u32(dst)), "l"(src), "r"(bytes), "r"(smem_u32(bar)) : "memory");
+}
+#endif
+
+// The batch's experts [b.e0, b.e1): rows `off` of the group order, a weight matrix of `steps` stages a row.  GU:
+// act = the hidden rows in the pipe form gathered through src, H as BF16 into dm's rows; down: act = the H rows in
+// the pipe form (group order), the products into dm in FP32.
+template <bool GU>
+__global__ void __launch_bounds__(Shape<GU>::threads, 1)
+pipe_kernel(const Batch b, const NativeGeom geo, const int32_t* __restrict__ off, const uint8_t* __restrict__ act,
+            const int32_t* __restrict__ src, float* __restrict__ dm) {
+#if defined(STRATA_FP4_TC_DEV)
+    if constexpr (!kShape) return;
+    using S = Shape<GU>;
+    extern __shared__ __align__(128) uint8_t smem[];
+    uint64_t* full = reinterpret_cast<uint64_t*>(smem + S::bar_off);
+    uint64_t* empty = full + kStages;
+    int32_t* s_bo = reinterpret_cast<int32_t*>(empty + kStages);   // blocks before expert i; s_bo[n] = all
+    int32_t* s_r0 = s_bo + kMaxBatch + 1;
+    int32_t* s_cnt = s_r0 + kMaxBatch;
+    const int n = b.e1 - b.e0;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    if (warp == 0) {
+        int carry = 0;
+        for (int i0 = 0; i0 < n; i0 += 32) {
+            const int i = i0 + lane;
+            int nb = 0;
+            if (i < n) {
+                const int r0 = off[b.e0 + i];
+                const int cnt = b.blob[i] != nullptr ? off[b.e0 + i + 1] - r0 : 0;
+                s_r0[i] = r0;
+                s_cnt[i] = cnt;
+                nb = (cnt + S::tok - 1) / S::tok;
+            }
+            int x = nb;
+#pragma unroll
+            for (int o = 1; o < 32; o <<= 1) {
+                const int y = __shfl_up_sync(0xffffffffu, x, o);
+                if (lane >= o) x += y;
+            }
+            if (i < n) s_bo[i] = carry + x - nb;
+            carry += __shfl_sync(0xffffffffu, x, 31);
+        }
+        if (lane == 0) {
+            s_bo[n] = carry;
+            for (int s = 0; s < kStages; ++s) {
+                mbar_init(full + s, 1);   // the producer's expect_tx arrival; the bulk copies complete its bytes
+                mbar_init(empty + s, S::warps);
+            }
+            asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+        }
+    }
+    __syncthreads();
+    const int tasks = s_bo[n] * S::row_tiles;
+    // task -> batch expert j, its block blk, the row tile rb (the row tiles of one block run side by side: they share
+    // its activations in L2)
+    auto job = [&](int task, int& j, int& blk, int& rb) {
+        const int y = task / S::row_tiles;
+        rb = task % S::row_tiles;
+        int lo = 0, hi = n;
+        while (hi - lo > 1) {
+            const int mid = (lo + hi) >> 1;
+            if (s_bo[mid] <= y) lo = mid; else hi = mid;
+        }
+        j = lo;
+        blk = y - s_bo[lo];
+    };
+
+    if (warp == 0) {   // the producer
+        int step = 0;
+        for (int task = blockIdx.x; task < tasks; task += gridDim.x) {
+            int j, blk, rb;
+            job(task, j, blk, rb);
+            const int r0 = s_r0[j], first = blk * S::tok;
+            const int cols = min(S::tok, s_cnt[j] - first);
+            const int rows_ld = (cols + 63) & ~63;   // whole 64-row groups; a padded row reads the block's first row
+            const uint8_t* blob = b.blob[j];
+            const uint8_t* w_src[S::w_rows / 32];
+#pragma unroll
+            for (int i = 0; i < S::w_rows / 32; ++i) {
+                const int r = lane + 32 * i;
+                if constexpr (GU) {
+                    w_src[i] = blob + (r >= S::feat ? geo.up_off : 0) + (size_t) (rb * S::feat + r % S::feat) * geo.gu_row;
+                } else {
+                    w_src[i] = blob + geo.down_off + (size_t) (rb * S::feat + r) * geo.d_row;
+                }
+            }
+            const uint8_t* a_src[S::tok / 32];
+#pragma unroll
+            for (int i = 0; i < S::tok / 32; ++i) {
+                const int r = lane + 32 * i;
+                const int64_t row = (int64_t) r0 + first + (r < cols ? r : 0);
+                a_src[i] = act + (size_t) (GU ? src[row] : row) * S::act_row;
+            }
+            const uint32_t tx = (uint32_t) (S::w_rows + rows_ld) * kRowStage;
+            for (int kt = 0; kt < S::steps; ++kt, ++step) {
+                const int st = step % kStages;
+                mbar_wait(empty + st, ((step / kStages) & 1) ^ 1);
+                uint8_t* as = smem + st * S::stage;
+                uint8_t* ws = as + S::a_bytes;
+                if (lane == 0) mbar_expect_tx(full + st, tx);
+                __syncwarp();
+                const size_t ko = (size_t) kt * kRowStage;
+#pragma unroll
+                for (int i = 0; i < S::w_rows / 32; ++i)
+                    bulk_g2s(ws + (lane + 32 * i) * kRowStage, w_src[i] + ko, kRowStage, full + st);
+#pragma unroll
+                for (int i = 0; i < S::tok / 32; ++i) {
+                    const int r = lane + 32 * i;
+                    if (r < rows_ld) bulk_g2s(as + r * kRowStage, a_src[i] + ko, kRowStage, full + st);
+                }
+            }
+        }
+        return;
+    }
+
+    // the consumers: warp (wm, wn) takes routed rows [16 mt wm, +16 mt) and weight rows [warp_feat wn, +warp_feat) of
+    // each branch
+    const int cw = warp - 1, wm = cw / S::row_warps, wn = cw % S::row_warps;
+    const int g = lane >> 2, tig = lane & 3;
+    const int a_row = (lane & 7) + (((lane >> 3) & 1) << 3), a_col = (lane >> 4) * 16;
+    const int sfa_row = ((tig & 1) << 3) + g;
+    const int c0 = wm * S::warp_tok;
+    int step = 0;
+    for (int task = blockIdx.x; task < tasks; task += gridDim.x) {
+        int j, blk, rb;
+        job(task, j, blk, rb);
+        const int r0 = s_r0[j], first = blk * S::tok;
+        const int cols = min(S::tok, s_cnt[j] - first);
+        float acc[S::mt][S::branches][S::nt][4] = {};
+        for (int kt = 0; kt < S::steps; ++kt, ++step) {
+            const int st = step % kStages;
+            mbar_wait(full + st, (step / kStages) & 1);
+            if (c0 < cols) {
+                const uint8_t* as = smem + st * S::stage;
+                const uint8_t* ws = as + S::a_bytes;
+#pragma unroll
+                for (int hh = 0; hh < kStep / 64; ++hh) {
+                    uint32_t af[S::mt][4] = {}, asc[S::mt] = {};
+#pragma unroll
+                    for (int m = 0; m < S::mt; ++m) {
+                        const int base = c0 + 16 * m;
+                        if (base >= cols) continue;
+                        ldsm4(af[m], as + (base + a_row) * kRowStage + 32 * hh + a_col);
+                        asc[m] = *reinterpret_cast<const uint32_t*>(as + (base + sfa_row) * kRowStage + 128 + 4 * hh);
+                    }
+#pragma unroll
+                    for (int br = 0; br < S::branches; ++br) {
+#pragma unroll
+                        for (int nn = 0; nn < S::nt; ++nn) {
+                            const uint8_t* p = ws + (br * S::feat + wn * S::warp_feat + nn * 8 + g) * kRowStage + hh * BS_NVFP4;
+                            const uint32_t sb = *reinterpret_cast<const uint32_t*>(p);
+                            const uint32_t w0 = *reinterpret_cast<const uint32_t*>(p + 4 + 4 * tig);
+                            const uint32_t w1 = *reinterpret_cast<const uint32_t*>(p + 20 + 4 * tig);
+#pragma unroll
+                            for (int m = 0; m < S::mt; ++m)
+                                if (c0 + 16 * m < cols) mma_nvfp4_m16n8k64(acc[m][br][nn], af[m], w0, w1, asc[m], sb);
+                        }
+                    }
+                }
+            }
+            asm volatile("fence.proxy.async.shared::cta;" ::: "memory");   // the reads before the async refill
+            __syncwarp();
+            if (lane == 0) mbar_arrive(empty + st);
+        }
+        if (c0 >= cols) continue;
+        const uint8_t* tail = b.blob[j] + geo.down_off + geo.d_row * (size_t) D_ROWS_N;
+#pragma unroll
+        for (int m = 0; m < S::mt; ++m) {
+#pragma unroll
+            for (int p = 0; p < 2; ++p) {
+                const int col = c0 + 16 * m + g + 8 * p;
+                if (col >= cols) continue;
+                const int64_t row = (int64_t) r0 + first + col;
+                if constexpr (GU) {
+                    const float gs = __ldg(reinterpret_cast<const float*>(act + (size_t) src[row] * S::act_row + S::steps * kRowStage));
+                    const float sg = __ldg(reinterpret_cast<const float*>(tail)) * gs;
+                    const float su = __ldg(reinterpret_cast<const float*>(tail + 4)) * gs;
+                    uint16_t* h = reinterpret_cast<uint16_t*>(dm + (size_t) row * kMoeEmbd) + rb * S::feat + wn * S::warp_feat + 2 * tig;
+#pragma unroll
+                    for (int nn = 0; nn < S::nt; ++nn) {
+                        float v[2];
+#pragma unroll
+                        for (int c = 0; c < 2; ++c) {
+                            const float gt = acc[m][0][nn][2 * p + c] * sg;
+                            const float up = acc[m][1][nn][2 * p + c] * su;
+                            const float hv = (gt / (1.0f + __expf(-gt))) * up;
+                            v[c] = isfinite(hv) ? hv : 0.0f;
+                        }
+                        const __nv_bfloat162 h2 = __floats2bfloat162_rn(v[0], v[1]);
+                        *reinterpret_cast<__nv_bfloat162*>(h + 8 * nn) = h2;
+                    }
+                } else {
+                    const float gs = __ldg(reinterpret_cast<const float*>(act + (size_t) row * S::act_row + S::steps * kRowStage));
+                    const float sd = __ldg(reinterpret_cast<const float*>(tail + 8)) * gs;
+                    float* o = dm + (size_t) row * kMoeEmbd + rb * S::feat + wn * S::warp_feat + 2 * tig;
+#pragma unroll
+                    for (int nn = 0; nn < S::nt; ++nn)
+                        *reinterpret_cast<float2*>(o + 8 * nn) = make_float2(acc[m][0][nn][2 * p] * sd, acc[m][0][nn][2 * p + 1] * sd);
+                }
+            }
+        }
+    }
+#else
+    (void) b; (void) geo; (void) off; (void) act; (void) src; (void) dm;
+#endif
+}
+
+// Rows of COLS values (FP32, or BF16 when H) into the pipe form at out + row * the form's row bytes, a warp a row:
+// the row scale gs = amax / (6 * 448), a group's UE4M3 scale amax16 / (6 gs), the codes v / (gs * scale).  Rows
+// [0, rows), or with `off` the batch's group rows [off[e0], off[e1]).
+template <int COLS, bool H_IN>
+__global__ void pipe_quant_kernel(const void* __restrict__ in, int64_t in_ld, const int32_t* __restrict__ off, int e0,
+                                  int e1, int64_t rows, uint8_t* __restrict__ out) {
+#if defined(STRATA_FP4_TC_DEV)
+    if constexpr (!kShape) return;
+    constexpr int G = COLS / 16 / 32;   // 16-value groups a lane
+    constexpr int ROW = COLS / kStep * kRowStage + 16;
+    const int64_t lo = off != nullptr ? off[e0] : 0, hi = off != nullptr ? off[e1] : rows;
+    const int lane = threadIdx.x & 31;
+    const int64_t wpb = blockDim.x >> 5;
+    for (int64_t r = lo + (int64_t) blockIdx.x * wpb + (threadIdx.x >> 5); r < hi; r += (int64_t) gridDim.x * wpb) {
+        float v[G][16];
+        float am[G];
+        float amax = 0.0f;
+#pragma unroll
+        for (int gi = 0; gi < G; ++gi) {
+            const int q = gi * 32 + lane;
+            if constexpr (H_IN) {
+                const uint4* p = reinterpret_cast<const uint4*>(reinterpret_cast<const uint16_t*>(in) + r * in_ld + 16 * q);
+#pragma unroll
+                for (int h = 0; h < 2; ++h) {
+                    const uint4 u = p[h];
+                    const uint32_t w[4] = {u.x, u.y, u.z, u.w};
+#pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        v[gi][8 * h + 2 * k] = __uint_as_float(w[k] << 16);
+                        v[gi][8 * h + 2 * k + 1] = __uint_as_float(w[k] & 0xffff0000u);
+                    }
+                }
+            } else {
+                const float4* p = reinterpret_cast<const float4*>(reinterpret_cast<const float*>(in) + r * in_ld + 16 * q);
+#pragma unroll
+                for (int h = 0; h < 4; ++h) {
+                    const float4 f = p[h];
+                    v[gi][4 * h] = f.x; v[gi][4 * h + 1] = f.y; v[gi][4 * h + 2] = f.z; v[gi][4 * h + 3] = f.w;
+                }
+            }
+            float m = 0.0f;
+#pragma unroll
+            for (int k = 0; k < 16; ++k) {
+                if (!isfinite(v[gi][k])) v[gi][k] = 0.0f;
+                m = fmaxf(m, fabsf(v[gi][k]));
+            }
+            am[gi] = m;
+            amax = fmaxf(amax, m);
+        }
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
+        const float gs = amax > 0.0f && isfinite(amax) ? amax * (1.0f / (6.0f * 448.0f)) : 0.0f;
+        uint8_t* o = out + (size_t) r * ROW;
+#pragma unroll
+        for (int gi = 0; gi < G; ++gi) {
+            const int q = gi * 32 + lane;
+            float sdec = 0.0f;
+            const uint8_t sc = encode_ue4m3(gs > 0.0f ? am[gi] / (gs * 6.0f) : 0.0f, sdec);
+            const float den = gs * sdec;
+            const float inv = den > 0.0f && isfinite(den) ? 1.0f / den : 0.0f;
+            uint32_t wq[2] = {0u, 0u};
+#pragma unroll
+            for (int k = 0; k < 8; ++k) wq[k >> 2] |= (uint32_t) pack_e2m1x2(v[gi][k] * inv, v[gi][k + 8] * inv) << (8 * (k & 3));
+            uint8_t* st = o + (q >> 4) * kRowStage;
+            *reinterpret_cast<uint2*>(st + 8 * (q & 15)) = make_uint2(wq[0], wq[1]);
+            st[128 + (q & 15)] = sc;
+        }
+        if (lane == 0) *reinterpret_cast<float*>(o + COLS / kStep * kRowStage) = gs;
+    }
+#else
+    (void) in; (void) in_ld; (void) off; (void) e0; (void) e1; (void) rows; (void) out;
+#endif
+}
+
+}  // namespace pipe
+
 struct DevState {
     bool ok = false;
+    bool pipe = false;   // the pipe kernels are set up (their dynamic shared memory granted, one block a multiprocessor)
     int sms = 0;
     int occ_gu = 1;
     int occ_d = 1;
@@ -524,6 +876,21 @@ const DevState& dev_state() {
                     st.sms = sms;
                     st.occ_gu = o_gu;
                     st.occ_d = o_d;
+                    int p_gu = 0, p_d = 0;
+                    if (pipe::kShape &&
+                        cudaFuncSetAttribute(pipe::pipe_kernel<true>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                             pipe::Shape<true>::smem) == cudaSuccess &&
+                        cudaFuncSetAttribute(pipe::pipe_kernel<false>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                             pipe::Shape<false>::smem) == cudaSuccess &&
+                        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&p_gu, pipe::pipe_kernel<true>, pipe::Shape<true>::threads,
+                                                                      pipe::Shape<true>::smem) == cudaSuccess &&
+                        cudaOccupancyMaxActiveBlocksPerMultiprocessor(&p_d, pipe::pipe_kernel<false>, pipe::Shape<false>::threads,
+                                                                      pipe::Shape<false>::smem) == cudaSuccess &&
+                        p_gu > 0 && p_d > 0) {
+                        st.pipe = true;
+                    } else {
+                        (void) cudaGetLastError();
+                    }
                 } else {
                     (void) cudaGetLastError();
                 }
@@ -551,6 +918,19 @@ void set_model_has_input_scale(bool has_scale) { g_model_has_input_scale = has_s
 
 bool model_has_input_scale() { return g_model_has_input_scale; }
 
+bool pipe_wanted() {
+    static const bool asked = [] {
+        const char* v = std::getenv("STRATA_PF_FP4_PIPE");
+        return v != nullptr && v[0] == '1';
+    }();
+    if (!asked || !dev_state().pipe) return false;
+    if (static bool said = false; !said) {
+        said = true;
+        std::fprintf(stderr, "strata: prompt NVFP4 experts on the pipelined bulk-copy kernels (STRATA_PF_FP4_PIPE=1)\n");
+    }
+    return true;
+}
+
 bool wanted() {
     if (!available()) return false;
     bool degraded = false;
@@ -575,6 +955,13 @@ void quantize_act(const float* x, int64_t rows, int64_t cols, void* xa, void* st
         std::exit(1);
     }
     if (rows <= 0 || cols == 0) return;
+    if (cols == GU_ROWS_K && pipe_wanted()) {
+        const DevState& d = dev_state();
+        const unsigned grid = (unsigned) std::max<int64_t>(1, std::min<int64_t>((rows + 7) / 8, (int64_t) d.sms * 16));
+        pipe::pipe_quant_kernel<GU_ROWS_K, false><<<grid, 256, 0, (cudaStream_t) stream>>>(x, cols, nullptr, 0, 0, rows, (uint8_t*) xa);
+        ck(cudaGetLastError(), "fp4_tc::quantize_act (pipe)");
+        return;
+    }
     const int64_t blocks_per_row = cols / K_STEP;
     static constexpr int64_t kMaxGridX = 0x7fffffffLL;
     if (rows > (kMaxGridX * 8) / blocks_per_row) {
@@ -600,6 +987,30 @@ void experts(const Batch& b, const NativeGeom& g, int n_expert, int64_t n, const
     }
     const cudaStream_t s = (cudaStream_t) stream;
     const Tables tb = tables_of(scratch, n_expert);
+    if (pipe_wanted()) {
+        // the pipe form of `xa` came from quantize_act; H goes BF16 through dm's rows, then the pipe form into `ha`
+        const bool geo_ok = g.gu_row == (size_t) (GU_ROWS_K / 64 * BS_NVFP4) && g.d_row == (size_t) (D_ROWS_K / 64 * BS_NVFP4) &&
+                            (g.up_off & 15u) == 0 && (g.down_off & 15u) == 0;
+        bool al = true;
+        for (int i = 0; i < b.e1 - b.e0; ++i) al = al && (((uintptr_t) b.blob[i] & 15u) == 0);
+        if (!geo_ok || !al || b.e1 - b.e0 > pipe::kMaxBatch) {
+            std::fprintf(stderr, "fp4_tc::experts (STRATA_PF_FP4_PIPE=1): the batch does not fit the pipe kernels "
+                                 "(rows %zu / %zu bytes, offsets %zu / %zu, blobs 16-byte aligned %d, %d experts)\n",
+                         g.gu_row, g.d_row, g.up_off, g.down_off, (int) al, b.e1 - b.e0);
+            std::exit(1);
+        }
+        using SG = pipe::Shape<true>;
+        using SD = pipe::Shape<false>;
+        const int64_t nb = b.e1 - b.e0;
+        const unsigned grid_gu = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SG::tok + nb) * SG::row_tiles, d.sms));
+        const unsigned grid_d = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n / SD::tok + nb) * SD::row_tiles, d.sms));
+        const unsigned grid_q = (unsigned) std::max<int64_t>(1, std::min<int64_t>((n + 7) / 8, (int64_t) d.sms * 16));
+        pipe::pipe_kernel<true><<<grid_gu, SG::threads, SG::smem, s>>>(b, g, tb.off, (const uint8_t*) xa, src, dm);
+        pipe::pipe_quant_kernel<D_ROWS_K, true><<<grid_q, 256, 0, s>>>(dm, 2 * (int64_t) kMoeEmbd, tb.off, b.e0, b.e1, n, (uint8_t*) ha);
+        pipe::pipe_kernel<false><<<grid_d, SD::threads, SD::smem, s>>>(b, g, tb.off, (const uint8_t*) ha, nullptr, dm);
+        ck(cudaGetLastError(), "fp4_tc::experts (pipe)");
+        return;
+    }
     const int64_t tiles = (n + TR - 1) / TR + (b.e1 - b.e0);
     const unsigned grid_gu = (unsigned) std::max<int64_t>(1, std::min<int64_t>(tiles * (GU_ROWS_N / WR), (int64_t) d.sms * d.occ_gu));
     const unsigned grid_d = (unsigned) std::max<int64_t>(1, std::min<int64_t>(tiles * (D_ROWS_N / WR), (int64_t) d.sms * d.occ_d));

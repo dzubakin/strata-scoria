@@ -35,6 +35,11 @@ bool wanted();
 void set_model_has_input_scale(bool has_scale);
 bool model_has_input_scale();
 
+/// True when wanted() paths should take the pipelined kernels: STRATA_PF_FP4_PIPE=1 on a device that set them up.
+/// quantize_act then writes the pipe form (1168 bytes a hidden row of 2048) and experts() reads it; blobs and the
+/// expert ring's slots must be 16-byte aligned (the bulk copies).
+bool pipe_wanted();
+
 /// Quantize x [rows][cols] FP32 (cols a multiple of 64) into `xa` (fused::act_bytes(rows, cols): 80 bytes per 64 values).
 void quantize_act(const float* x, int64_t rows, int64_t cols, void* xa, void* stream);
 
