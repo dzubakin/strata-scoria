@@ -1285,7 +1285,7 @@ void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64
                        nullptr)) {
             const int64_t T_al = T & ~15ll;
             const int64_t T_rem = T - T_al;
-            if (T_rem > 0) {
+            if (T_rem > 0 && !ms->tail_done) {
                 const int64_t ldy_eff = ldy > 0 ? ldy : N;
                 bf16(X + T_al * K, W, Y + T_al * ldy_eff, T_rem, N, K, ldy, beta, ldx, x_f16);
             }
@@ -1575,7 +1575,7 @@ void Gemm::native(const uint16_t* X, int ggml_type, const void* W_blocks, float*
                 (void) cudaEventRecord((cudaEvent_t) dctx.side_free, (cudaStream_t) stream_);
             const int64_t T_al = T & ~15ll;
             const int64_t T_rem = T - T_al;
-            if (T_rem > 0) {
+            if (T_rem > 0 && !ms->tail_done) {
                 const int64_t ldy_eff = ldy > 0 ? ldy : N;
                 native(X + T_al * K, ggml_type, W_blocks, Y + T_al * ldy_eff, T_rem, N, K, ldy, beta, ldx);
             }
