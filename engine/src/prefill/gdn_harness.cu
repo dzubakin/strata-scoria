@@ -178,10 +178,19 @@ RunOut run_path(Dev& d, const Args& a, const std::vector<int64_t>& calls, int pa
         if (timed) ck(cudaEventRecord(ev[ci * 4]), "ev");
         sp::gdn_gates(d.ab + t0 * 2 * HV, d.dt, d.ssm_a, d.gate, d.beta, T, nullptr);
         if (timed) ck(cudaEventRecord(ev[ci * 4 + 1]), "ev");
-        sp::gdn_conv(conv_hist, d.qkv + t0 * C, d.conv_w, d.h, T, EPS, nullptr);
-        if (timed) ck(cudaEventRecord(ev[ci * 4 + 2]), "ev");
         probe.force = path;
-        sp::gdn_recurrence(d.state, d.h, d.gate, d.beta, d.z + t0 * HV * S, d.gamma, EPS, d.y, d.y16 + t0 * d.ld16, T, nullptr, d.ld16);
+        if (path == sp::kGdnBChunk) {   // conv and recurrence in one call: its time is the "rec" column
+            probe.selected = sp::kGdnNone;
+            probe.reason = "gdn_chunk16 does not apply (geometry, sm_90, T)";
+            if (timed) ck(cudaEventRecord(ev[ci * 4 + 2]), "ev");
+            sp::gdn_conv_recurrence_fused(conv_hist, d.qkv + t0 * C, d.conv_w, d.h, d.state, d.gate, d.beta, d.z + t0 * HV * S,
+                                          d.gamma, EPS, EPS, d.y, d.y16 + t0 * d.ld16, T, nullptr, d.ld16);
+        } else {
+            sp::gdn_conv(conv_hist, d.qkv + t0 * C, d.conv_w, d.h, T, EPS, nullptr);
+            if (timed) ck(cudaEventRecord(ev[ci * 4 + 2]), "ev");
+            sp::gdn_recurrence(d.state, d.h, d.gate, d.beta, d.z + t0 * HV * S, d.gamma, EPS, d.y, d.y16 + t0 * d.ld16, T,
+                               nullptr, d.ld16);
+        }
         if (probe.selected == sp::kGdnNone && a.fallback_incumbent && path != a.incumbent) {
             probe.force = a.incumbent;
             sp::gdn_recurrence(d.state, d.h, d.gate, d.beta, d.z + t0 * HV * S, d.gamma, EPS, d.y, d.y16 + t0 * d.ld16, T, nullptr, d.ld16);
@@ -402,7 +411,7 @@ int main(int argc, char** argv) {
                 size_t e = s.find(',', p);
                 if (e == std::string::npos) e = s.size();
                 const int id = path_from_name(s.substr(p, e - p));
-                if (id < 0) { std::fprintf(stderr, "unknown path %s (auto,keyhead,pipe,cols,chunked,tc,tcs)\n", s.substr(p, e - p).c_str()); return 2; }
+                if (id < 0) { std::fprintf(stderr, "unknown path %s (auto,keyhead,pipe,cols,chunked,tc,tcs,bchunk)\n", s.substr(p, e - p).c_str()); return 2; }
                 a.paths.push_back(id);
                 p = e + 1;
             }
