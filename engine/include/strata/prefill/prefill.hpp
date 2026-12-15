@@ -95,6 +95,8 @@ public:
     /// The tail the layout in place was carved with (-1: the default, floor - 1), and the MMQ tokens a chunk below the
     /// floor may bring into it (a layout that is not fused takes any chunk it has: INT64_MAX).
     int64_t layout_tail() const;
+    /// The positions the layout's KV staging pool holds (a streamed session; INT64_MAX: no pool).
+    int64_t stage_cap() const;
     int64_t tail_room() const;
     /// True when a layout for `chunk` is the fused one, whose MoE buffers carry a tail (see relayout).
     static bool tail_matters(int64_t chunk, bool src);
@@ -148,6 +150,9 @@ public:
     /// #340: the streamed ring's slot count for chunks that stream every expert, instead of the pinned-share rule
     /// (0 = that rule). Set before any `bytes_needed`/`init` (both count the ring); STRATA_PREFILL_RING still wins.
     static void set_ring_override(int slots);
+    /// STRATA_KV_STAGE_PROMPT: the KV staging pool holds the pages of the first `cells` positions (the request's
+    /// prompt end) instead of every page of --max-context; 0 = every page.  Set before `bytes_needed`/`init`/`relayout`.
+    static void set_stage_cells(int64_t cells);
     /// #583: the auto chunk scan's byte-budget ring, for chunks above `small_max` (0.1.39's auto chunk: a prompt that
     /// fits it keeps 0.1.39's ring).  0 slots = none.  A layer split's set_ring_override and STRATA_PREFILL_RING win.
     static void set_ring_budget(int slots, int64_t small_max);

@@ -12914,6 +12914,10 @@ int main(int argc, char** argv) {
     // STRATA_DBG_TAIL_NOREUSE=1 (a test of the backstop): a loan is reused by chunk alone, as before the tail rule - a later short segment then
     // overruns the tail and the chunk check in Prefill::run_impl must end the request with its error
     static const bool dbg_tail_noreuse = [] { const char* e = std::getenv("STRATA_DBG_TAIL_NOREUSE"); return e != nullptr && e[0] == '1'; }();
+    // STRATA_KV_STAGE_PROMPT=1 (opt-in, one GPU): the lent prompt buffers carry the KV staging pool for the request's prompt
+    // end, not for --max-context (Prefill::set_stage_cells).  A prompt shorter than the context then lends fewer slots, so
+    // the same cache lends a larger chunk; a request whose chunk does not fit steps down 256 tokens at a time.
+    static const bool stage_prompt = [] { const char* e = std::getenv("STRATA_KV_STAGE_PROMPT"); return e != nullptr && e[0] == '1'; }();
     auto loan_chunk = [&](int64_t tokens, int64_t chunk) -> int64_t {
         return loan_by_walk ? strata::prefill::loan_rules::walk_chunk(tokens, chunk, strata::prefill::Prefill::stream_all_min_tokens())
                             : chunk;
@@ -14219,6 +14223,13 @@ int main(int argc, char** argv) {
             pf_parts.push_back({&xcache, &ss, &sp, -1, 0, multi_gpu ? split_at[0] : g.n_layers, -1, -1, 0, {}});
             for (auto& st : stages)
                 pf_parts.push_back({&st->cache, &st->ss, &st->sp, st->dev, st->lb, st->le, -1, -1, 0, {}});
+            // STRATA_KV_STAGE_PROMPT: the start-up chunk and layout carry the staging pool of one chunk's prompt; each request
+            // lays the buffers out again for its own prompt end (lend).  The cache above was sized with the full pool.
+            if (stage_prompt && stages.empty() && !multi_gpu) {
+                strata::prefill::Prefill::set_stage_cells(o.prefill_chunk);
+                std::fprintf(stderr, "strata serve: STRATA_KV_STAGE_PROMPT on: the KV staging pool is sized by the request's "
+                                     "prompt end, not by --max-context\n");
+            }
             // The two tests plan_lend makes for CUDA0 alone, one participant at a time: a loan must leave the
             // 128-slot floor.  The percentage cap is an AUTO-chunk rule and only the auto scan applies it - an
             // explicit --prefill is the operator's number, and a loan of it only has to fit.  With one participant
@@ -23775,9 +23786,12 @@ int main(int argc, char** argv) {
             // rounded up to 256), laid out in the last of the slots it may borrow - per participant, out of that
             // participant's own cache, and marking only that participant's own layers
             int64_t seg_lend = 0;   // the loan the last lend left (the largest participant's chunk; 0: none)
+            int64_t lend_end = 0;   // the prompt end (a position) of the segment lend() is called for
+            const bool stage_on = stage_prompt && stages.empty() && !multi_gpu;
             auto lend = [&](int64_t tokens, std::string& e, int64_t exact) -> bool {
                 seg_lend = 0;
                 if (pf_parts.empty()) return true;                     // its own buffers: nothing to lend
+                if (stage_on) strata::prefill::Prefill::set_stage_cells(std::max(lend_end, tokens));   // before any part_slots
                 const auto t_ln = Clock::now();
                 // what this segment needs, capped by the configured chunk: a request lends only what its own
                 // prompt needs, so a large chunk costs a short prompt nothing
@@ -23833,8 +23847,9 @@ int main(int argc, char** argv) {
                     if (!p.lent.empty()) {
                         // its current loan already covers this: the chunk, and (a fused layout) the tail the segment's last
                         // chunk needs when it is read in the loan's own chunks
-                        if (tail_ok && !dbg_tail_noreuse ? lr::reuse_ok(want, tokens, p.lent_chunk, p.sp->tail_room(), floor_t)
-                                                         : want <= p.lent_chunk) continue;
+                        if ((tail_ok && !dbg_tail_noreuse ? lr::reuse_ok(want, tokens, p.lent_chunk, p.sp->tail_room(), floor_t)
+                                                          : want <= p.lent_chunk) &&
+                            (!stage_on || p.sp->stage_cap() >= lend_end)) continue;
                         // ONLY this participant's loan goes back: `refill` would return the other participants'
                         // loans too, and their buffers are still laid out in their caches - marking those slots
                         // resident again would hand the next window a prompt buffer in place of an expert
@@ -23879,7 +23894,8 @@ int main(int argc, char** argv) {
                         }
 #endif
                         while ((need_p <= 0 || need_p + g_lend_keep > p.cache->slots()) && want_p > 256) {
-                            want_p = std::max<int64_t>(256, want_p / 2 / 256 * 256);
+                            want_p = stage_on ? std::max<int64_t>(256, (want_p - 1) / 256 * 256)
+                                              : std::max<int64_t>(256, want_p / 2 / 256 * 256);
                             tail_p = tail_for(want_p);
                             need_p = part_slots(p, want_p, tail_p);
                         }
@@ -23897,7 +23913,8 @@ int main(int argc, char** argv) {
                                          (long long) need_p, (long long) (p.cache->slots() - p.first));
                         first = (int32_t) (p.cache->slots() - need_p);
                     }
-                    if (want_p != p.sp->chunk() || first != p.first_now || (tail_p >= 0 && tail_p != p.sp->layout_tail())) {
+                    if (want_p != p.sp->chunk() || first != p.first_now || (tail_p >= 0 && tail_p != p.sp->layout_tail()) ||
+                        (stage_on && p.sp->stage_cap() < lend_end)) {
                         const auto t_rl = Clock::now();
                         if (!p.sp->relayout(want_p, p.cache->device_slot(first), part_bytes(p, first), e, tail_p)) return false;
                         p.first_now = first;
@@ -24795,6 +24812,7 @@ int main(int argc, char** argv) {
                 // another, and the loan decides which experts are read in place: bits)
                 const int64_t plan_lend = resume_plan.chunk > 0 && at == resume_plan_at && to == resume_plan_end
                                               ? resume_plan.lend : 0;
+                lend_end = to;
                 if (!win && !lend(to - at, err, plan_lend)) {
                     std::printf("ERR lending the prompt path its slots failed: %s\n", err.c_str());
                     return 1;
