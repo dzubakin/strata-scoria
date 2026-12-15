@@ -1052,6 +1052,18 @@ inline bool pf_hc_qfuse() {
     static const bool on = [] { const char* e = std::getenv("STRATA_PF_HC_QFUSE"); return e && e[0] && e[0] != '0'; }();
     return on;
 }
+// STRATA_PF_R16=1 (CUDA opt-in, lossy): inside a chunk, from layer 1's PLE block on, the residual R holds BF16 rows in
+// the first half of its FP32 allocation (Basalt's chunk form); the hyper-connection norm, mix and write read and
+// write 16-bit rows, and R is widened back to FP32 at the chunk's end, before any reader outside the layer loop.
+// A chunk with a form these kernels do not cover keeps FP32 R (one stderr line names it).
+inline bool pf_r16() {
+#if !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
+    static const bool on = [] { const char* e = std::getenv("STRATA_PF_R16"); return e && e[0] == '1'; }();
+    return on;
+#else
+    return false;
+#endif
+}
 inline int pf_fuse_inject_mode() {
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
     static const int mode = [] {
@@ -4856,6 +4868,32 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             }
         }
         if (hand_in_ == nullptr) gr_broadcast(m.emb, m.R, T, m.cs);
+        // STRATA_PF_R16: this chunk's R goes 16-bit at layer 1 only on the form the 16-bit kernels cover
+        const char* r16_off = nullptr;
+        if (pf_r16()) {
+            if (hand_in_ != nullptr || LB != 0) r16_off = "a layer split's later stage";
+            else if (gr_unfused()) r16_off = "STRATA_GR_UNFUSED";
+            else if (m.xn16_lo || m.mixed_bf_lo || m.lo16_lo) r16_off = "the BF16x2 prompt path";
+            else if (hc_upmix()) r16_off = "STRATA_HC_UPMIX";
+            else if (pf_fuse_combine_write_on()) r16_off = "STRATA_PF_FUSE_COMBINE_WRITE";
+            else if (pf_fuse_inject_mode() != 0) r16_off = "STRATA_PF_FUSE_INJECT";
+            else if (strata::kernels::cvec().loaded()) r16_off = "a control vector";
+            else if (kva.on || kva.capture) r16_off = "STRATA_KVA";
+#ifdef STRATA_WITH_LOOP
+            else if (loop_on || cyc_vis_ != nullptr) r16_off = "the looped core";
+#endif
+#if defined(STRATA_HAVE_DFLASH2)
+            else if (tap_rows > 0 && !tap_block_) r16_off = "a DFlash2 tap of layer outputs";
+#endif
+            static bool said = false;
+            if (!said) {
+                said = true;
+                if (r16_off) std::fprintf(stderr, "strata: STRATA_PF_R16=1 declined (%s): R stays FP32\n", r16_off);
+                else std::fprintf(stderr, "strata: STRATA_PF_R16=1: R in BF16 inside a chunk from layer 1 on\n");
+            }
+        }
+        const bool r16 = pf_r16() && r16_off == nullptr;
+        bool r16_now = false;   // R holds BF16 rows now (narrowed at layer 1, widened after the layer loop)
         // ---- the PLE rows of the whole chunk, one batched SSD request on a thread (see ple_gather).  A later chunk's
         // were read ahead during the previous chunk; the first chunk's are read beside layer 0 - they are needed from
         // layer 1 on, and gathering them here first left the GPU idle for the whole read (~0.4 s of a 32K prompt)
@@ -5513,6 +5551,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 inj_ready = false;
             }
 #endif
+            if (r16 && !r16_now && l >= 1) {   // STRATA_PF_R16: after the PLE block, the last FP32 writer of R
+                r_narrow(m.R, T * D, m.cs);
+                r16_now = true;
+                normed = false;   // a norm of the FP32 rows would differ from the 16-bit rows the mix reads
+                inj_ready = false;
+            }
             for (int half = 0; half < 2; ++half) {
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
                 bool moe_combine_deferred = false;
@@ -5554,6 +5598,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 const bool xf16 = m.xn_f16 && !m.xn16_lo && ldx == D;   // xn16 holds FP16 (its writers and readers below)
                 if (gr_unfused()) {
                     gr_norm(m.R, (const float*) wn->data, EPS, m.xn, m.xn16, T, m.cs, m.xn16_lo, xf16);
+                    inj_ready = false;
+                } else if (!normed && r16_now) {
+                    gr_norm_rs16((const uint16_t*) m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, ldx, xf16);
                     inj_ready = false;
                 } else if (!normed) {
                     gr_norm_rs(m.R, (const float*) wn->data, EPS, m.grs, m.xn16, T, m.cs, m.xn16_lo, ldx, xf16);
@@ -5656,6 +5703,9 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (upmixed) {
                 } else if (gr_unfused()) {
                     gr_mix(m.xn, m.gated, mixed_out, m.mixed_bf, T, m.cs, m.mixed_h, m.mixed_bf_lo);
+                } else if (r16_now) {
+                    gr_mix_r16((const uint16_t*) m.R, m.grs, (const float*) wn->data, m.gated, mixed_out, m.mixed_bf, T,
+                               m.cs, m.mixed_h);
                 } else {
                     gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, mixed_out, m.mixed_bf, T, m.cs, m.mixed_h,
                              m.mixed_bf_lo);
@@ -8548,11 +8598,16 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     }
                     if (q8_on && !q8_used) m.gemm.mxfp8_prequant_drop();
 #endif
-                    if (!wrote) {
+                    if (!wrote && r16_now) {
+                        gr_write_norm_rs16((uint16_t*) m.R, m.bo, inj_cur, HC, (const float*) wnn->data, EPS, m.grs,
+                                           m.xn16, T, m.cs, ldx, xf16);
+                    } else if (!wrote) {
                         gr_write_norm_rs(m.R, m.bo, inj_cur, HC, (const float*) wnn->data, EPS, m.grs, m.xn16, T, m.cs,
                                          m.xn16_lo, ldx, xf16);
                     }
                     normed = true;
+                } else if (r16_now) {
+                    gr_write16((uint16_t*) m.R, m.bo, inj_cur, HC, T, m.cs);
                 } else {
                     gr_write(m.R, m.bo, inj_cur, HC, T, m.cs);
                 }
@@ -8585,6 +8640,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                   (int) HC, (int) tap_rows, m.cs);
 #endif
             }
+        }
+        if (r16_now) {   // STRATA_PF_R16: every reader after the layer loop (hand-off, on_chunk, the tail rows) takes FP32
+            r_widen(m.R, T * D, m.cs);
+            r16_now = false;
         }
         if (!ple_land()) return false;   // a stage that ends before layer 1: the rows land anyway, the next gather starts
         if (issuer.joinable()) {
