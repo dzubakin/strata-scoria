@@ -310,11 +310,6 @@ bool ple_compact_on() {
 }
 // STRATA_PLE_COPY_STREAM=1 (opt-in, with PLE_COMPACT): the raw rows go up on a stream of their own instead of the compute
 // stream, which otherwise idles for the DMA (4.7 MB a 3K chunk = 2.9 ms on a Gen2 x4 link); the same bytes and kernels
-// STRATA_PLE_TRACE=1 (diagnostic): one stderr line a chunk for its PLE gather and for the wait on it in ple_land
-void ple_trace(const char* what, int64_t c0, double ms) {
-    static const bool on = [] { const char* v = std::getenv("STRATA_PLE_TRACE"); return v != nullptr && v[0] == '1'; }();
-    if (on) std::fprintf(stderr, "ple trace: %s chunk at %lld %.1f ms\n", what, (long long) c0, ms);
-}
 bool ple_copy_stream_on() {
     static const bool on = [] { const char* v = std::getenv("STRATA_PLE_COPY_STREAM"); return v != nullptr && v[0] == '1'; }();
     return on;
@@ -4848,10 +4843,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
         if (ple_on && !ple_next.valid())
             ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c0, b = ple_buf] {
                 strata::aux_cpus::pin_current_thread();
-                const auto tg = Clock::now();
-                const bool r = ple_gather(c0, b, ple_next_err);
-                ple_trace("gather", c0, ms_since(tg));
-                return r;
+                return ple_gather(c0, b, ple_next_err);
             });
         bool ple_pending = ple_on;
         // the chunk's rows onto the device just before layer 1 reads them, and the next chunk's gather started
@@ -4863,7 +4855,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 err = ple_next_err;
                 return false;
             }
-            ple_trace("wait", c0, ms_since(tp));
             // #1996: the pageable fallback (no RAM to pin) goes up through a pinned slot; the pinned buffers as before
             const size_t raw_bytes = (size_t) T * strata::kernels::PLE_N_HEADS * strata::kernels::PLE_ROW_BYTES;
             // STRATA_PLE_COPY_STREAM: the raw rows go up on their own stream once the previous chunk's dequant has read
@@ -4901,10 +4892,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 }
                 ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c1 = c0 + C, b = ple_buf ^ 1] {
                     strata::aux_cpus::pin_current_thread();
-                    const auto tg = Clock::now();
-                    const bool r = ple_gather(c1, b, ple_next_err);
-                    ple_trace("gather", c1, ms_since(tg));
-                    return r;
+                    return ple_gather(c1, b, ple_next_err);
                 });
             }
             ple_buf ^= 1;
@@ -9453,10 +9441,7 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
             }
             ple_next = std::async(std::launch::async, [&ple_gather, &ple_next_err, c1 = gi + 1, b = ple_buf ^ 1] {
                 strata::aux_cpus::pin_current_thread();
-                const auto tg = Clock::now();
-                const bool r = ple_gather(c1, b, ple_next_err);
-                ple_trace("gather", c1, ms_since(tg));
-                return r;
+                return ple_gather(c1, b, ple_next_err);
             });
         }
         ple_buf ^= 1;
