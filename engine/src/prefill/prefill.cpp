@@ -1046,6 +1046,12 @@ inline bool pf_sg_dot() {
 }
 // STRATA_PF_FUSE_INJECT (CUDA opt-in =1, =2 live parity check vs bf16_proj, default 0): fuse next half's HC inject
 // dot product (xn16 @ wi^T) into gr_write_norm_rs_tok_kernel, skipping the separate bf16_proj GEMM over xn16.
+// STRATA_PF_HC_QFUSE=1 (opt-in, with STRATA_PF_FUSE_INJECT=1 and the MXFP8 GEMM): the half's end writer puts the
+// next hyper-connection down projection's operand in MXFP8 itself. Its BF16 xn16 rows are not written.
+inline bool pf_hc_qfuse() {
+    static const bool on = [] { const char* e = std::getenv("STRATA_PF_HC_QFUSE"); return e && e[0] && e[0] != '0'; }();
+    return on;
+}
 inline int pf_fuse_inject_mode() {
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
     static const int mode = [] {
@@ -8513,13 +8519,17 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 } else if (wnn) {
                     bool wrote = false;
 #if !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
+                    Mx8Out q8{};
+                    bool q8_used = false;
+                    const bool q8_on = win && ldx == D && pf_hc_qfuse() && pf_fuse_inject_mode() == 1 &&
+                                       m.gemm.mxfp8_prequant(m.xn16, T, LR, D, &q8.fp8, &q8.sf, &q8.rows, &q8.kb_pad);
                     if (half == 1 && moe_combine_deferred) {
                         if (win) {
                             wrote = gr_combine_f32_write_norm_rs_inject(
                                 m.R, m.Dm, m.slot_dev, m.w, m.shared, m.sg,
                                 inj_cur, HC, (const float*) wnn->data, (const uint16_t*) win->data, EPS,
-                                m.grs, m.xn16, inj_alt, T, m.cs, m.xn16_lo, ldx, xf16);
-                            if (wrote) { std::swap(inj_cur, inj_alt); inj_ready = true; }
+                                m.grs, m.xn16, inj_alt, T, m.cs, m.xn16_lo, ldx, xf16, q8_on ? &q8 : nullptr);
+                            if (wrote) { std::swap(inj_cur, inj_alt); inj_ready = true; q8_used = q8_on; }
                         }
                         if (!wrote) {
                             wrote = gr_combine_f32_write_norm_rs(
@@ -8533,9 +8543,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     } else if (win) {
                         wrote = gr_write_norm_rs_inject(m.R, m.bo, inj_cur, HC, (const float*) wnn->data,
                                                         (const uint16_t*) win->data, EPS, m.grs, m.xn16, inj_alt,
-                                                        T, m.cs, m.xn16_lo, ldx, xf16);
-                        if (wrote) { std::swap(inj_cur, inj_alt); inj_ready = true; }
+                                                        T, m.cs, m.xn16_lo, ldx, xf16, q8_on ? &q8 : nullptr);
+                        if (wrote) { std::swap(inj_cur, inj_alt); inj_ready = true; q8_used = q8_on; }
                     }
+                    if (q8_on && !q8_used) m.gemm.mxfp8_prequant_drop();
 #endif
                     if (!wrote) {
                         gr_write_norm_rs(m.R, m.bo, inj_cur, HC, (const float*) wnn->data, EPS, m.grs, m.xn16, T, m.cs,

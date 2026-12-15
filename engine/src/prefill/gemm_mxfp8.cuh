@@ -17,6 +17,7 @@
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
 
+#include "mxfp8_scale.cuh"
 #include "strata/core/emulate.hpp"
 #include "strata/core/geometry.hpp"
 
@@ -29,32 +30,6 @@
 #include <vector>
 
 namespace strata::prefill::mxfp8 {
-
-__device__ __forceinline__ size_t sf_swizzle_off(int r, int kb, int kb_pad) {
-    const int rt = r >> 7;
-    const int rm = r & 127;
-    const int kt = kb >> 2;
-    const int rk = kb & 3;
-    const int outer_m = rm & 31;
-    const int inner_m = rm >> 5;
-    return ((size_t) rt * (size_t) (kb_pad >> 2) + (size_t) kt) * 512u + (size_t) outer_m * 16u +
-           (size_t) inner_m * 4u + (size_t) rk;
-}
-
-__device__ __forceinline__ void amax_to_ue8m0(float amax, uint8_t& ue8m0, float& inv) {
-    if (amax > 0.0f) {
-        const float req = amax * (1.0f / 448.0f);
-        const uint32_t u = __float_as_uint(req);
-        int e = (int) ((u >> 23) & 0xFFu) - 127;
-        if ((u & 0x007FFFFFu) != 0u) ++e;
-        e = max(-126, min(127, e));
-        ue8m0 = (uint8_t) (e + 127);
-        inv = __uint_as_float((uint32_t) (127 - e) << 23);
-    } else {
-        ue8m0 = 1u;
-        inv = 0.0f;
-    }
-}
 
 __device__ __forceinline__ void split_scale_ue8m0(float scale, uint8_t& ue8m0, float& m_d) {
     const float a = fabsf(scale);
@@ -340,6 +315,9 @@ struct State {
     uint8_t* yt = nullptr;
     size_t yt_cap = 0;
     bool tail_done = false;   // run_16 also wrote the rows past T & ~15
+    // STRATA_PF_HC_QFUSE: a writer already put X's first pre_rows rows into x_fp8 / x_sf (prequant)
+    const uint16_t* pre_x = nullptr;
+    int64_t pre_rows = 0;
 
     // Single pre-allocated slab for cached W_fp8 + SW -> ZERO cudaMalloc/cudaMemGetInfo calls during prefill!
     uint8_t* slab = nullptr;
@@ -582,25 +560,54 @@ struct State {
         return cudaMemcpy2DAsync(Yt, pitch, y16, row, row, n, cudaMemcpyDeviceToDevice, s) == cudaSuccess;
     }
 
-    bool run_16(const uint16_t* X, bool x_is_bf16, const void* w_key, int w_type, const uint16_t* w16_ready,
-                bool w_is_bf16, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy, float beta, cudaStream_t s,
-                bool (*dequant_fn)(void*, uint16_t*), void* dequant_ctx, uint16_t* dequant_buf) {
-        // Lower the default only for the 2048/4/256 geometry; Flash-Next retains its N >= 1024 gate.
-        static const int64_t min_n = [] {
-            const char* v = std::getenv("STRATA_PF_MXFP8_MIN_N");
-            const int64_t n = v ? std::atoll(v) : 0;
+    // Lower the default only for the 2048/4/256 geometry; Flash-Next retains its N >= 1024 gate.
+    static int64_t min_n() {
+        static const int64_t v = [] {
+            const char* e = std::getenv("STRATA_PF_MXFP8_MIN_N");
+            const int64_t n = e ? std::atoll(e) : 0;
             constexpr auto g = strata::core::kCompiledGeometry;
             return n >= 128 ? n : (g.n_embd == 2048 && g.hc == 4 && g.hc_lr == 256 ? (int64_t) 256 : (int64_t) 1024);
         }();
-        static const int64_t min_t = [] {
-            const char* v = std::getenv("STRATA_PF_MXFP8_MIN_T");
-            return (v != nullptr && v[0] != '\0') ? (int64_t) std::atoll(v) : (int64_t) 4096;
+        return v;
+    }
+    static int64_t min_t() {
+        static const int64_t v = [] {
+            const char* e = std::getenv("STRATA_PF_MXFP8_MIN_T");
+            return (e != nullptr && e[0] != '\0') ? (int64_t) std::atoll(e) : (int64_t) 4096;
         }();
+        return v;
+    }
+
+    // The MXFP8 operand buffers for the first T & ~15 rows of a 16-bit X of K columns, which a writer fills itself.
+    // The next run_16 over X then skips its quantize. False when run_16 would not take a weight-cache miss of this shape.
+    bool prequant(const uint16_t* X, int64_t T, int64_t N, int64_t K, uint8_t*& fp8, uint8_t*& sf, int64_t& rows,
+                  int& kb_pad_out) {
+        pre_x = nullptr;
+        const int64_t T_al = T & ~15ll;
+        if (failed || T < min_t() || T_al < 256 || N < min_n() || K < 256 || (N & 15) != 0 || (K & 31) != 0) return false;
+        const int kb_pad = (int) (((K >> 5) + 3) & ~3);
+        const int t_pad = (int) ((T_al + 127) & ~127);
+        if (!grow_buf(x_fp8, x_fp8_cap, (size_t) T_al * (size_t) K) ||
+            !grow_buf(x_sf, x_sf_cap, (size_t) t_pad * (size_t) kb_pad)) {
+            return false;
+        }
+        pre_x = X;
+        pre_rows = T_al;
+        fp8 = x_fp8;
+        sf = x_sf;
+        rows = T_al;
+        kb_pad_out = kb_pad;
+        return true;
+    }
+
+    bool run_16(const uint16_t* X, bool x_is_bf16, const void* w_key, int w_type, const uint16_t* w16_ready,
+                bool w_is_bf16, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy, float beta, cudaStream_t s,
+                bool (*dequant_fn)(void*, uint16_t*), void* dequant_ctx, uint16_t* dequant_buf) {
         tail_done = false;
         uint8_t* p_wfp8 = nullptr;
         uint8_t* p_wsf = nullptr;
         const bool hit = find_cached(w_key, w_type, N, K, p_wfp8, p_wsf);
-        if (failed || T < (hit ? 512 : min_t) || N < min_n || K < 256 || (N & 15) != 0 || (K & 31) != 0) return false;
+        if (failed || T < (hit ? 512 : min_t()) || N < min_n() || K < 256 || (N & 15) != 0 || (K & 31) != 0) return false;
         const int64_t T_al = T & ~15ll;
         if (T_al < 256) return false;
         const int ldc = (int) (ldy > 0 ? ldy : N);
@@ -615,7 +622,9 @@ struct State {
             !grow_buf(x_sf, x_sf_cap, (size_t) t_pad * (size_t) kb_pad)) {
             return false;
         }
-        if (!quantize_16(X, x_is_bf16, (int) T_al, (int) K, x_fp8, x_sf, s)) return false;
+        const bool pre = X == pre_x && T_al == pre_rows;
+        pre_x = nullptr;
+        if (!pre && !quantize_16(X, x_is_bf16, (int) T_al, (int) K, x_fp8, x_sf, s)) return false;
 
         if (!hit) {
             const size_t fp8_bytes = (size_t) N * (size_t) K;

@@ -13,6 +13,7 @@
 #include "strata/core/nv8211.hpp"
 #include "strata/core/device_error_exit.hpp"
 #include "strata/core/halo_q4.hpp"
+#include "mxfp8_scale.cuh"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -318,7 +319,7 @@ __global__ void __launch_bounds__(256, 4) gr_write_norm_rs_tok_kernel(
     uint16_t* __restrict__ xn16,
     uint16_t* __restrict__ xn16_lo,
     float* __restrict__ inj_out,
-    int64_t ldx, int f16img) {
+    int64_t ldx, int f16img, Mx8Out q8) {
     static_assert((N & 3) == 0, "gr_write_norm_rs_tok_kernel requires N % 4 == 0");
     constexpr int N4 = N / 4;
     __shared__ float sh[32];
@@ -331,6 +332,7 @@ __global__ void __launch_bounds__(256, 4) gr_write_norm_rs_tok_kernel(
 
     const int tid = threadIdx.x;
     const int64_t t = (int64_t) blockIdx.x;
+    const bool q8_row = FUSE_INJ && q8.fp8 != nullptr && t < q8.rows;   // this token's xn16 row goes to MXFP8 only
 
     if (tid < HC) s_sc[tid] = 2.0f * sigm(inj[t * inj_ld + tid] / (float) HC);
     if constexpr (FUSE_COMBINE) {
@@ -434,7 +436,8 @@ __global__ void __launch_bounds__(256, 4) gr_write_norm_rs_tok_kernel(
                 const uint16_t o1 = f16img ? bf_to_hf_conv(h1) : h1;
                 const uint16_t o2 = f16img ? bf_to_hf_conv(h2) : h2;
                 const uint16_t o3 = f16img ? bf_to_hf_conv(h3) : h3;
-                x4[d4] = make_uint2((uint32_t) o0 | ((uint32_t) o1 << 16), (uint32_t) o2 | ((uint32_t) o3 << 16));
+                if (!q8_row)
+                    x4[d4] = make_uint2((uint32_t) o0 | ((uint32_t) o1 << 16), (uint32_t) o2 | ((uint32_t) o3 << 16));
                 if (xlo4) {
                     const uint16_t l0 = bf_lo(y0, h0), l1 = bf_lo(y1, h1), l2 = bf_lo(y2, h2), l3 = bf_lo(y3, h3);
                     xlo4[d4] = make_uint2((uint32_t) l0 | ((uint32_t) l1 << 16), (uint32_t) l2 | ((uint32_t) l3 << 16));
@@ -444,6 +447,11 @@ __global__ void __launch_bounds__(256, 4) gr_write_norm_rs_tok_kernel(
                     const float fx1 = __uint_as_float((uint32_t) h1 << 16);
                     const float fx2 = __uint_as_float((uint32_t) h2 << 16);
                     const float fx3 = __uint_as_float((uint32_t) h3 << 16);
+#if defined(STRATA_CUBLASLT_MXFP8)
+                    if (q8_row)   // the inject's operand is the BF16 row itself (f16img is off here): the GEMM's values
+                        mxfp8::put4(fx0, fx1, fx2, fx3, q8.fp8 + t * D + (int64_t) c * N + 4 * d4, q8.sf, (int) t,
+                                    (int) ((c * N) >> 5) + (d4 >> 3), q8.kb_pad);
+#endif
 #pragma unroll
                     for (int j = 0; j < HC; ++j) {
                         const uint2 wi2 = __ldg(reinterpret_cast<const uint2*>(w_inj + (int64_t) j * D + (int64_t) c * N) + d4);
@@ -3666,7 +3674,7 @@ void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_l
             (xn16_lo == nullptr || (((uintptr_t) xn16_lo) & 7u) == 0)) {
             gr_write_norm_rs_tok_kernel<false, false><<<(unsigned) T, 256, 0, (cudaStream_t) stream>>>(
                 R, bo, nullptr, nullptr, nullptr, nullptr, nullptr, inj, inj_ld, w_norm_next, nullptr,
-                eps, rs, xn16, xn16_lo, nullptr, eff_ldx, f16img ? 1 : 0);
+                eps, rs, xn16, xn16_lo, nullptr, eff_ldx, f16img ? 1 : 0, Mx8Out{});
             check("gr_write_norm_rs_tok");
             return;
         }
@@ -3677,23 +3685,40 @@ void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_l
                                                                                     f16img ? 1 : 0);
     check("gr_write_norm_rs");
 }
+#if !defined(__HIPCC__)
+// The scale bytes of the padding rows past q8.rows, as the GEMM's own quantize leaves them
+static void pad_q8_rows(const Mx8Out& q8, void* stream) {
+#if defined(STRATA_CUBLASLT_MXFP8)
+    const int rows_pad = (int) ((q8.rows + 127) & ~127ll);
+    const int64_t n = (int64_t) (rows_pad - q8.rows) * q8.kb_pad;
+    if (n > 0)
+        mxfp8::pad_sf_kernel<<<(unsigned) ((n + 255) / 256), 256, 0, (cudaStream_t) stream>>>(q8.sf, (int) q8.rows,
+                                                                                            rows_pad, q8.kb_pad);
+#else
+    (void) q8; (void) stream;
+#endif
+}
+#endif
 bool gr_write_norm_rs_inject(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next,
                              const uint16_t* w_inj_next, float eps, float* rs, uint16_t* xn16, float* inj_next_out,
-                             int64_t T, void* stream, uint16_t* xn16_lo, int64_t ldx, bool f16img) {
+                             int64_t T, void* stream, uint16_t* xn16_lo, int64_t ldx, bool f16img, const Mx8Out* q8) {
 #if defined(__HIPCC__)
     (void) R; (void) bo; (void) inj; (void) inj_ld; (void) w_norm_next; (void) w_inj_next; (void) eps;
     (void) rs; (void) xn16; (void) inj_next_out; (void) T; (void) stream; (void) xn16_lo; (void) ldx; (void) f16img;
+    (void) q8;
     return false;
 #else
     if (T <= 0 || w_inj_next == nullptr || inj_next_out == nullptr || f16img || xn16_lo != nullptr) return false;
+    if (q8 && ((N & 31) != 0 || (ldx != 0 && ldx != D) || q8->rows > T)) return false;
     const int64_t eff_ldx = ldx ? ldx : D;
     if constexpr ((N & 3) != 0) return false;
     if ((eff_ldx & 3) != 0 || (((uintptr_t) R | (uintptr_t) bo | (uintptr_t) w_norm_next) & 15u) != 0 ||
         (((uintptr_t) xn16 | (uintptr_t) w_inj_next) & 7u) != 0) return false;
     gr_write_norm_rs_tok_kernel<true, false><<<(unsigned) T, 256, 0, (cudaStream_t) stream>>>(
         R, bo, nullptr, nullptr, nullptr, nullptr, nullptr, inj, inj_ld, w_norm_next, w_inj_next,
-        eps, rs, xn16, nullptr, inj_next_out, eff_ldx, 0);
+        eps, rs, xn16, nullptr, inj_next_out, eff_ldx, 0, q8 ? *q8 : Mx8Out{});
     check("gr_write_norm_rs_inject");
+    if (q8) pad_q8_rows(*q8, stream);
     return true;
 #endif
 }
@@ -3715,7 +3740,7 @@ bool gr_combine_f32_write_norm_rs(float* R, const float* Dm, const int32_t* slot
         (((uintptr_t) xn16) & 7u) != 0 || (xn16_lo != nullptr && (((uintptr_t) xn16_lo) & 7u) != 0)) return false;
     gr_write_norm_rs_tok_kernel<false, true><<<(unsigned) T, 256, 0, (cudaStream_t) stream>>>(
         R, nullptr, Dm, slot, w, shared, sg, inj, inj_ld, w_norm_next, nullptr,
-        eps, rs, xn16, xn16_lo, nullptr, eff_ldx, f16img ? 1 : 0);
+        eps, rs, xn16, xn16_lo, nullptr, eff_ldx, f16img ? 1 : 0, Mx8Out{});
     check("gr_combine_f32_write_norm_rs");
     return true;
 #endif
@@ -3724,14 +3749,15 @@ bool gr_combine_f32_write_norm_rs_inject(float* R, const float* Dm, const int32_
                                          const float* shared, const float* sg, const float* inj, int64_t inj_ld,
                                          const float* w_norm_next, const uint16_t* w_inj_next, float eps, float* rs,
                                          uint16_t* xn16, float* inj_next_out, int64_t T, void* stream,
-                                         uint16_t* xn16_lo, int64_t ldx, bool f16img) {
+                                         uint16_t* xn16_lo, int64_t ldx, bool f16img, const Mx8Out* q8) {
 #if defined(__HIPCC__)
     (void) R; (void) Dm; (void) slot; (void) w; (void) shared; (void) sg; (void) inj; (void) inj_ld;
     (void) w_norm_next; (void) w_inj_next; (void) eps; (void) rs; (void) xn16; (void) inj_next_out; (void) T;
-    (void) stream; (void) xn16_lo; (void) ldx; (void) f16img;
+    (void) stream; (void) xn16_lo; (void) ldx; (void) f16img; (void) q8;
     return false;
 #else
     if (T <= 0 || w_inj_next == nullptr || inj_next_out == nullptr || f16img || xn16_lo != nullptr) return false;
+    if (q8 && ((N & 31) != 0 || (ldx != 0 && ldx != D) || q8->rows > T)) return false;
     const int64_t eff_ldx = ldx ? ldx : D;
     if constexpr ((N & 3) != 0) return false;
     if ((eff_ldx & 3) != 0 ||
@@ -3739,8 +3765,9 @@ bool gr_combine_f32_write_norm_rs_inject(float* R, const float* Dm, const int32_
         (((uintptr_t) xn16 | (uintptr_t) w_inj_next) & 7u) != 0) return false;
     gr_write_norm_rs_tok_kernel<true, true><<<(unsigned) T, 256, 0, (cudaStream_t) stream>>>(
         R, nullptr, Dm, slot, w, shared, sg, inj, inj_ld, w_norm_next, w_inj_next,
-        eps, rs, xn16, nullptr, inj_next_out, eff_ldx, 0);
+        eps, rs, xn16, nullptr, inj_next_out, eff_ldx, 0, q8 ? *q8 : Mx8Out{});
     check("gr_combine_f32_write_norm_rs_inject");
+    if (q8) pad_q8_rows(*q8, stream);
     return true;
 #endif
 }

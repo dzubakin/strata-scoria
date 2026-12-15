@@ -1151,9 +1151,45 @@ __global__ void f16_to_bf16_kernel(const __half* __restrict__ in, uint16_t* __re
     const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n) out[i] = (uint16_t) (__float_as_uint(__half2float(in[i])) >> 16);   // exact: the value was a BF16
 }
+bool Gemm::mxfp8_prequant(const uint16_t* X, int64_t T, int64_t N, int64_t K, uint8_t** fp8, uint8_t** sf,
+                          int64_t* rows, int* kb_pad) {
+    prequant_x_ = nullptr;
+#if !defined(__HIPCC__) && defined(STRATA_CUBLASLT_MXFP8)
+    if (T < 128 || N < 128 || K < 128 || (N & 15) != 0 || (K & 31) != 0 || !strata::prefill::mxfp8::enabled()) return false;
+    auto* ms = static_cast<strata::prefill::mxfp8::State*>(mxfp8_state_);
+    if (ms == nullptr) {
+        ms = new strata::prefill::mxfp8::State();
+        mxfp8_state_ = ms;
+    }
+    if (!ms->init(workspace_, ws_bytes_) || !ms->prequant(X, T, N, K, *fp8, *sf, *rows, *kb_pad)) return false;
+    prequant_x_ = X;
+    return true;
+#else
+    (void) X; (void) T; (void) N; (void) K; (void) fp8; (void) sf; (void) rows; (void) kb_pad;
+    return false;
+#endif
+}
+void Gemm::mxfp8_prequant_drop() {
+    prequant_x_ = nullptr;
+#if !defined(__HIPCC__) && defined(STRATA_CUBLASLT_MXFP8)
+    if (mxfp8_state_ != nullptr) static_cast<strata::prefill::mxfp8::State*>(mxfp8_state_)->pre_x = nullptr;
+#endif
+}
 void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy,
                 float beta, int64_t ldx, bool x_f16) {
     if (T <= 0 || N <= 0) return;
+    // a prequant operand's 16-bit rows were never written: no route but the MXFP8 one below may read X
+    const uint16_t* const pre_x = prequant_x_;
+    prequant_x_ = nullptr;
+#if !defined(__HIPCC__)
+    const bool pre_off_route = bf16_path() != 0;   // the tensor-core slices above the MXFP8 route read X
+#else
+    const bool pre_off_route = true;
+#endif
+    if (pre_x != nullptr && (pre_x != X || x_f16 || ldx > K || pre_off_route)) {
+        std::fprintf(stderr, "prefill gemm: STRATA_PF_HC_QFUSE operand not taken by the next GEMM\n");
+        std::exit(1);
+    }
     if (ldy <= 0) ldy = N;
     if (ldx <= K) ldx = 0;
 #ifdef STRATA_USE_HIP
@@ -1293,6 +1329,11 @@ void Gemm::bf16(const uint16_t* X, const uint16_t* W, float* Y, int64_t T, int64
         }
     }
 #endif
+    if (pre_x != nullptr) {
+        std::fprintf(stderr, "prefill gemm: STRATA_PF_HC_QFUSE operand refused by the MXFP8 GEMM (T %lld N %lld K %lld)\n",
+                     (long long) T, (long long) N, (long long) K);
+        std::exit(1);
+    }
     // Column-major view: Y^T[N, T] = W[N, K] (stored K x N col-major, transposed) . X^T[K, T].
     ck(cublasGemmEx((cublasHandle_t) handle_, CUBLAS_OP_T, CUBLAS_OP_N, (int) N, (int) T, (int) K, &alpha, W,
                     CUDA_R_16BF, (int) K, X, CUDA_R_16BF, (int) (ldx ? ldx : K), &beta, Y, CUDA_R_32F, (int) ldy,
