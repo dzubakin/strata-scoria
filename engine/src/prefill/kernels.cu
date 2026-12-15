@@ -2,6 +2,7 @@
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/qsa_query_rows.hpp"
 #include "strata/prefill/gdn_chunk.hpp"
+#include "strata/prefill/gdn_chunk16.hpp"
 #include "strata/prefill/gdn_probe.hpp"
 #include "strata/kernels/mrope.hpp"
 #include "strata/kernels/kv_fp8.hpp"
@@ -4076,7 +4077,16 @@ bool gdn_conv_recurrence_fused(float* history, const float* qkv, const float* co
     }();
     static const bool serial_conv = std::getenv("STRATA_GDN_CONV_SERIAL") != nullptr;
     static const bool serial_rec = std::getenv("STRATA_GDN_REC_HEADS") != nullptr;
-    if (serial_conv || serial_rec || gdn_probe_get() != nullptr) return false;
+    // STRATA_GDN_BCHUNK=1: the 16-token chunk scan; hbuf (T x C floats) holds its packets, y its BF16 pre-norm rows
+    static const bool bchunk = [] { const char* v = std::getenv("STRATA_GDN_BCHUNK"); return v != nullptr && std::atoi(v) != 0; }();
+    GdnProbe* probe = gdn_probe_get();
+    if ((probe != nullptr ? probe->force == kGdnBChunk : bchunk && !serial_conv && !serial_rec) && T >= kGdnTcMin &&
+        gdn_chunk16_work_bytes(T) <= (uint64_t) T * C * sizeof(float) &&
+        gdn_chunk16(history, qkv, conv_w, state, gate, beta, z, gamma, eps, l2eps, hbuf, y, y16, T, ld16, stream)) {
+        if (probe) { probe->selected = probe->wanted = kGdnBChunk; probe->reason = ""; ++probe->calls; }
+        return true;
+    }
+    if (serial_conv || serial_rec || probe != nullptr) return false;
     const cudaStream_t cs = (cudaStream_t) stream;
     const int64_t eff_ld16 = ld16 > 0 ? ld16 : (int64_t) HV * S;
     if (fuse_qk && !tc_off && T >= kGdnTcMin &&
