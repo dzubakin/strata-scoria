@@ -35,12 +35,21 @@ void gr_write_norm_rs(float* R, const float* bo, const float* inj, int64_t inj_l
 /// CUDA (STRATA_PF_FUSE_COMBINE_WRITE, desktop sm_120 default on / =0 opt-out): returns whether the 1-block-per-token
 /// fused write / MoE-combine+write path is enabled on the current CUDA device.
 bool pf_fuse_combine_write_on();
+/// STRATA_PF_HC_QFUSE: a writer's MXFP8 copy of xn16 for the next GEMM (Gemm::mxfp8_prequant's buffers).
+/// Rows below `rows` go to fp8 / sf only; xn16 keeps the rest.
+struct Mx8Out {
+    uint8_t* fp8;
+    uint8_t* sf;
+    int64_t rows;
+    int kb_pad;
+};
 /// CUDA (STRATA_PF_FUSE_INJECT): gr_write_norm_rs + fused next-half HC inject dot product into inj_next_out [T, HC].
 /// Deterministic 1-block-per-token (0 atomics, 0 memsets). Falls back cleanly if alignment / backend unsupported.
 bool gr_write_norm_rs_inject(float* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next,
                              const uint16_t* w_inj_next, float eps, float* rs, uint16_t* xn16, float* inj_next_out,
                              int64_t T, void* stream, uint16_t* xn16_lo = nullptr, int64_t ldx = 0,
-                             bool f16img = false);
+                             bool f16img = false,
+                             const Mx8Out* q8 = nullptr);
 /// CUDA (STRATA_PF_FUSE_COMBINE_WRITE): fused FP32 moe_combine + gr_write_norm_rs (eliminates bo DRAM round-trip,
 /// 100% bit-exact vs moe_combine4_kernel + gr_write_norm_rs_kernel). Returns false if alignment / backend unsupported.
 bool gr_combine_f32_write_norm_rs(float* R, const float* Dm, const int32_t* slot, const float* w, const float* shared,
@@ -52,7 +61,8 @@ bool gr_combine_f32_write_norm_rs_inject(float* R, const float* Dm, const int32_
                                          const float* shared, const float* sg, const float* inj, int64_t inj_ld,
                                          const float* w_norm_next, const uint16_t* w_inj_next, float eps, float* rs,
                                          uint16_t* xn16, float* inj_next_out, int64_t T, void* stream,
-                                         uint16_t* xn16_lo = nullptr, int64_t ldx = 0, bool f16img = false);
+                                         uint16_t* xn16_lo = nullptr, int64_t ldx = 0, bool f16img = false,
+                                         const Mx8Out* q8 = nullptr);
 /// S23 (STRATA_CVEC_FUSE=1): gr_write, then the control vector (v_l = layer l's direction row, *s_l its scale,
 /// *on the request flag, mode 0 project / 1 add; cvec_kernel's arithmetic), then gr_norm_rs with the next half's
 /// norm - one pass over R, the same bits as the three kernels.

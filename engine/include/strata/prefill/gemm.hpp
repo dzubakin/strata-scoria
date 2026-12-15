@@ -66,6 +66,13 @@ public:
     void set_f16_io(bool on) { f16_io_ = on; }
     /// Disable MXFP8 weight-pointer caching for the next bf16() call when W points to a reused scratch buffer.
     void set_bf16_nocache(bool nocache) { mxfp8_nocache_ = nocache; }
+    /// STRATA_PF_HC_QFUSE: the MXFP8 operand buffers of the next bf16() call over X (T rows, K columns, N outputs).
+    /// The caller writes the first *rows rows itself and leaves them out of X. That call skips its quantize; it ends
+    /// the process when its route cannot take them. False: no MXFP8 route for this shape, write X as before.
+    bool mxfp8_prequant(const uint16_t* X, int64_t T, int64_t N, int64_t K, uint8_t** fp8, uint8_t** sf, int64_t* rows,
+                        int* kb_pad);
+    /// The writer did not fill the mxfp8_prequant buffers: the next bf16() quantizes X as before.
+    void mxfp8_prequant_drop();
 
     /// Caller-owned buffers only: the scratch and workspace moved (the prompt path laid its buffers out again).
     void rebind(uint16_t* scratch, int64_t scratch_elems, void* workspace, size_t ws_bytes);
@@ -114,6 +121,7 @@ private:
     static std::atomic<bool>& w16_auto_default_() { static std::atomic<bool> v{false}; return v; }
     void* hipblaslt_state_ = nullptr;
     void* rocblas_state_ = nullptr;   // HIP: the rocBLAS solution table of f16_inplace (STRATA_ROCBLAS_TUNING)
+    const uint16_t* prequant_x_ = nullptr;   // mxfp8_prequant: the next bf16() must take this X on the MXFP8 route
     void* mxfp8_state_ = nullptr;     // CUDA 12.8+ sm_120+: cuBLASLt MXFP8 (VEC32_UE8M0) dense prefill state
     size_t ws_bytes_ = 0;
     bool f16_io_ = false;
