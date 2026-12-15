@@ -4874,7 +4874,6 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
             if (hand_in_ != nullptr || LB != 0) r16_off = "a layer split's later stage";
             else if (gr_unfused()) r16_off = "STRATA_GR_UNFUSED";
             else if (m.xn16_lo || m.mixed_bf_lo || m.lo16_lo) r16_off = "the BF16x2 prompt path";
-            else if (hc_upmix()) r16_off = "STRATA_HC_UPMIX";
             else if (pf_fuse_combine_write_on()) r16_off = "STRATA_PF_FUSE_COMBINE_WRITE";
             else if (pf_fuse_inject_mode() != 0) r16_off = "STRATA_PF_FUSE_INJECT";
             else if (strata::kernels::cvec().loaded()) r16_off = "a control vector";
@@ -5648,7 +5647,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                 if (wu->q8_scale == nullptr && hc_upmix() && T >= std::max(pf_switch_min_t(), hc_upmix_min_t()) && !gr_unfused() && !m.lo16_lo && !m.mixed_bf_lo &&
                     wu->kind == core::WeightKind::Bf16InF32 && wu->data && wu->ne0 == LR && wu->ne1 == D) {
                     static int checks = [] { const char* e = std::getenv("STRATA_HC_UPMIX_CHECK"); return e ? std::atoi(e) : 0; }();
-                    if (checks > 0) {   // the default pair first, kept for the comparison
+                    if (r16_now) {
+                        upmixed = gr_upmix16(m.lo16, (const uint16_t*) wu->data, (const uint16_t*) m.R, m.grs,
+                                             (const float*) wn->data, mixed_out, m.mixed_bf, m.mixed_h, T, m.cs);
+                    } else if (checks > 0) {   // the default pair first, kept for the comparison
                         --checks;
                         if (!bf16_proj(m.gemm, wu, m.lo16, m.gated, T, su, err)) return false;
                         gr_mix_r(m.R, m.grs, (const float*) wn->data, m.gated, m.mixed, m.mixed_bf, T, m.cs, m.mixed_h);
