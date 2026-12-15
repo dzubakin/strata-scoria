@@ -190,6 +190,103 @@ __global__ void __launch_bounds__(256) dequant_q6_k_to_mxfp8_kernel(const uint8_
     if (lane == 0) out_sf[sf_swizzle_off(r, kb, kb_pad)] = ue8m0;
 }
 
+// quant_16_to_mxfp8_kernel with four threads per 32-element block: one 16-byte load and one 8-byte store a thread.
+// The same amax and the same per-element product, so the same bytes. Needs a 16-byte aligned source.
+template <bool IS_BF16>
+__global__ void __launch_bounds__(256) quant_16_to_mxfp8_v8_kernel(const uint16_t* __restrict__ in, int rows,
+                                                                   int rows_pad, int K, int nb, int kb_pad,
+                                                                   uint8_t* __restrict__ out_fp8,
+                                                                   uint8_t* __restrict__ out_sf) {
+    const int64_t w = ((int64_t) blockIdx.x * 256 + threadIdx.x) >> 2;
+    const int sub = threadIdx.x & 3;
+    const unsigned gmask = 0xFu << (threadIdx.x & 28);   // the block's four lanes leave or stay together
+    const int64_t total_blocks = (int64_t) rows_pad * kb_pad;
+    if (w >= total_blocks) return;
+    const int r = (int) (w / kb_pad);
+    const int kb = (int) (w - (int64_t) r * kb_pad);
+
+    if (r >= rows || kb >= nb) {
+        if (sub == 0) out_sf[sf_swizzle_off(r, kb, kb_pad)] = 0x7Fu;
+        return;
+    }
+
+    const size_t idx = (size_t) r * (size_t) K + (size_t) kb * 32u + (size_t) sub * 8u;
+    const uint4 raw = __ldg(reinterpret_cast<const uint4*>(in + idx));
+    const uint32_t wd[4] = {raw.x, raw.y, raw.z, raw.w};
+    float v[8];
+    float amax = 0.0f;
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const uint16_t h = (uint16_t) (wd[i >> 1] >> (16 * (i & 1)));
+        v[i] = IS_BF16 ? __uint_as_float((uint32_t) h << 16) : __half2float(__ushort_as_half(h));
+        amax = fmaxf(amax, fabsf(v[i]));
+    }
+    amax = fmaxf(amax, __shfl_xor_sync(gmask, amax, 1));
+    amax = fmaxf(amax, __shfl_xor_sync(gmask, amax, 2));
+
+    uint8_t ue8m0 = 1u;
+    float inv = 0.0f;
+    amax_to_ue8m0(amax, ue8m0, inv);
+
+    uint32_t pk[2] = {0u, 0u};
+#pragma unroll
+    for (int i = 0; i < 8; ++i) {
+        const __nv_fp8_e4m3 q(v[i] * inv);
+        pk[i >> 2] |= (uint32_t) q.__x << (8 * (i & 3));
+    }
+    *reinterpret_cast<uint2*>(out_fp8 + idx) = make_uint2(pk[0], pk[1]);
+    if (sub == 0) out_sf[sf_swizzle_off(r, kb, kb_pad)] = ue8m0;
+}
+
+// Direct Q5_K (176B per 256 weights: d dmin scales[12] qh[32] qs[128]) -> MXFP8. Each weight is rounded to FP16 first,
+// as dequant_f16 writes it: the bytes equal the dequant_f16 + quant_16 route without its FP16 buffer.
+__global__ void __launch_bounds__(256) dequant_q5_k_to_mxfp8_kernel(const uint8_t* __restrict__ w, int rows, int rows_pad,
+                                                                    int K, int nb, int kb_pad,
+                                                                    uint8_t* __restrict__ out_fp8,
+                                                                    uint8_t* __restrict__ out_sf) {
+    const int64_t wi = (int64_t) blockIdx.x * 8 + (threadIdx.x >> 5);
+    const int lane = threadIdx.x & 31;
+    const int64_t total_blocks = (int64_t) rows_pad * kb_pad;
+    if (wi >= total_blocks) return;
+    const int r = (int) (wi / kb_pad);
+    const int kb = (int) (wi - (int64_t) r * kb_pad);
+
+    if (r >= rows || kb >= nb) {
+        if (lane == 0) out_sf[sf_swizzle_off(r, kb, kb_pad)] = 0x7Fu;
+        return;
+    }
+
+    const int gi = kb & 7, j64 = gi >> 1, hi = gi & 1;
+    const uint8_t* b = w + ((size_t) r * (size_t) (nb >> 3) + (size_t) (kb >> 3)) * 176u;
+    const float d = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(b))));
+    const float dmin = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(b + 2))));
+    const uint8_t* q = b + 4;
+    int sc, m;
+    if (gi < 4) {
+        sc = __ldg(q + gi) & 63;
+        m = __ldg(q + gi + 4) & 63;
+    } else {
+        sc = (__ldg(q + gi + 4) & 0xF) | ((__ldg(q + gi - 4) >> 6) << 4);
+        m = (__ldg(q + gi + 4) >> 4) | ((__ldg(q + gi) >> 6) << 4);
+    }
+    const float d1 = d * (float) sc, m1 = dmin * (float) m;
+    const uint8_t ql = __ldg(b + 48 + 32 * j64 + lane);
+    const uint8_t qh = __ldg(b + 16 + lane);
+    const int nib = hi ? (ql >> 4) : (ql & 0xF);
+    const float v = __half2float(__float2half_rn(d1 * (float) (nib + ((qh >> (2 * j64 + hi)) & 1 ? 16 : 0)) - m1));
+
+    float amax = fabsf(v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) amax = fmaxf(amax, __shfl_xor_sync(0xffffffffu, amax, o));
+    uint8_t ue8m0 = 1u;
+    float inv = 0.0f;
+    amax_to_ue8m0(amax, ue8m0, inv);
+
+    const __nv_fp8_e4m3 fp8(v * inv);
+    out_fp8[(size_t) r * (size_t) K + (size_t) kb * 32u + (size_t) lane] = fp8.__x;
+    if (lane == 0) out_sf[sf_swizzle_off(r, kb, kb_pad)] = ue8m0;
+}
+
 struct ShapeKey {
     int m, n, k, ldc;
     bool operator==(const ShapeKey& o) const { return m == o.m && n == o.n && k == o.k && ldc == o.ldc; }
@@ -235,6 +332,15 @@ struct State {
     uint8_t* w_sf = nullptr;
     size_t w_sf_cap = 0;
 
+    // The tail of a T that is no multiple of 16: its rows quantized and multiplied as one 16-row block.
+    uint8_t* xt_fp8 = nullptr;
+    size_t xt_fp8_cap = 0;
+    uint8_t* xt_sf = nullptr;
+    size_t xt_sf_cap = 0;
+    uint8_t* yt = nullptr;
+    size_t yt_cap = 0;
+    bool tail_done = false;   // run_16 also wrote the rows past T & ~15
+
     // Single pre-allocated slab for cached W_fp8 + SW -> ZERO cudaMalloc/cudaMemGetInfo calls during prefill!
     uint8_t* slab = nullptr;
     size_t slab_cap = 0;
@@ -252,6 +358,9 @@ struct State {
         if (x_sf) cudaFree(x_sf);
         if (w_fp8) cudaFree(w_fp8);
         if (w_sf) cudaFree(w_sf);
+        if (xt_fp8) cudaFree(xt_fp8);
+        if (xt_sf) cudaFree(xt_sf);
+        if (yt) cudaFree(yt);
         if (own_ws && ws) cudaFree(ws);
         if (lt) cublasLtDestroy(lt);
     }
@@ -323,6 +432,17 @@ struct State {
         const int kb_pad = (nb + 3) & ~3;
         const int rows_pad = (rows + 127) & ~127;
         const int64_t total_blocks = (int64_t) rows_pad * kb_pad;
+        if (((uintptr_t) src & 15u) == 0 && ((uintptr_t) dst_fp8 & 7u) == 0) {
+            const unsigned grid4 = (unsigned) ((total_blocks + 63) / 64);
+            if (is_bf16) {
+                quant_16_to_mxfp8_v8_kernel<true><<<grid4, 256, 0, s>>>(src, rows, rows_pad, K, nb, kb_pad, dst_fp8,
+                                                                        dst_sf);
+            } else {
+                quant_16_to_mxfp8_v8_kernel<false><<<grid4, 256, 0, s>>>(src, rows, rows_pad, K, nb, kb_pad, dst_fp8,
+                                                                         dst_sf);
+            }
+            return cudaGetLastError() == cudaSuccess;
+        }
         const unsigned grid = (unsigned) ((total_blocks + 7) / 8);
         if (is_bf16) {
             quant_16_to_mxfp8_kernel<true><<<grid, 256, 0, s>>>(src, rows, rows_pad, K, nb, kb_pad, dst_fp8, dst_sf);
@@ -334,8 +454,8 @@ struct State {
 
     bool direct_dequant_to_mxfp8(int ggml_type, const void* w_blocks, int rows, int K, uint8_t* dst_fp8,
                                  uint8_t* dst_sf, cudaStream_t s) {
-        if (ggml_type != 8 && ggml_type != 14) return false;
-        if (ggml_type == 14 && (K & 255) != 0) return false;
+        if (ggml_type != 8 && ggml_type != 13 && ggml_type != 14) return false;
+        if (ggml_type != 8 && (K & 255) != 0) return false;
         const int nb = K >> 5;
         const int kb_pad = (nb + 3) & ~3;
         const int rows_pad = (rows + 127) & ~127;
@@ -343,6 +463,9 @@ struct State {
         const unsigned grid = (unsigned) ((total_blocks + 7) / 8);
         if (ggml_type == 8) {
             dequant_q8_0_to_mxfp8_kernel<<<grid, 256, 0, s>>>(static_cast<const uint8_t*>(w_blocks), rows, rows_pad, K,
+                                                              nb, kb_pad, dst_fp8, dst_sf);
+        } else if (ggml_type == 13) {
+            dequant_q5_k_to_mxfp8_kernel<<<grid, 256, 0, s>>>(static_cast<const uint8_t*>(w_blocks), rows, rows_pad, K,
                                                               nb, kb_pad, dst_fp8, dst_sf);
         } else {
             dequant_q6_k_to_mxfp8_kernel<<<grid, 256, 0, s>>>(static_cast<const uint8_t*>(w_blocks), rows, rows_pad, K,
@@ -438,6 +561,27 @@ struct State {
         return ok;
     }
 
+    // The last T % 16 rows into a 16-row block of its own: the caller's FP16 GEMM of them would dequantize the whole
+    // weight again. Only the n real rows go back to Y; false leaves them to the caller.
+    bool run_tail(const uint16_t* Xt, bool x_is_bf16, const uint8_t* wfp8, const uint8_t* wsf, float* Yt, int n,
+                  int N, int K, int ldc, float beta, cudaStream_t s) {
+        if (n <= 0) return true;
+        const int kb_pad = ((K >> 5) + 3) & ~3;
+        if (!grow_buf(xt_fp8, xt_fp8_cap, (size_t) 16 * (size_t) K) ||
+            !grow_buf(xt_sf, xt_sf_cap, (size_t) 128 * (size_t) kb_pad) ||
+            !grow_buf(yt, yt_cap, (size_t) 16 * (size_t) N * sizeof(float))) {
+            return false;
+        }
+        float* y16 = reinterpret_cast<float*>(yt);
+        const size_t row = (size_t) N * sizeof(float), pitch = (size_t) ldc * sizeof(float);
+        if (cudaMemsetAsync(xt_fp8, 0, (size_t) 16 * (size_t) K, s) != cudaSuccess) return false;
+        if (beta != 0.0f && cudaMemcpy2DAsync(y16, row, Yt, pitch, row, n, cudaMemcpyDeviceToDevice, s) != cudaSuccess)
+            return false;
+        if (!quantize_16(Xt, x_is_bf16, n, K, xt_fp8, xt_sf, s)) return false;
+        if (!matmul_fp8(wfp8, wsf, xt_fp8, xt_sf, y16, N, 16, K, N, beta, s)) return false;
+        return cudaMemcpy2DAsync(Yt, pitch, y16, row, row, n, cudaMemcpyDeviceToDevice, s) == cudaSuccess;
+    }
+
     bool run_16(const uint16_t* X, bool x_is_bf16, const void* w_key, int w_type, const uint16_t* w16_ready,
                 bool w_is_bf16, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy, float beta, cudaStream_t s,
                 bool (*dequant_fn)(void*, uint16_t*), void* dequant_ctx, uint16_t* dequant_buf) {
@@ -452,6 +596,7 @@ struct State {
             const char* v = std::getenv("STRATA_PF_MXFP8_MIN_T");
             return (v != nullptr && v[0] != '\0') ? (int64_t) std::atoll(v) : (int64_t) 4096;
         }();
+        tail_done = false;
         uint8_t* p_wfp8 = nullptr;
         uint8_t* p_wsf = nullptr;
         const bool hit = find_cached(w_key, w_type, N, K, p_wfp8, p_wsf);
@@ -496,6 +641,8 @@ struct State {
         if (!matmul_fp8(p_wfp8, p_wsf, x_fp8, x_sf, Y, (int) N, (int) T_al, (int) K, ldc, beta, s)) {
             return false;
         }
+        tail_done = run_tail(X + T_al * K, x_is_bf16, p_wfp8, p_wsf, Y + T_al * ldc, (int) (T - T_al), (int) N,
+                             (int) K, ldc, beta, s);
         if (!logged) {
             logged = true;
             std::fprintf(stderr, "strata prefill: Blackwell cuBLASLt MXFP8 (VEC32_UE8M0) dense GEMM active "
