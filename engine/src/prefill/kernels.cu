@@ -3288,7 +3288,7 @@ __global__ void __launch_bounds__(512) gr_upmix_kernel(const uint16_t* __restric
 constexpr int UC_BM = 128, UC_BD = 32;   // tokens, columns a stream
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800   // cp.async, bf16 mma: the kernel is empty before sm_80
 constexpr int UC_KC = 32, UC_LD = UC_KC + 8;   // k a slice, a staged row
-__device__ __forceinline__ void uc_pf_l2(const float* p) { asm volatile("prefetch.global.L2 [%0];" ::"l"(p)); }
+__device__ __forceinline__ void uc_pf_l2(const void* p) { asm volatile("prefetch.global.L2 [%0];" ::"l"(p)); }
 __device__ __forceinline__ void uc_cp16(void* s, const void* g) {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"((unsigned) __cvta_generic_to_shared(s)), "l"(g));
 }
@@ -3304,9 +3304,10 @@ __device__ __forceinline__ void uc_mma(float (&d)[4], const unsigned (&a)[4], un
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 #endif
+template <typename TR>
 __global__ void __launch_bounds__(256, 2) gr_upmix_cuda_kernel(const uint16_t* __restrict__ lo16,
                                                               const uint16_t* __restrict__ wu,
-                                                              const float* __restrict__ R, const float* __restrict__ rs,
+                                                              const TR* __restrict__ R, const float* __restrict__ rs,
                                                               const float* __restrict__ w, float* __restrict__ mixed,
                                                               uint16_t* __restrict__ mixed16,
                                                               uint16_t* __restrict__ mixed_h,
@@ -3354,12 +3355,28 @@ __global__ void __launch_bounds__(256, 2) gr_upmix_cuda_kernel(const uint16_t* _
         asm volatile("cp.async.commit_group;\n" ::);
     };
     auto stage_R = [&](int c, int buf) {
+        if constexpr (sizeof(TR) == 4) {
 #pragma unroll
-        for (int k = 0; k < 4; ++k) {
-            const int i = tid + k * 256;
-            const int r = i >> 3, q = i & 7;
-            const int64_t t = t0 + r < T ? t0 + r : T - 1;
-            uc_cp16(&sm.ep[buf].sR[r][(q ^ (r & 7)) << 2], R + t * D + c * N + d0 + (q << 2));
+            for (int k = 0; k < 4; ++k) {
+                const int i = tid + k * 256;
+                const int r = i >> 3, q = i & 7;
+                const int64_t t = t0 + r < T ? t0 + r : T - 1;
+                uc_cp16(&sm.ep[buf].sR[r][(q ^ (r & 7)) << 2], R + t * D + c * N + d0 + (q << 2));
+            }
+        } else {   // STRATA_PF_R16: 8 BF16 values a load, widened into the same swizzled float4 slots
+#pragma unroll
+            for (int k = 0; k < 2; ++k) {
+                const int i = tid + k * 256;
+                const int r = i >> 2, j = i & 3;
+                const int64_t t = t0 + r < T ? t0 + r : T - 1;
+                const uint4 v = *reinterpret_cast<const uint4*>(R + t * D + c * N + d0 + (j << 3));
+                const float4 a = make_float4(__uint_as_float(v.x << 16), __uint_as_float(v.x & 0xffff0000u),
+                                             __uint_as_float(v.y << 16), __uint_as_float(v.y & 0xffff0000u));
+                const float4 b = make_float4(__uint_as_float(v.z << 16), __uint_as_float(v.z & 0xffff0000u),
+                                             __uint_as_float(v.w << 16), __uint_as_float(v.w & 0xffff0000u));
+                *reinterpret_cast<float4*>(&sm.ep[buf].sR[r][((2 * j) ^ (r & 7)) << 2]) = a;
+                *reinterpret_cast<float4*>(&sm.ep[buf].sR[r][((2 * j + 1) ^ (r & 7)) << 2]) = b;
+            }
         }
     };
     auto stage_rs_w = [&](int buf) {
@@ -3631,6 +3648,44 @@ void gr_mix_r(const float* R, const float* rs, const float* w_norm, const float*
                                                                           mixed_h, mixed16_lo);
     check("gr_mix_r");
 }
+#if !defined(__HIPCC__)
+template <typename TR>
+static bool gr_upmix_cuda(const uint16_t* lo16, const uint16_t* w_up, const TR* R, const float* rs, const float* w_norm,
+                          float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream) {
+    if (T <= 0 || (((uintptr_t) lo16 | (uintptr_t) w_up | (uintptr_t) R | (uintptr_t) rs | (uintptr_t) w_norm | (uintptr_t) mixed | (uintptr_t) mixed16 | (uintptr_t) mixed_h) & 15u) != 0) return false;
+    static strata::core::PerDeviceFlag<> ok_dev;
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) { cudaGetLastError(); return false; }
+    const bool ok = ok_dev.get(dev, [](int d) {
+        int major = 0;
+        cudaFuncAttributes fa{};
+        const bool good = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, d) == cudaSuccess &&
+                          strata::cc_major_of(major) >= 8 &&
+                          cudaFuncGetAttributes(&fa, gr_upmix_cuda_kernel<TR>) == cudaSuccess &&
+                          fa.binaryVersion >= 80;
+        if (good) {
+            cudaFuncSetAttribute(gr_upmix_cuda_kernel<TR>,
+                                 cudaFuncAttributePreferredSharedMemoryCarveout,
+                                 cudaSharedmemCarveoutMaxShared);
+        }
+        cudaGetLastError();
+        return good;
+    });
+    if (!ok) return false;
+    gr_upmix_cuda_kernel<TR><<<dim3(N / UC_BD, (unsigned) ((T + UC_BM - 1) / UC_BM)), 256, 0, (cudaStream_t) stream>>>(
+        lo16, w_up, R, rs, w_norm, mixed, mixed16, mixed_h, T);
+    check(sizeof(TR) == 4 ? "gr_upmix" : "gr_upmix16");
+    return true;
+}
+#endif
+bool gr_upmix16(const uint16_t* lo16, const uint16_t* w_up, const uint16_t* R, const float* rs, const float* w_norm,
+                float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream) {
+#if defined(__HIPCC__)
+    return false;
+#else
+    return gr_upmix_cuda(lo16, w_up, R, rs, w_norm, mixed, mixed16, mixed_h, T, stream);
+#endif
+}
 bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const float* rs, const float* w_norm,
               float* mixed, uint16_t* mixed16, uint16_t* mixed_h, int64_t T, void* stream) {
 #if defined(__HIPCC__)
@@ -3648,30 +3703,7 @@ bool gr_upmix(const uint16_t* lo16, const uint16_t* w_up, const float* R, const 
     check("gr_upmix");
     return true;
 #else
-    if (T <= 0 || (((uintptr_t) lo16 | (uintptr_t) w_up | (uintptr_t) R | (uintptr_t) rs | (uintptr_t) w_norm | (uintptr_t) mixed | (uintptr_t) mixed16 | (uintptr_t) mixed_h) & 15u) != 0) return false;
-    static strata::core::PerDeviceFlag<> ok_dev;
-    int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess) { cudaGetLastError(); return false; }
-    const bool ok = ok_dev.get(dev, [](int d) {
-        int major = 0;
-        cudaFuncAttributes fa{};
-        const bool good = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, d) == cudaSuccess &&
-                          strata::cc_major_of(major) >= 8 &&
-                          cudaFuncGetAttributes(&fa, gr_upmix_cuda_kernel) == cudaSuccess &&
-                          fa.binaryVersion >= 80;
-        if (good) {
-            cudaFuncSetAttribute(gr_upmix_cuda_kernel,
-                                 cudaFuncAttributePreferredSharedMemoryCarveout,
-                                 cudaSharedmemCarveoutMaxShared);
-        }
-        cudaGetLastError();
-        return good;
-    });
-    if (!ok) return false;
-    gr_upmix_cuda_kernel<<<dim3(N / UC_BD, (unsigned) ((T + UC_BM - 1) / UC_BM)), 256, 0, (cudaStream_t) stream>>>(
-        lo16, w_up, R, rs, w_norm, mixed, mixed16, mixed_h, T);
-    check("gr_upmix");
-    return true;
+    return gr_upmix_cuda(lo16, w_up, R, rs, w_norm, mixed, mixed16, mixed_h, T, stream);
 #endif
 }
 bool pf_fuse_combine_write_on() {
