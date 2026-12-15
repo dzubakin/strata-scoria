@@ -808,6 +808,10 @@ int g_ring_override = 0;   // #340: set by a layer split (Prefill::set_ring_over
 // on one chunk the smaller ring only slowed it (RTX 5070, 4K prompts: Coder -15%, IQ3_S -5%, IQ3_XXS -2%).
 int g_ring_budget = 0;
 int64_t g_ring_small_max = 0;
+// Prefill::set_stage_cells: the KV staging pool of a streamed session holds the pages of the first `cells` positions
+// only (the request's prompt end), not every page of --max-context; 0 = every page.  Read by take_stage, so the count
+// (bytes_needed) and the carve (init, relayout) size the pool alike.
+int64_t g_stage_cells = 0;
 // #136: the fused experts (STRATA_PF_FUSED=1) launch on a batch of a layer's streamed experts at once, so the ring
 // should hold a whole layer's (~460 of 512 on Q2_0): with 384 slots a layer's last batch waits for slots its own
 // first batch frees.  Measured on the 5070, Q2_0, the 4K / 32K code-agent prompts (one run each): fused at 384 slots
@@ -1784,6 +1788,7 @@ struct Prefill::Impl {
     // only write stream_all_min() - 1 of its rows into them; fused_layout() keeps the two in step (#583, #954)
     bool fused_bufs = false;
     int64_t tail_req = -1;   // the MMQ tail (tokens) the fused layout was carved for: -1 = stream_all_min() - 1 (start-up, the way back); relayout's `tail`
+    int64_t stage_cap = std::numeric_limits<int64_t>::max();   // the positions the KV staging pool holds (take_stage); max: no pool
     std::unique_ptr<Stager> stager;         // the unpinned experts' host copies (step 4)
     std::unique_ptr<PrefillWarmer> warmer;   // STRATA_PREFILL_WARM=1: the per-layer walk's page warming
     std::vector<std::vector<int64_t>> warm_prev;   // per layer: the file-tier experts of the previous chunk
@@ -1867,15 +1872,21 @@ namespace {
 // streamed run lends the prompt path exactly the slots a resident one does (a lent expert runs on the CPU, which
 // rounds differently: without this an A/B compares two expert placements as well as two KV placements)
 bool stage_own() { static const bool v = std::getenv("STRATA_KV_STAGE_OWN") != nullptr; return v; }
+// The pool is indexed by the logical page (kv_append's row_id, kv_stage_from_host's identity table), so the pages of
+// the first g_stage_cells positions are a prefix of it; `cap` gets the positions it holds (max: no pool).
 void take_stage(Alloc& o_borrowed, const core::SessionState& ss, const strata::kernels::QsaShapes& s,
-                strata::kernels::KvHostPools& st, bool& ok) {
+                strata::kernels::KvHostPools& st, bool& ok, int64_t* cap = nullptr) {
     const core::QsaState& q0 = ss.qsa_states[ss.qsa_primary()];
+    if (cap) *cap = std::numeric_limits<int64_t>::max();
     if (q0.kv_mode != 1) return;
+    const int64_t ps = (int64_t) s.page_size;
+    const int64_t pages = g_stage_cells > 0 ? std::min<int64_t>(q0.n_pages, (g_stage_cells + ps - 1) / ps) : q0.n_pages;
+    if (cap) *cap = pages * ps;
     if (stage_own() && o_borrowed.count_only) return;
     Alloc own;
     own.owned = o_borrowed.owned;
     Alloc& o = stage_own() ? own : o_borrowed;
-    const size_t rows = (size_t) q0.n_pages * s.n_head_kv * s.page_size;
+    const size_t rows = (size_t) pages * s.n_head_kv * s.page_size;
     if (q0.kv_hybrid) {   // K8V4: the three runs of kKvHybrid; pools_of() then reads as the hybrid pools (mode 3)
         st.k_q = o.take<int8_t>(rows * s.head_dim, ok);
         st.k_scale = o.take<uint16_t>(rows * (s.head_dim / 64), ok);
@@ -3159,7 +3170,7 @@ bool Prefill::carve(size_t T, void* alloc) {
     }
     m.ple_emb = o.take<float>(T * N, ok);
     m.ple_norm = o.take<float>((size_t) strata::kernels::NG_HC_DIM, ok);
-    take_stage(o, ss, s, m.stage, ok);
+    take_stage(o, ss, s, m.stage, ok, &m.stage_cap);
     m.T = (int64_t) T;
     m.group_cap = pf_group_scratch() && !m.fused_bufs ? group_cap_rows(T, m.g->n_expert) : 0;
     if (m.group_cap > 0 || hcr) {   // activation evidence: once per layout (a chunk size), what the switches took
@@ -3212,6 +3223,7 @@ bool Prefill::relayout(int64_t chunk, void* borrow, uint64_t borrow_bytes, std::
 
 int64_t Prefill::chunk() const { return impl_->T; }
 int64_t Prefill::layout_tail() const { return impl_->tail_req; }
+int64_t Prefill::stage_cap() const { return impl_->stage_cap; }
 int64_t Prefill::tail_room() const {
     const Impl& m = *impl_;
     if (!m.fused_bufs) return std::numeric_limits<int64_t>::max();   // MMQ-sized buffers: any chunk the layout has
@@ -3805,6 +3817,7 @@ bool Prefill::set_peer(core::PeerExperts* peer, int64_t cap_rows, std::string& e
 
 void Prefill::set_pinned_share(double share) { g_pinned_share = share; }
 void Prefill::set_ring_override(int slots) { g_ring_override = slots > 0 ? slots : 0; }
+void Prefill::set_stage_cells(int64_t cells) { g_stage_cells = cells > 0 ? cells : 0; }
 void Prefill::set_ring_budget(int slots, int64_t small_max) {
     g_ring_budget = slots > 0 ? slots : 0;
     g_ring_small_max = small_max > 0 ? small_max : 0;
@@ -5782,6 +5795,11 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // KV streaming: this layer's cells [0, p0) come in from the host copy to the staging pool, and the
                     // chunk's cells go to the host copy, the staging pool, and the VRAM slots of resident blocks
                     const bool staged = st.kv_mode == 1;
+                    if (staged && p0 + T > m.stage_cap) {
+                        err = "prefill: the KV staging pool holds " + std::to_string(m.stage_cap) + " positions, the chunk ends at " +
+                              std::to_string(p0 + T) + " (Prefill::set_stage_cells: lay the buffers out for the prompt end first)";
+                        return false;
+                    }
                     if (staged) {
                         pt.mark(kPfKvStage, cs);
                         if (kv_pending == qsa_index) {
@@ -10264,6 +10282,11 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                             rope(m.Kc, T, 2, 256, 512, p0, strata::kernels::rope_scaling(), cs);
                         }
                         const bool staged = st.kv_mode == 1;
+                        if (staged && p0 + T > m.stage_cap) {
+                            err = "prefill: the KV staging pool holds " + std::to_string(m.stage_cap) + " positions, the chunk ends at " +
+                                  std::to_string(p0 + T) + " (Prefill::set_stage_cells: lay the buffers out for the prompt end first)";
+                            return false;
+                        }
                         if (staged) {
                             pt.mark(kPfKvStage, cs);
                             strata::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
