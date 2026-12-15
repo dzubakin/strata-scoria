@@ -205,8 +205,9 @@ public:
     /// while a single-token `issue` is pending.  The mapped mode gathers row by row.
     bool gather_batch(const uint32_t* rows, size_t n_tokens, float* out, std::string& err);
     /// STRATA_PLE_COMPACT: the same rows as their raw IQ4_NL bytes (n_tokens x 16 rows of PLE_ROW_BYTES; a row past the
-    /// table: scale 0 and code 8 everywhere, which decode to the +0.0f gather_batch writes) for ple_iq4nl_dequant on the device.  False (nothing
-    /// written) unless the table is in memory (--ple-io ram / mmap) and IQ4_NL.
+    /// table: scale 0 and code 8 everywhere, which decode to the +0.0f gather_batch writes) for ple_iq4nl_dequant on the device.  Direct mode
+    /// reads them as one reader request; a row past the table is all-zero bytes there (-0.0f, as that mode's gather_batch);
+    /// STRATA_PLE_RAW_DIRECT=0 turns that mode off.  False (nothing usable written) unless the table is IQ4_NL.
     bool gather_raw_iq4nl(const uint32_t* rows, size_t n_tokens, uint8_t* out) const;
 
     /// Fault injection (Direct mode): every row read completes no earlier than `us` after issue.
