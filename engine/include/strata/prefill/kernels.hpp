@@ -85,6 +85,19 @@ void gr_mix(const float* xn, const float* gated, float* mixed, uint16_t* mixed16
 void gr_write(float* R, const float* bo, const float* inj, int64_t inj_ld, int64_t T, void* stream);
 /// R[t, c, :] = e[t, :] for all four streams (the embedding broadcast).
 void gr_broadcast(const float* e, float* R, int64_t T, void* stream);
+/// STRATA_PF_R16: R's rows in BF16 inside a chunk (the first half of its FP32 allocation). These are gr_norm_rs,
+/// gr_mix_r, gr_write_norm_rs (the per-row kernel) and gr_write on that form; a write rounds R once to BF16.
+void gr_norm_rs16(const uint16_t* R, const float* w_norm, float eps, float* rs, uint16_t* xn16, int64_t T, void* stream,
+                  int64_t ldx = 0, bool f16img = false);
+void gr_mix_r16(const uint16_t* R, const float* rs, const float* w_norm, const float* gated, float* mixed,
+                uint16_t* mixed16, int64_t T, void* stream, uint16_t* mixed_h = nullptr);
+void gr_write_norm_rs16(uint16_t* R, const float* bo, const float* inj, int64_t inj_ld, const float* w_norm_next,
+                        float eps, float* rs, uint16_t* xn16, int64_t T, void* stream, int64_t ldx = 0,
+                        bool f16img = false);
+void gr_write16(uint16_t* R, const float* bo, const float* inj, int64_t inj_ld, int64_t T, void* stream);
+/// R's n elements FP32 -> BF16 in place (r_narrow) and back (r_widen), in log2(n) ordered launches on the stream.
+void r_narrow(float* R, int64_t n, void* stream);
+void r_widen(float* R, int64_t n, void* stream);
 
 // ---- GDN (state 128, 16 k heads, 48 v heads, 10240 conv channels, 4 taps)
 /// gate[t,h] = softplus(ab[t,h] + dt[h]) * ssm_a[h];  beta[t,h] = sigmoid(ab[t, 48 + h])  (ab: [T, 96])
