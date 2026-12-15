@@ -14314,7 +14314,9 @@ int main(int argc, char** argv) {
             };
             auto scan = [&](const PfPart* only) -> int64_t {
                 if (!o.prefill_auto) {   // an explicit --prefill is the operator's number, and a loan of it only has to fit
-                    for (int64_t c = o.prefill_chunk; c >= 256; c /= 2)
+                    // STRATA_KV_STAGE_PROMPT: 256-token steps, as each request's own step down (lend)
+                    const bool fine = stage_prompt && stages.empty() && !multi_gpu;
+                    for (int64_t c = o.prefill_chunk; c >= 256; c = fine ? c - 256 : c / 2)
                         if (fits(c, false, only)) return c;
                     return 0;
                 }
