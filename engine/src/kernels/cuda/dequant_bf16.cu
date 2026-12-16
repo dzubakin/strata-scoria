@@ -425,6 +425,9 @@ void launch(int type, const void* blocks, int64_t row0, int64_t rows, int64_t co
     // the wide kernels: even block addresses, 16-byte stores at every row (contiguous or a stride of whole stores)
     if (wide_type(type) && (reinterpret_cast<uintptr_t>(blocks) & 1) == 0 && (reinterpret_cast<uintptr_t>(out) & 15) == 0 &&
         ((size_t) ld * sizeof(T)) % 16 == 0 && 4 * total < (1ll << 31) && dequant_wide_on()) {
+        static const bool noted = (std::fprintf(stderr, "strata: the wide dequant kernels engaged (STRATA_DEQUANT_WIDE=%s; first type %d, printed once)\n",
+                                                std::getenv("STRATA_DEQUANT_WIDE") ? std::getenv("STRATA_DEQUANT_WIDE") : "unset, the card default", type), true);
+        (void) noted;
         const unsigned wgrid = (unsigned) ((4 * total + 255) / 256);
 #define STRATA_DQW(TY) dequant_wide_kernel<TY, T><<<wgrid, 256, 0, st>>>(p, row_bytes, row0, (uint32_t) rows, (uint32_t) gpr, ld, out); break
         switch (type) {

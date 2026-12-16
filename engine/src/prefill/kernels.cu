@@ -4069,6 +4069,10 @@ static void gdn_recurrence_impl(int variant, float* state, const float* h, const
     } else
 #endif
     if ((serial && with_out) || T <= 0 || variant == 2) {   // the fused kernel needs z/gamma: only with the output
+        if (serial && with_out) {   // the key is read by presence: STRATA_GDN_REC_HEADS=0 turns it on too
+            static const bool noted = (std::fprintf(stderr, "strata: STRATA_GDN_REC_HEADS engaged: the one-block-per-head GDN recurrence (printed once)\n"), true);
+            (void) noted;
+        }
         gdn_rec_kernel<<<HV, dim3(S, RG), 0, (cudaStream_t) stream>>>(state, h, gate, beta, z, gamma, eps, y, y16, T, ld16);
     } else {
         static const bool pipe = [] { const char* v = std::getenv("STRATA_GDN_PIPELINE"); return v == nullptr || std::atoi(v) != 0; }();

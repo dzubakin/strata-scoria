@@ -5650,7 +5650,12 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
         // decode step; with >= 2 misses give it at least one (the last in routing order).  It only flies if its blob is
         // pinned (the fetch below checks), else it stays a CPU miss exactly as before.  Read once.
         static const bool pcie_min1 = [] { const char* v = std::getenv("STRATA_PCIE_MIN1"); return v && std::atoi(v) != 0; }();
-        if (pcie_min1 && pcie_ok && m < 1 && nmiss >= 2) m = 1;
+        if (pcie_min1 && pcie_ok && m < 1 && nmiss >= 2) {
+            m = 1;
+            static const bool noted = (std::fprintf(stderr, "strata: STRATA_PCIE_MIN1 engaged: a layer with %d CPU misses sends one over PCIe "
+                                                            "(printed once)\n", nmiss), true);
+            (void) noted;
+        }
         // STRATA_PCIE_ROWS (PcieRows) wins over STRATA_ADAPT_FETCH's most-used pick when both are on.
         // STRATA_PCIE_ROWS (PcieRows): the misses with the most rows fly first, and at =1 the cost model sets how many
         // once it has measured this CPU (until then `m`).  `fly` marks them by distinct index; the fetch below still
