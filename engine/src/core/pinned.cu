@@ -1,7 +1,6 @@
 // src/core/pinned.cu - P2.S1: the pinned host arena and the parallel expert load.
 #include "strata/core/pinned.hpp"
 #include "strata/core/halo_q4.hpp"
-#include "strata/core/host_ranges.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/core/pin_budget.hpp"
 #include "strata/core/arch_defaults.hpp"   // arena_skip_thp_request
@@ -843,7 +842,11 @@ void place_arena_numa_slices_win(void* base, uint64_t bytes, std::string& note) 
     const char* env = std::getenv("STRATA_NUMA_ARENA");
     if (env == nullptr || env[0] != '1' || base == nullptr || bytes == 0) return;
     const auto& lay = strata::kernels::cpu::expert_layout();
+#if defined(STRATA_HAVE_Q4S)
+    if (!lay.native || lay.sk || lay.n_layers <= 0 || lay.n_expert <= 0 || lay.fmt.size() != (size_t) lay.n_layers ||
+#else
     if (!lay.native || lay.n_layers <= 0 || lay.n_expert <= 0 || lay.fmt.size() != (size_t) lay.n_layers ||
+#endif
         lay.total > bytes) {
         note += "; STRATA_NUMA_ARENA=1: the pack layout is not one this placement can serve (native expert blobs "
                 "required), the switch was ignored";
@@ -920,7 +923,11 @@ void place_arena_numa_slices(void* base, uint64_t bytes, std::string& note) {
     const char* env = std::getenv("STRATA_NUMA_ARENA");
     if (env == nullptr || env[0] != '1' || base == nullptr || bytes == 0) return;
     const auto& lay = strata::kernels::cpu::expert_layout();
+#if defined(STRATA_HAVE_Q4S)
+    if (!lay.native || lay.sk || lay.n_layers <= 0 || lay.n_expert <= 0 || lay.fmt.size() != (size_t) lay.n_layers ||
+#else
     if (!lay.native || lay.n_layers <= 0 || lay.n_expert <= 0 || lay.fmt.size() != (size_t) lay.n_layers ||
+#endif
         lay.total > bytes)
         return;
     cpu_set_t allowed;
@@ -1727,51 +1734,6 @@ StreamStats stream_bandwidth(const uint8_t* src, uint64_t bytes, uint64_t chunk,
     cudaStreamDestroy(s);
     cudaFree(dst);
     return st;
-}
-
-// ---- host ranges registered in pieces (strata/core/host_ranges.hpp)
-namespace {
-std::mutex g_range_mu;
-std::map<uintptr_t, uintptr_t> g_ranges;   // begin -> end of each noted range
-std::atomic<bool> g_range_any{false};
-// the bytes from `p` to the end of the noted range that holds it; SIZE_MAX when no range holds it
-size_t range_room(uintptr_t p) {
-    auto it = g_ranges.upper_bound(p);
-    if (it == g_ranges.begin()) return SIZE_MAX;
-    --it;
-    return p < it->second ? (size_t) (it->second - p) : SIZE_MAX;
-}
-}  // namespace
-
-void note_registered_range(const void* begin, size_t bytes) {
-    if (bytes == 0) return;
-    std::lock_guard<std::mutex> lk(g_range_mu);
-    g_ranges[(uintptr_t) begin] = (uintptr_t) begin + bytes;
-    g_range_any.store(true, std::memory_order_release);
-}
-
-void forget_registered_range(const void* begin) {
-    std::lock_guard<std::mutex> lk(g_range_mu);
-    g_ranges.erase((uintptr_t) begin);
-}
-
-cudaError_t copy_split_async(void* dst, const void* src, size_t bytes, cudaStream_t stream) {
-    if (!g_range_any.load(std::memory_order_acquire)) return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
-    auto* d = static_cast<uint8_t*>(dst);
-    auto* s = static_cast<const uint8_t*>(src);
-    while (bytes > 0) {
-        size_t n = bytes;
-        {
-            std::lock_guard<std::mutex> lk(g_range_mu);
-            n = std::min({n, range_room((uintptr_t) s), range_room((uintptr_t) d)});
-        }
-        const cudaError_t e = cudaMemcpyAsync(d, s, n, cudaMemcpyDefault, stream);
-        if (e != cudaSuccess) return e;
-        d += n;
-        s += n;
-        bytes -= n;
-    }
-    return cudaSuccess;
 }
 
 }  // namespace strata::core

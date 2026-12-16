@@ -1,5 +1,5 @@
-// tests/cuda/mxfp8_quant_test.cu - the MXFP8 dense prompt path (STRATA_PF_MXFP8): the vector quantize and the direct
-// Q5_K weight kernel give the bytes of the scalar route; a T that is no multiple of 16 gets its tail rows, and no
+// tests/cuda/mxfp8_quant_test.cu - the MXFP8 dense prompt path (STRATA_PF_MXFP8): the direct Q5_K weight kernel
+// gives the bytes of the dequant_f16 + quantize route; a T that is no multiple of 16 gets its tail rows, and no
 // element outside its N x T block of Y changes. Exit 77 off sm_120 / sm_121 or without the cuBLASLt MXFP8 build.
 #include "strata/kernels/dequant_bf16.hpp"
 
@@ -50,61 +50,12 @@ void expect(bool ok, const char* what) {
     if (!ok) ++g_fail;
 }
 
-// 16-bit rows with zero blocks, tiny and large values: the amax and the scale clamp edges.
-std::vector<uint16_t> rows16(std::mt19937& rng, int rows, int K, bool bf16) {
-    std::vector<uint16_t> v((size_t) rows * K);
-    std::normal_distribution<float> nd(0.0f, 1.0f);
-    std::uniform_int_distribution<int> kind(0, 9);
-    for (int r = 0; r < rows; ++r)
-        for (int kb = 0; kb < K / 32; ++kb) {
-            const int k = kind(rng);
-            const float sc = k == 0 ? 0.0f : k == 1 ? 1e-6f : k == 2 ? 3e3f : 1.0f;
-            for (int i = 0; i < 32; ++i) {
-                const float f = nd(rng) * sc;
-                uint16_t h;
-                if (bf16) {
-                    uint32_t u;
-                    std::memcpy(&u, &f, 4);
-                    h = (uint16_t) (u >> 16);
-                } else {
-                    h = __half_as_ushort(__float2half(f));
-                }
-                v[(size_t) r * K + kb * 32 + i] = h;
-            }
-        }
-    return v;
-}
-
 struct Sizes {
     int rows, K, nb, kb_pad, rows_pad;
     Sizes(int r, int k) : rows(r), K(k), nb(k >> 5), kb_pad(((k >> 5) + 3) & ~3), rows_pad((r + 127) & ~127) {}
     size_t sf() const { return (size_t) rows_pad * kb_pad; }
-    unsigned grid() const { return (unsigned) (((int64_t) rows_pad * kb_pad + 7) / 8); }
+    dim3 grid() const { return dim3((unsigned) rows_pad, (unsigned) ((kb_pad + 63) / 64)); }
 };
-
-template <bool BF16>
-void quant_case(std::mt19937& rng) {
-    const Sizes z(300, 2048);
-    const std::vector<uint16_t> x = rows16(rng, z.rows, z.K, BF16);
-    uint16_t* dx = dev(x);
-    uint8_t *f0, *s0, *f1, *s1;
-    const size_t nf = (size_t) z.rows * z.K;
-    ck(cudaMalloc(&f0, nf), "f0");
-    ck(cudaMalloc(&f1, nf), "f1");
-    ck(cudaMalloc(&s0, z.sf()), "s0");
-    ck(cudaMalloc(&s1, z.sf()), "s1");
-    ck(cudaMemset(f1, 0xA5, nf), "memset");
-    ck(cudaMemset(s1, 0xA5, z.sf()), "memset");
-    mx::quant_16_to_mxfp8_kernel<BF16><<<z.grid(), 256>>>(dx, z.rows, z.rows_pad, z.K, z.nb, z.kb_pad, f0, s0);
-    mx::State st;
-    expect(st.quantize_16(dx, BF16, z.rows, z.K, f1, s1, nullptr), "quantize_16 launches");
-    ck(cudaDeviceSynchronize(), "quant");
-    expect(host(f0, nf) == host(f1, nf), BF16 ? "vector quantize: BF16 E4M3 bytes equal the scalar kernel"
-                                              : "vector quantize: FP16 E4M3 bytes equal the scalar kernel");
-    expect(host(s0, z.sf()) == host(s1, z.sf()), BF16 ? "vector quantize: BF16 UE8M0 scales equal, the pad rows too"
-                                                      : "vector quantize: FP16 UE8M0 scales equal, the pad rows too");
-    cudaFree(dx), cudaFree(f0), cudaFree(f1), cudaFree(s0), cudaFree(s1);
-}
 
 std::vector<uint8_t> q5k_blocks(std::mt19937& rng, int rows, int K) {
     std::vector<uint8_t> w((size_t) rows * (K / 256) * 176);
@@ -133,7 +84,8 @@ void q5k_case(std::mt19937& rng) {
     ck(cudaMalloc(&s0, z.sf()), "s0");
     ck(cudaMalloc(&s1, z.sf()), "s1");
     strata::kernels::dequant_f16(13, dw, 0, z.rows, z.K, d16, nullptr);
-    mx::quant_16_to_mxfp8_kernel<false><<<z.grid(), 256>>>(d16, z.rows, z.rows_pad, z.K, z.nb, z.kb_pad, f0, s0);
+    mx::quant_16_to_mxfp8_kernel<false><<<z.grid(), 256>>>(d16, z.rows, z.rows, z.rows_pad, z.K, z.nb, z.kb_pad, f0,
+                                                           s0);
     mx::State st;
     expect(st.direct_dequant_to_mxfp8(13, dw, z.rows, z.K, f1, s1, nullptr), "Q5_K takes the direct MXFP8 kernel");
     ck(cudaDeviceSynchronize(), "q5k");
@@ -179,7 +131,6 @@ void tail_case(std::mt19937& rng, float beta) {
                                                       nullptr, nullptr, nullptr, nullptr);
     ck(cudaDeviceSynchronize(), "run_16");
     expect(ran, "run_16 takes T = 1005");
-    expect(st.tail_done, "run_16 writes the 13 tail rows itself");
     const std::vector<float> out = host(dy, y.size());
     double worst = 0.0;
     bool outside = true;
@@ -221,8 +172,6 @@ int main() {
     setenv("STRATA_PF_MXFP8_MIN_T", "256", 1);
     setenv("STRATA_PF_MXFP8_CACHE_MIB", "0", 1);
     std::mt19937 rng(13617);
-    quant_case<false>(rng);
-    quant_case<true>(rng);
     q5k_case(rng);
     tail_case(rng, 0.0f);
     tail_case(rng, 1.0f);
