@@ -4674,6 +4674,12 @@ int main(int argc, char** argv) {
 #endif
                 share_note += " and the window sizes follow a fixed cost table, not the round times (STRATA_SPEC_FIXED=1)";
             }
+            // the route tail skip zeroes an expert the GPU cache missed, and the cache content follows the run's history (the earlier
+            // answers, the prompt's slot loan): with it two runs of one prompt gave other logits (KL up to 0.9 nats at 90K, RTX 5070 Laptop)
+            if (const int tr = strata::core::tail_skip_rank(); tr > 0) {
+                strata::core::set_tail_skip_rank(0);
+                share_note += " and the route tail skip is off (STRATA_ROUTE_TAIL_SKIP=" + std::to_string(tr) + " is ignored)";
+            }
             std::fprintf(stderr, "strata: deterministic mode ON (--deterministic / STRATA_DETERMINISTIC=1): every missed expert is computed on the GPU "
                                  "(--pcie-frac 1 unless you give one) and %s, so the same prompt and settings give the same answer on every run. "
                                  "Measured on an NVIDIA card with an IQ3_S pack: decode about 3%% slower with the model mostly cached, none with a small expert cache; "
