@@ -582,11 +582,12 @@ struct State {
     bool run_16(const uint16_t* X, bool x_is_bf16, const void* w_key, int w_type, const uint16_t* w16_ready,
                 bool w_is_bf16, float* Y, int64_t T, int64_t N, int64_t K, int64_t ldy, float beta, cudaStream_t s,
                 bool (*dequant_fn)(void*, uint16_t*), void* dequant_ctx, uint16_t* dequant_buf) {
-        // Default N >= 1024 across all geometries: N=256 (hc_down) is slower in MXFP8 and hurts KL.
+        // N >= 1024 by default. The 2048/4/256 geometry keeps 256: its hc down (N 256) and N 512 products stay in MXFP8.
         static const int64_t min_n = [] {
             const char* v = std::getenv("STRATA_PF_MXFP8_MIN_N");
             const int64_t n = v ? std::atoll(v) : 0;
-            return n >= 128 ? n : (int64_t) 1024;
+            constexpr auto g = strata::core::kCompiledGeometry;
+            return n >= 128 ? n : (g.n_embd == 2048 && g.hc == 4 && g.hc_lr == 256 ? (int64_t) 256 : (int64_t) 1024);
         }();
         static const int64_t min_t = [] {
             const char* v = std::getenv("STRATA_PF_MXFP8_MIN_T");
