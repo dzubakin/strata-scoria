@@ -1340,31 +1340,31 @@
    "reads": [
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1118,
+     "line": 1117,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1194,
+     "line": 1193,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1222,
+     "line": 1221,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1328,
+     "line": 1327,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1387,
+     "line": 1386,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -1577,25 +1577,25 @@
    "reads": [
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 618,
+     "line": 617,
      "backend": "hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 621,
+     "line": 620,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 628,
+     "line": 627,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1048,
+     "line": 1047,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -1792,7 +1792,7 @@
    "reads": [
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 537,
+     "line": 536,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -13921,7 +13921,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6009,
+     "line": 6005,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -13940,7 +13940,7 @@
    "since": null,
    "last_commit": "0b3c590c07",
    "last_date": "2026-12-15",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -13988,7 +13988,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5825,
+     "line": 5821,
      "backend": "cuda",
      "fn": "getenv"
     },
@@ -14062,13 +14062,13 @@
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3104,
+     "line": 3100,
      "backend": "hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5872,
+     "line": 5868,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14139,7 +14139,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3108,
+     "line": 3104,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -14252,7 +14252,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5712,
+     "line": 5708,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14329,13 +14329,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5707,
+     "line": 5703,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6006,
+     "line": 6002,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14421,7 +14421,7 @@
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3451,
+     "line": 3447,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -14454,7 +14454,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5999,
+     "line": 5995,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -14488,13 +14488,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5982,
+     "line": 5978,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6049,
+     "line": 6045,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14599,7 +14599,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3575,
+     "line": 3571,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -14633,7 +14633,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5806,
+     "line": 5802,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -14730,7 +14730,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5867,
+     "line": 5863,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14807,7 +14807,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5799,
+     "line": 5795,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -14871,25 +14871,25 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5762,
+     "line": 5758,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5983,
+     "line": 5979,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6007,
+     "line": 6003,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6050,
+     "line": 6046,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -14936,7 +14936,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5836,
+     "line": 5832,
      "backend": "cuda",
      "fn": "getenv"
     }
@@ -15078,13 +15078,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5876,
+     "line": 5872,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6003,
+     "line": 5999,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -15146,12 +15146,6 @@
      "fn": "getenv"
     },
     {
-     "file": "engine/src/prefill/kernels.cu",
-     "line": 2523,
-     "backend": "cuda-hip",
-     "fn": "getenv"
-    },
-    {
      "file": "engine/src/prefill/gdn_rec_parity.cu",
      "line": 614,
      "backend": "cuda-hip",
@@ -15193,13 +15187,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5886,
+     "line": 5882,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 6024,
+     "line": 6020,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -15232,19 +15226,19 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
+     "line": 5918,
+     "backend": "cuda-hip",
+     "fn": "getenv"
+    },
+    {
+     "file": "engine/src/prefill/kernels.cu",
      "line": 5922,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5926,
-     "backend": "cuda-hip",
-     "fn": "getenv"
-    },
-    {
-     "file": "engine/src/prefill/kernels.cu",
-     "line": 6025,
+     "line": 6021,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -15376,13 +15370,13 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3430,
+     "line": 3426,
      "backend": "hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3493,
+     "line": 3489,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -15908,7 +15902,7 @@
     },
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3109,
+     "line": 3105,
      "backend": "hip",
      "fn": "getenv"
     },
@@ -39327,7 +39321,7 @@
    "since": null,
    "last_commit": "ad1c5fd648",
    "last_date": "2026-12-14",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -39405,7 +39399,7 @@
    "since": null,
    "last_commit": "ad1c5fd648",
    "last_date": "2026-12-14",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -40798,7 +40792,7 @@
    "since": null,
    "last_commit": "e94caf5f13",
    "last_date": "2026-12-15",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -50978,7 +50972,7 @@
    "reads": [
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 525,
+     "line": 524,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -51477,37 +51471,37 @@
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 293,
+     "line": 292,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 312,
+     "line": 311,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 465,
+     "line": 464,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 528,
+     "line": 527,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 537,
+     "line": 536,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 550,
+     "line": 549,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -52046,25 +52040,25 @@
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 464,
+     "line": 463,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 816,
+     "line": 815,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 843,
+     "line": 842,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 924,
+     "line": 923,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
@@ -55122,7 +55116,7 @@
    "since": null,
    "last_commit": "9ddfdc4703",
    "last_date": "2026-12-15",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -56193,7 +56187,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 5169,
+     "line": 5165,
      "backend": "cuda-hip",
      "fn": "getenv"
     }
@@ -62571,7 +62565,7 @@
    "since": null,
    "last_commit": "5636527184",
    "last_date": "2026-12-15",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -69830,7 +69824,7 @@
    "since": null,
    "last_commit": "62e6d39db3",
    "last_date": "2026-12-14",
-   "status": "",
+   "status": "opt-in",
    "owner": "",
    "note": "",
    "retire_after": "",
@@ -75756,7 +75750,7 @@
    "reads": [
     {
      "file": "engine/src/prefill/kernels.cu",
-     "line": 3495,
+     "line": 3491,
      "backend": "hip",
      "fn": "getenv"
     }
@@ -90693,7 +90687,7 @@
     },
     {
      "file": "engine/src/core/pinned.cu",
-     "line": 1517,
+     "line": 1516,
      "backend": "cuda-hip",
      "fn": "getenv"
     },
