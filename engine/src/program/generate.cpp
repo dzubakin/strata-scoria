@@ -176,6 +176,7 @@
 #include "strata/spec/draft_policy.hpp"
 #include "strata/spec/draft_vocab.hpp"
 #include "strata/spec/window_rule.hpp"
+#include "strata/spec/fly.hpp"
 #include "strata/spec/ubtree.hpp"
 #include "strata/spec/draft_source.hpp"
 #include "strata/spec/suffix_drafter.hpp"
@@ -29971,6 +29972,8 @@ int main(int argc, char** argv) {
                 if (!clone_admission) print_lp_line(row, token, req_logprobs, req_allowed);
             };
             int64_t produced_n = 0, sfx_windows = 0, sfx_drafts = 0, sfx_ok = 0;
+            int64_t fly_loose = 0, fly_gates = 0;   // STRATA_SPEC_FLY: loosely accepted rows, rows whose logits it read
+            double fly_ms = 0.0;
             // STRATA_FOLLOW=<file> (token forcing, measurement only, off by default; tools/force_check.py): one line per request in the order the
             // engine decodes them, comma-separated token ids (an empty line: that request is not forced).  The serial decode windows below
             // take the line's tokens in place of the head's argmax, so drafts are accepted exactly when they equal the forced continuation, and
@@ -32285,6 +32288,46 @@ int main(int argc, char** argv) {
                     }
                 } else {
                     while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
+                    // STRATA_SPEC_FLY=<theta>[,<W>] (lossy, off by default; strata/spec/fly.hpp): a miss at an ambiguous row is
+                    // deferred and accepted when the next W rows match.  Greedy requests only.  The penalties, the bias and the
+                    // script lock act after the logits it reads: such a request keeps the exact rule.  A banned id or an end
+                    // token is never accepted loosely, and the draft must be in the row's top 20.
+                    static const strata::spec::FlyRule fly = strata::spec::fly_rule(std::getenv("STRATA_SPEC_FLY"));
+                    static const bool fly_script_lock = strata::core::script_lock_requested(std::getenv("STRATA_SCRIPT_LOCK"));
+                    if (fly.on && a < T - 1 && !first_window && fol == nullptr && req_sp.greedy &&
+                        hist_n == 0 && req_bias.empty() && !fly_script_lock) {
+                        static std::vector<float> fly_lg;
+                        static std::vector<bool> fly_ban;   // STRATA_BAN_IDS: the serve writes it after the start, so read it on use
+                        static bool fly_ban_read = false, fly_ban_ok = false;   // ok: the file named at least one id
+                        if (req_ban && !fly_ban_read) {
+                            fly_ban_read = true;
+                            fly_ban.assign((size_t) ver.vocab(), false);
+                            if (std::FILE* f = std::getenv("STRATA_BAN_IDS") ? std::fopen(std::getenv("STRATA_BAN_IDS"), "rb") : nullptr) {
+                                long long id = -1;
+                                for (int c = std::fgetc(f); ; c = std::fgetc(f)) {   // ids split by anything not a digit, as set_ban reads them
+                                    if (c >= '0' && c <= '9') { id = (id < 0 ? 0 : id * 10) + (c - '0'); continue; }
+                                    if (id >= 0 && id < ver.vocab()) fly_ban[(size_t) id] = fly_ban_ok = true;
+                                    id = -1;
+                                    if (c == EOF) break;
+                                }
+                                std::fclose(f);
+                            }
+                        }
+                        const Clock::time_point tf0 = Clock::now();
+                        auto is_eos = [&](int32_t y) { return std::find(o.eos_ids.begin(), o.eos_ids.end(), (int64_t) y) != o.eos_ids.end(); };
+                        a = strata::spec::fly_accept(window.data(), outv.data(), T, a, fly.W, [&](int r) {
+                            const int32_t d = window[(size_t) r + 1];
+                            if (d < 0 || d >= ver.vocab() || is_eos(d) || is_eos(outv[(size_t) r])) return false;
+                            if (req_ban && (!fly_ban_ok || fly_ban[(size_t) d])) return false;
+                            fly_lg.resize((size_t) ver.vocab());
+                            ++fly_gates;
+                            if (!ver.copy_logits(r, fly_lg.data())) return false;
+                            float kth = 0.0f;
+                            const double h = strata::spec::fly_top_entropy(fly_lg.data(), ver.vocab(), &kth);
+                            return h >= fly.theta && fly_lg[(size_t) d] >= kth;
+                        }, &fly_loose);
+                        fly_ms += std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
+                    }
                 }
                 if (fol != nullptr && fol_lp != nullptr) {   // rows 0..a have valid logits (their inputs are the accepted tokens)
                     std::vector<int32_t> fol_tg((size_t) a + 1, -1);
@@ -33452,6 +33495,9 @@ int main(int argc, char** argv) {
             if (sfx_windows > 0)
                 std::fprintf(stderr, "strata serve: suffix drafts: %lld windows, %lld of %lld drafts accepted\n",
                              (long long) sfx_windows, (long long) sfx_ok, (long long) sfx_drafts);
+            if (fly_gates > 0)
+                std::fprintf(stderr, "strata serve: fly: %lld loose of %lld tokens, %lld rows read, %.1f ms\n",
+                             (long long) fly_loose, (long long) produced_n, (long long) fly_gates, fly_ms);
             if (o.lookup_chain > 0)
                 std::fprintf(stderr, "strata serve: lookup chain: %lld of %lld windows, %lld of %lld chained drafts accepted\n",
                              (long long) chain_windows, (long long) dec_windows, (long long) chain_ok, (long long) chain_drafts);
