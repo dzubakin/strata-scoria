@@ -4,6 +4,7 @@
 #include "strata/core/tail_skip_default.hpp"
 #include "strata/core/conversation_memory.hpp"
 #include "strata/core/foresight_swap.hpp"
+#include "strata/core/kqp_switches.hpp"
 #include "strata/core/on_device.hpp"
 #include "strata/core/page_cache_drop.hpp"
 #include "strata/core/ple_residency.hpp"
@@ -3667,7 +3668,8 @@ bool RouterLookahead::start(std::vector<std::vector<uint16_t>> routers, int64_t 
     n_expert_ = n_expert;
     k_ = k < 1 ? 1 : k > (int) n_expert ? (int) n_expert : k;
     src_ = src;
-    x_.assign((size_t) (8 * n_embd), 0.f);
+    const int64_t max_tok = strata::core::kqp_spill_enabled() ? std::max<int64_t>(8, strata::kernels::kWindowMaxT) : 8;   // wider look-ahead windows: STRATA_KQP_SPILL; off: 8 tokens as in 0.2.33
+    x_.assign((size_t) (max_tok * n_embd), 0.f);
     thread_ = std::thread([this] {
         strata::platform::name_this_thread("strata-lookahead");
         strata::aux_cpus::pin_current_thread();
@@ -3683,7 +3685,8 @@ void RouterLookahead::submit(int64_t layer, const float* x, int64_t n_tok, const
         // Zero-drop latest-submission overwrite: even when busy_ is true, overwrite the pending staging slot
         // (worker runs from work_x_ / work_res_) so the freshest L+1/L+2 prediction is never skipped!
         if (pending_) skipped_.fetch_add(1, std::memory_order_relaxed);  // superseded unstarted older layer
-        n_tok_ = std::min<int64_t>(n_tok, 8);
+        const int64_t max_tok = strata::core::kqp_spill_enabled() ? std::max<int64_t>(8, strata::kernels::kWindowMaxT) : 8;   // wider look-ahead windows: STRATA_KQP_SPILL; off: 8 tokens as in 0.2.33
+        n_tok_ = std::min<int64_t>(n_tok, max_tok);
         std::memcpy(x_.data(), x, (size_t) (n_tok_ * n_embd_) * sizeof(float));
         layer_ = layer + 1;
         has_res_ = host_res != nullptr;
@@ -3794,10 +3797,12 @@ void RouterLookahead::stats_score(int64_t layer, const int32_t* ids, int64_t n, 
 }
 
 void RouterLookahead::run() {
-    std::vector<float> logits((size_t) (8 * n_expert_));
+    const int64_t max_tok = strata::core::kqp_spill_enabled() ? std::max<int64_t>(8, strata::kernels::kWindowMaxT) : 8;   // wider look-ahead windows: STRATA_KQP_SPILL; off: 8 tokens as in 0.2.33
+    std::vector<float> logits((size_t) (max_tok * n_expert_));
     std::vector<int32_t> order((size_t) n_expert_);
     std::vector<int64_t> want;
     std::vector<float> wconf;   // 149-prefetch: per wanted expert, its best rank's confidence (warm_scored)
+    std::vector<int32_t> wvote; // vote count across tokens so hottest cold experts get async DMA slots first
     for (;;) {
         int64_t layer, nt, nrows;
         const int32_t* host_res;   // res_: layer_'s row first (submit leaves it alone while busy_)
@@ -3832,6 +3837,7 @@ void RouterLookahead::run() {
         layer = layer0 + dj;
         want.clear();
         wconf.clear();
+        wvote.clear();
         const bool scored = src_->wants_scores();
         // The router dot is AVX2 (kq_avx2.cpp); a CPU without AVX2 (the experimental older-CPU builds) takes the AVX1
         // one (kq_avx1.cpp) or, without AVX, the same sums in plain C++.  From the Strata_Dirigo fork (rwkeyes): an
@@ -3884,8 +3890,12 @@ void RouterLookahead::run() {
                     // confidence: 1 for a token's top pick down to 1/k_ for its k_-th, the best over the window's tokens,
                     // halved for every layer further ahead than the next (a deeper guess is less often right)
                     const float c = (float) (k_ - j) / (float) k_ * (dj == 0 ? 1.0f : std::pow(0.5f, (float) dj));
-                    if (it == want.end()) { want.push_back(e); wconf.push_back(c); }
-                    else if (scored && c > wconf[(size_t) (it - want.begin())]) wconf[(size_t) (it - want.begin())] = c;
+                    if (it == want.end()) { want.push_back(e); wconf.push_back(c); wvote.push_back(64 - j); }
+                    else {
+                        const size_t idx = (size_t) (it - want.begin());
+                        wvote[idx] += (64 - j);
+                        if (scored && c > wconf[idx]) wconf[idx] = c;
+                    }
                 }
                 if (stats_on_ && dj == 0)
                     for (int s = 0; s < 3; ++s)
@@ -3920,8 +3930,17 @@ void RouterLookahead::run() {
             if (scored) src_->warm_scored(layer, want.data(), wconf.data(), (int64_t) want.size(), dj + 1);
             else src_->warm(layer, want.data(), (int64_t) want.size());
         }
-        if (fs != nullptr && dj < fdepth)   // the next layer only (the ring: STRATA_FS_RING_AHEAD): a deeper guess is
-            for (const int64_t e : want) fs->predict(src_, layer, (int32_t) e, dj);   // too often wrong to spend a copy on
+        if (fs != nullptr && dj < fdepth && !want.empty()) {   // the next layer only (the ring: STRATA_FS_RING_AHEAD): a deeper guess is
+            // too often wrong to spend a copy on; at dj 0 vote-rank so the hottest cold experts fill slots first
+            if (dj == 0 && want.size() > 1 && nt > 1 && strata::core::kqp_spill_enabled()) {   // vote order: STRATA_KQP_SPILL; off: the order of 0.2.33
+                std::vector<size_t> rank(want.size());
+                for (size_t i = 0; i < want.size(); ++i) rank[i] = i;
+                std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) { return wvote[a] > wvote[b]; });
+                for (const size_t idx : rank) fs->predict(src_, layer, (int32_t) want[idx], dj);
+            } else {
+                for (const int64_t e : want) fs->predict(src_, layer, (int32_t) e, dj);
+            }
+        }
         predicted_.fetch_add((int64_t) want.size(), std::memory_order_relaxed);
         }
         busy_us_.fetch_add((uint64_t) std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(),
@@ -5590,7 +5609,7 @@ namespace {
 // the verify window's per-entry tables in `expert_pool_dispatch_multi` (`kind`, `distinct`, `first_of`)
 // are fixed arrays of this many entries: a window's rows (kWindowMaxT) of the model's 10 routed experts must fit, and a
 // larger k is refused at run time rather than written past them.  128 for the 8-row window (as it was), 256 for 16.
-constexpr int64_t kMaxWindowEntries = strata::kernels::kWindowMaxT <= 8 ? 128 : (strata::kernels::kWindowMaxT <= 16 ? 256 : (strata::kernels::kWindowMaxT <= 32 ? 512 : 1024));
+constexpr int64_t kMaxWindowEntries = strata::kernels::kWindowMaxT <= 8 ? 128 : (strata::kernels::kWindowMaxT <= 16 ? 256 : (strata::kernels::kWindowMaxT <= 32 ? 512 : (strata::kernels::kWindowMaxT <= 64 ? 1024 : 2048)));
 static_assert(strata::kernels::kWindowMaxT * 10 <= kMaxWindowEntries, "a verify window's entries overflow the tables");
 
 // STRATA_VERIFY_DEFER_CPU_STATS=1 (with STRATA_VERIFY_DEFER_CPU=1 or check): the measured share of the BELOW split.
@@ -5813,6 +5832,9 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
             std::stable_sort(mq, mq + nm, [&](int a, int b) { return use[ids[distinct[a]]] > use[ids[distinct[b]]]; });
             for (int j = 0; j < m && j < nm; ++j) pick[mq[j]] = true;
         }
+        void* fs_wait_evs[64];
+        int32_t fs_wait_exp[64];
+        int fs_waits = 0;
         for (int q = 0; q < nd; ++q) {
             const int64_t i0 = distinct[q];
             const int32_t e = ids[i0];
@@ -5833,10 +5855,31 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
                     kd = 2;                        // multi-GPU: the second GPU computes it
                 } else if (helper_holds(e)) {
                     // left to the helper: kind -1 until RemoteExperts::begin() claims the row (see above)
-                } else if (d.fs != nullptr && d.fs->take(d.layers, e, ptr)) {
-                    kd = 0;                        // Foresight: a landed swap-space slot holds it - a GPU group like a hit
+                } else if (d.fs != nullptr) {
+                    void* wev = nullptr;
+                    const bool want_wait = d.fs->wait_inflight && fs_waits < 64 && d.pcie_num >= 256;
+                    if (d.fs->take(d.layers, e, ptr, want_wait ? &wev : nullptr)) {
+                        kd = 0;                    // Foresight: landed or in-flight async swap slot -> GPU hit (0-ULP)
+                        if (wev != nullptr) {
+                            fs_wait_evs[fs_waits] = wev;
+                            fs_wait_exp[fs_waits] = e;
+                            ++fs_waits;
+                        }
+                    } else {
+                        d.fs->note_miss(d.src, d.layers, e);
+                        if ((rows_pick ? fly[q] : fetch_on ? pick[q] : miss_rank >= nmiss - m) && fetches < P.staging_cap &&
+                            fetches < 64) {
+                            const uint8_t* src = d.src->pcie_pinned(d.layers, e) ? d.src->blob(d.layers, e) : nullptr;
+                            if (src != nullptr) {
+                                kd = 1;
+                                dma_src[fetches] = src;
+                                pcie_i0[fetches] = i0;
+                                ++fetches;
+                            }
+                        }
+                        ++miss_rank;
+                    }
                 } else {
-                    if (d.fs != nullptr) d.fs->note_miss(d.src, d.layers, e);
                     if ((rows_pick ? fly[q] : fetch_on ? pick[q] : miss_rank >= nmiss - m) && fetches < P.staging_cap &&
                         fetches < 64) {
                         const uint8_t* src = d.src->pcie_pinned(d.layers, e) ? d.src->blob(d.layers, e) : nullptr;
@@ -5928,6 +5971,12 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
             if (peer_p2p_hit) {
                 for (int64_t i = 0; i < n; ++i)
                     if (kind[i] == 2) P.dst[entries++] = (int32_t) i;
+            }
+            if (fs_waits > 0) {
+                for (int w = 0; w < fs_waits; ++w) {
+                    (void) cudaEventSynchronize((cudaEvent_t) fs_wait_evs[w]);
+                    d.fs->mark_landed(d.layers, fs_wait_exp[w]);
+                }
             }
             P.counts[0] = groups;
             P.counts[1] = entries;
@@ -8112,7 +8161,8 @@ void ForesightSwap::fill_loop() {
     }
 }
 
-bool ForesightSwap::take(int64_t layer, int32_t expert, unsigned long long& ptr) {
+bool ForesightSwap::take(int64_t layer, int32_t expert, unsigned long long& ptr, void** wait_ev_out) {
+    if (wait_ev_out != nullptr) *wait_ev_out = nullptr;
     std::lock_guard<std::mutex> smu_lk(smu_);
     const int s = where[(size_t) (layer * n_expert + expert)];
     if (s < 0) return false;
@@ -8121,7 +8171,19 @@ bool ForesightSwap::take(int64_t layer, int32_t expert, unsigned long long& ptr)
         if (!sl.loading || !sl.issued.load(std::memory_order_acquire)) { ++pending; return false; }
         const cudaError_t q = cudaEventQuery((cudaEvent_t) sl.ev);
         if (q != cudaSuccess) {
-            if (q != cudaErrorNotReady) cudaGetLastError();
+            if (q != cudaErrorNotReady) {
+                cudaGetLastError();
+                ++pending;
+                return false;
+            }
+            if (wait_ev_out != nullptr && wait_inflight && !verify) {
+                sl.last_ref = completed.load(std::memory_order_acquire);
+                ptr = sl.dptr;
+                *wait_ev_out = sl.ev;
+                ++hits;
+                ++wait_hits;
+                return true;
+            }
             ++pending;
             return false;
         }
@@ -8147,6 +8209,18 @@ bool ForesightSwap::take(int64_t layer, int32_t expert, unsigned long long& ptr)
     ptr = sl.dptr;
     ++hits;
     return true;
+}
+
+void ForesightSwap::mark_landed(int64_t layer, int32_t expert) {
+    if (layer < 0 || layer >= n_layers || expert < 0 || expert >= n_expert) return;
+    std::lock_guard<std::mutex> smu_lk(smu_);
+    const int s = where[(size_t) (layer * n_expert + expert)];
+    if (s < 0) return;
+    Slot& sl = slot[(size_t) (layer * slots + s)];
+    if (sl.expert == expert && sl.loading) {
+        sl.ready = true;
+        sl.loading = false;
+    }
 }
 
 void ForesightSwap::hold(int64_t layer, int32_t expert) {
@@ -8241,10 +8315,10 @@ void ForesightSwap::request_locked(ExpertSource* src, int64_t layer, int32_t exp
 
 std::string ForesightSwap::report() const {
     std::lock_guard<std::mutex> smu_lk(const_cast<std::mutex&>(smu_));
-    char buf[320];
-    std::snprintf(buf, sizeof buf, "foresight swap: %llu experts served from the swap space, %llu copies (%llu from the "
+    char buf[384];
+    std::snprintf(buf, sizeof buf, "foresight swap: %llu experts served from the swap space (%llu synced in-flight), %llu copies (%llu from the "
                                    "router look-ahead), %llu not landed yet, %llu no free slot, %llu over budget%s",
-                  (unsigned long long) hits, (unsigned long long) copies, (unsigned long long) predicted,
+                  (unsigned long long) hits, (unsigned long long) wait_hits, (unsigned long long) copies, (unsigned long long) predicted,
                   (unsigned long long) pending, (unsigned long long) busy, (unsigned long long) over_budget, verify ? "" : "");
     std::string r = buf;
     if (dropped > 0) r += ", " + std::to_string(dropped) + " dropped by exchanges";
@@ -8254,9 +8328,10 @@ std::string ForesightSwap::report() const {
 }
 
 ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const std::vector<int>& card_of_layer,
-                                       const std::vector<int>& devices) {
+                                       const std::vector<int>& devices, int auto_slots, int auto_budget,
+                                       int auto_depth, bool auto_wait_inflight) {
     const char* v = std::getenv("STRATA_FS_SLOTS");
-    const int slots = v ? std::atoi(v) : 0;
+    const int slots = (v != nullptr && v[0] != '\0') ? std::atoi(v) : auto_slots;
     const char* rv = std::getenv("STRATA_FS_RING");
     const int ring = rv ? std::atoi(rv) : 0;
     if (slots <= 0 && ring <= 0) return nullptr;
@@ -8268,13 +8343,14 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
         return nullptr;
     }
     auto* f = new ForesightSwap();
-    auto env_int = [](const char* name, int def, int lo) { const char* e = std::getenv(name); const int x = e ? std::atoi(e) : def; return x < lo ? lo : x; };
-    f->budget = env_int("STRATA_FS_BUDGET", ring > 0 ? INT_MAX : 32, 1);
+    auto env_int = [](const char* name, int def, int lo) { const char* e = std::getenv(name); const int x = (e && e[0]) ? std::atoi(e) : def; return x < lo ? lo : x; };
+    f->budget = env_int("STRATA_FS_BUDGET", ring > 0 ? INT_MAX : auto_budget, 1);
     f->admit = env_int("STRATA_FS_ADMIT", 1, 1);
-    f->depth = env_int("STRATA_FS_DEPTH", ring > 0 ? 2 : 4, 2);
+    f->depth = env_int("STRATA_FS_DEPTH", ring > 0 ? 2 : auto_depth, 2);
     f->verify = env_int("STRATA_FS_VERIFY", 0, 0) != 0;
     f->inflight = env_int("STRATA_FS_RING_INFLIGHT", 4, 1);
     f->ahead = std::min(env_int("STRATA_FS_RING_AHEAD", 1, 1), 4);   // the look-ahead predicts at most 4 layers
+    f->wait_inflight = auto_wait_inflight;
     std::string err;
     if (ring > 0) {
         if (!f->init_ring(std::min(ring, 4096), layers, experts, devices, err)) {
@@ -8297,8 +8373,9 @@ ForesightSwap* foresight_swap_from_env(int64_t layers, int64_t experts, const st
         return nullptr;
     }
     std::fprintf(stderr, "strata serve: foresight swap: %d slots per layer on %zu card(s), up to %d copies per card and "
-                         "window, admit after %d miss(es), reuse after %d windows\n",
-                 f->slots, devices.size(), f->budget, f->admit, f->depth);
+                         "window, admit after %d miss(es), reuse after %d windows%s\n",
+                 f->slots, devices.size(), f->budget, f->admit, f->depth,
+                 f->wait_inflight ? " (async l+1 in-flight sync on)" : "");
     return f;
 }
 
