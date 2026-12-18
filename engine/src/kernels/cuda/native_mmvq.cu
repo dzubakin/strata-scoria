@@ -5086,6 +5086,8 @@ static bool dense_i8_tc_q8_only_allow(int ggml_type, int n_out, int ncols) {
 
 void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* y,
                  int n_in, int n_out, int ncols, void* stream) {
+    const bool q6k_bm64_head =
+        ggml_type == 14 && n_out >= 16384 && ncols >= 3 && ncols <= 16 && dense_i8_tc_q6k_bm64_dec_enabled();
 #if !defined(__HIPCC__)
     // 0.000000-ULP exact CUDA path under STRATA_KQP_CUDA=1 / STRATA_KQP_PARALLEL=1 (EXACT):
     // handles Q8_0 (dense/trunk/HC) and Q6_K (LM head) across T=8..128 bit-identically to T=1 DP4A.
@@ -5106,8 +5108,6 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
     // Clean-room MIT coalesced INT8 Tensor Core path (sm_80+: RTX 3090 & RTX 5090):
     // Evaluates T >= min_t (default 3; STRATA_DENSE_I8_TC=0 disables; STRATA_DENSE_I8_TC_MIN_T overrides)
     // up to T=16 in a single coalesced smem-staged weight pass using mma.m16n8k32/k16.
-    const bool q6k_bm64_head =
-        ggml_type == 14 && n_out >= 16384 && ncols >= 3 && ncols <= 16 && dense_i8_tc_q6k_bm64_dec_enabled();
     if (n_out >= 256 && (ncols >= dense_i8_tc_min_t() || q6k_bm64_head) && ncols <= 64 &&
         dense_i8_tc_type_ok(ggml_type) && dense_i8_tc_decode_enabled() &&
         dense_i8_tc_q8_only_allow(ggml_type, n_out, ncols)) {
