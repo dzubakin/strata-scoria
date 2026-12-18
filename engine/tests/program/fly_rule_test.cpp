@@ -126,6 +126,29 @@ int main() {
         CHECK(std::fabs(h - zv) < 1e-9);
         CHECK(kth == s[19]);
     }
+    // a sampled row: the entropy at the temperature, the cut by top_k, top_p and min_p over the top_k list
+    {
+        std::vector<float> lg(300, -50.0f);
+        lg[3] = (float) std::log(0.5);
+        lg[9] = (float) std::log(0.3);
+        lg[27] = (float) std::log(0.15);
+        lg[81] = (float) std::log(0.05);
+        float cut = 0.0f, kth = 0.0f;
+        const double h1 = fly_sampled_gate(lg.data(), (int64_t) lg.size(), 1.0, 20, 1.0, 0.0, &cut);
+        CHECK(std::fabs(h1 - fly_top_entropy(lg.data(), (int64_t) lg.size(), &kth)) < 1e-12);   // temperature 1 = the greedy measure
+        CHECK(cut == kth);                                    // no filter: the top 20
+        CHECK(fly_sampled_gate(lg.data(), (int64_t) lg.size(), 2.0, 20, 1.0, 0.0, &cut) > h1);   // a hotter row reads wider
+        fly_sampled_gate(lg.data(), (int64_t) lg.size(), 1.0, 3, 1.0, 0.0, &cut);
+        CHECK(cut == lg[27]);                                 // top_k 3
+        fly_sampled_gate(lg.data(), (int64_t) lg.size(), 1.0, 20, 0.79, 0.0, &cut);
+        CHECK(cut == lg[9]);                                  // 0.5 + 0.3 reach 0.79
+        fly_sampled_gate(lg.data(), (int64_t) lg.size(), 1.0, 2, 0.9, 0.0, &cut);
+        CHECK(cut == lg[9]);                                  // top_k 2 first: 0.5 / 0.8 alone is under 0.9
+        fly_sampled_gate(lg.data(), (int64_t) lg.size(), 1.0, 20, 0.95, 0.4, &cut);
+        CHECK(cut == lg[9]);                                  // min_p 0.4: 0.15 < 0.4 * 0.5
+        fly_sampled_gate(lg.data(), (int64_t) lg.size(), 0.0, 20, 1.0, 0.0, &cut);
+        CHECK(std::isinf(cut));                               // no temperature: nothing passes
+    }
     if (failed == 0) std::printf("fly_rule_test: ok\n");
     return failed == 0 ? 0 : 1;
 }
