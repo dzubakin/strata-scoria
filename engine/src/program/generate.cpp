@@ -32289,13 +32289,15 @@ int main(int argc, char** argv) {
                 } else {
                     while (a < T - 1 && window[(size_t) a + 1] == outv[(size_t) a]) ++a;
                     // STRATA_SPEC_FLY=<theta>[,<W>] (lossy, off by default; strata/spec/fly.hpp): a miss at an ambiguous row is
-                    // deferred and accepted when the next W rows match.  Greedy requests only.  The penalties, the bias and the
-                    // script lock act after the logits it reads: such a request keeps the exact rule.  A banned id or an end
-                    // token is never accepted loosely, and the draft must be in the row's top 20.
+                    // deferred and accepted when the next W rows match.  The gate reads the row's logits plus the request's
+                    // logit bias.  Greedy: the draft must be in the top 20.  Sampled: the entropy is taken at the request's
+                    // temperature and the draft must be one the sampler could draw (top_k, top_p, min_p).  The penalties and
+                    // the script lock act on what it cannot see: such a request keeps the exact rule.  A banned id or an end
+                    // token is never accepted loosely.
                     static const strata::spec::FlyRule fly = strata::spec::fly_rule(std::getenv("STRATA_SPEC_FLY"));
                     static const bool fly_script_lock = strata::core::script_lock_requested(std::getenv("STRATA_SCRIPT_LOCK"));
-                    if (fly.on && a < T - 1 && !first_window && fol == nullptr && req_sp.greedy &&
-                        hist_n == 0 && req_bias.empty() && !fly_script_lock) {
+                    if (fly.on && a < T - 1 && !first_window && fol == nullptr && hist_n == 0 &&
+                        !fly_script_lock && (req_bias.empty() || (int64_t) req_bias.size() == ver.vocab())) {
                         static std::vector<float> fly_lg;
                         static std::vector<bool> fly_ban;   // STRATA_BAN_IDS: the serve writes it after the start, so read it on use
                         static bool fly_ban_read = false, fly_ban_ok = false;   // ok: the file named at least one id
@@ -32322,9 +32324,13 @@ int main(int argc, char** argv) {
                             fly_lg.resize((size_t) ver.vocab());
                             ++fly_gates;
                             if (!ver.copy_logits(r, fly_lg.data())) return false;
-                            float kth = 0.0f;
-                            const double h = strata::spec::fly_top_entropy(fly_lg.data(), ver.vocab(), &kth);
-                            return h >= fly.theta && fly_lg[(size_t) d] >= kth;
+                            for (size_t v = 0; v < req_bias.size(); ++v) fly_lg[v] += req_bias[v];
+                            float cut = 0.0f;
+                            const double h = req_sp.greedy || !(req_sp.temperature > 0.0f)
+                                ? strata::spec::fly_top_entropy(fly_lg.data(), ver.vocab(), &cut)
+                                : strata::spec::fly_sampled_gate(fly_lg.data(), ver.vocab(), req_sp.temperature, req_sp.top_k,
+                                                                 req_sp.top_p, req_sp.min_p, &cut);
+                            return h >= fly.theta && fly_lg[(size_t) d] >= cut && std::isfinite(fly_lg[(size_t) d]);
                         }, &fly_loose);
                         fly_ms += std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
                     }
