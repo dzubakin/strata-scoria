@@ -107,9 +107,8 @@ The float tier below is the mechanism that makes it fit. Qwen4-35B-A3B UD-IQ4_XS
 to spare. The engine also serves it under a RAM cap.
 
 The laptop under caps, Qwen4-35B-A3B UD-IQ4_XS, with what this repository ships: its expert ranking and the
-default 4 GiB RAM headroom.
-One run a row, no pair, the v0.2.34 line. Working mode = the lossy switches of the Qwen4 section above. Strict =
-the tail skip alone, the form of the hard-task result in the Qwen4 section above:
+default 4 GiB RAM headroom. A ~90K-token prompt, `--max-context 131072`, one run a row, no pair, on the v0.2.34
+line. Working mode = the three lossy switches of the Qwen4 section on. Strict = all three off:
 
 | RAM cap | Mode | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
@@ -239,7 +238,7 @@ the served form, at a ~90K-token prompt.
   centre is at least −1 % and its 95 % upper bound is at least 0. Or the code never runs in the answer path.
 - **The hard task set.** A fixed set of hard coding tasks, run against the live form. The change passes while its
   fail rate stays not worse than the live form's. The one-sided 95 % upper bound of the difference stays under
-  0.10, in blocks of at most 3.
+  0.10. The number of passes is fixed before the start: 8 passes of 11 tasks a side for the laptop form.
 - **The Russian quality gate.** Long Russian replies are replayed and judged before a lossy change goes live.
   A batch of lossy changes builds one combined form. One gate runs over it: hard tasks, Russian replies, mixed
   scripts and CJK.
@@ -374,8 +373,8 @@ v0.2.26 и сравнение скорости с v0.2.28: [FORK.md (англ.)]
 UD-IQ4_XS помещается в 48 GB ноутбука с запасом и работает даже под лимитом RAM.
 
 Ноутбук под лимитами, Qwen4-35B-A3B UD-IQ4_XS. Всё взято из этого репозитория: рейтинг экспертов из поставки и
-запас RAM 4 GiB по умолчанию. Один прогон на строку, без пар, сборка на базе v0.2.34. Рабочий режим — все ключи с
-потерями из раздела Qwen4. Строгий режим — только `STRATA_ROUTE_TAIL_SKIP=3`, как в проверке на сложных задачах:
+запас RAM 4 GiB по умолчанию. Промпт ~90K токенов, `--max-context 131072`, один прогон на строку, без пар, сборка
+на базе v0.2.34. Рабочий режим — все три ключа с потерями из раздела Qwen4 включены, строгий — все три выключены:
 
 | Лимит RAM | Режим | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
@@ -508,9 +507,9 @@ cmake --build build-cuda --target strata -j8
 - **Генерация не замедляется.** Изменение, которое ускоряет только чтение промпта, не должно тормозить ответ. Средняя
   разница decode должна быть не ниже −1 %, а верхняя граница 95 % интервала — не ниже 0. Проверка не нужна, если
   этот код при генерации не работает.
-- **Набор тяжёлых задач.** Фиксированный набор сложных задач по коду, который гоняют против рабочей формы.
-  Изменение проходит, пока его частота отказов не хуже рабочей формы. Односторонняя 95 % верхняя граница разности
-  лежит ниже 0.10, блоками не более трёх.
+- **Сложные задачи.** Постоянный набор сложных задач по коду решают обе конфигурации: рабочая и с изменением. Доля
+  ошибок не должна вырасти: верхняя граница разницы (односторонняя, 95 %) должна быть ниже 0.10. Число проходов
+  задаётся заранее: для ноутбука это 8 проходов по 11 задач на каждую сторону.
 - **Качество русского текста.** Перед включением изменения с потерями модель заново пишет длинные ответы на русском, и
   их оценивают. Если таких изменений несколько, их проверяют вместе одним набором: сложные задачи, русские ответы,
   слова из смешанных алфавитов и иероглифы.
