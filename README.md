@@ -54,7 +54,7 @@ cmake --build build-cuda --target strata -j8
 ```
 
 Prepare the model by upstream's [docs/QWEN4_35B.md](docs/QWEN4_35B.md): the 40-block trunk view, its pack, and
-shard 2 as `--ple-gguf`.
+shard 2 as `--ple-gguf`. Start the server with the command in [RAM savings](#ram-savings).
 
 One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting, on the v0.2.34 line:
 
@@ -99,14 +99,15 @@ these settings do not take (a lookup window over 8 rows).
 
 ## RAM savings
 
-Host RAM decides whether a big MoE model fits a 32-48 GB box at all, so the fork measures it like speed. Each row
-is a before/after pair on the same box, model and prompt; a row without its pair makes no claim here.
+Host RAM decides whether a big MoE model fits a 32-48 GB box at all, so the fork measures it like speed. The table
+below holds single runs: it shows the speed under each cap and proves no gain.
 
 Which model fits which RAM: Qwen3.8-Flash-Next weighs 75.8-83.6 GB on disk. It does not fit a 32 or 48 GB box.
 The float tier below is the mechanism that makes it fit. Qwen4-35B-A3B UD-IQ4_XS fits the 48 GB laptop with room
 to spare. The engine also serves it under a RAM cap.
 
-The laptop under caps, Qwen4-35B-A3B UD-IQ4_XS, reader form: shipped expert ranking, default 4 GiB RAM headroom.
+The laptop under caps, Qwen4-35B-A3B UD-IQ4_XS, with what this repository ships: its expert ranking and the
+default 4 GiB RAM headroom.
 One run a row, no pair, the v0.2.34 line. Working mode = the lossy switches of the Qwen4 section above. Strict =
 the tail skip alone, the form of the hard-task result in the Qwen4 section above:
 
@@ -165,9 +166,9 @@ base (release v0.2.23-scoria.1); they are not re-measured after the v0.2.26 merg
 
 ![Prefill and decode in tokens a second, stock v0.2.23 against Scoria, for the two 256-expert coder rows above](docs/img/scoria-vs-stock.svg)
 
-The chart at the top of this page draws the first two rows. The large gaps of the first two rows come from stock streaming the 512-expert model from the SSD; a 256-expert model
-fits in RAM, and there the fork's gain is the laptop's prompt read and the desktop's memory. Each kept change on its
-own, with its pairs and interval: [FORK.md](FORK.md#measured-on-the-test-boxes). Changes that measured neutral or
+The chart at the top of this page draws the first two rows. Their large gaps come from stock streaming the
+512-expert model from the SSD. A 256-expert model fits in RAM, and there the fork's gain is the laptop's prompt read
+and the desktop's memory. Each kept change on its own, with its pairs and interval: [FORK.md](FORK.md#measured-on-the-test-boxes). Changes that measured neutral or
 worse are listed there as such.
 
 Both arms of a row read the same weights: the same GGUF, the same 8-bit K/V cache; a lower quant is a fit choice and
@@ -228,8 +229,7 @@ the served form, at a ~90K-token prompt.
 
 - **Paired runs against the live form.** A candidate is the live configuration plus one change. The live
   configuration runs between the candidates. The verdict reads pairs: each candidate against the mean of its
-  neighbour reference runs. A first pair at a loss drops the candidate, unless it carries a number large enough
-  for a decision.
+  neighbour reference runs. A candidate that loses its first pair is usually dropped there.
 - **The bars.** +1 % for a flag: a setting the engine already has, an environment variable, a command-line option
   or a build option. +1.8 % for own code: a patch of the fork that upstream lacks. +5 % for a lossy change: one
   that changes the generated tokens.
@@ -276,7 +276,7 @@ cleanly.
 
 <p align="center">
   <a href="#qwen4-35b-a3b-1">Qwen4-35B-A3B</a> · <a href="#экономия-ram">Экономия RAM</a> · <a href="#замеры-против-стокового-strata">Замеры</a> ·
-  <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> · <a href="#как-принято-изменение">Как принято изменение</a> ·
+  <a href="#быстрый-старт"><b>Быстрый старт</b></a> · <a href="#что-ещё-меняет-форк">Другие изменения</a> · <a href="#как-мы-принимаем-изменения">Как мы принимаем изменения</a> ·
   <a href="#проверенное-железо">Железо</a> · <a href="#авторы-и-поддержка">Авторы</a>
 </p>
 
@@ -320,9 +320,9 @@ cmake --build build-cuda --target strata -j8
 ```
 
 Подготовьте модель по [docs/QWEN4_35B.md из upstream (англ.)](docs/QWEN4_35B.md): вид trunk на 40 блоков, его пак
-и второй шард как `--ple-gguf`.
+и второй шард как `--ple-gguf`. Сервер запускается командой из раздела [Экономия RAM](#экономия-ram).
 
-Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2, линия v0.2.34:
+Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2, сборка на базе v0.2.34:
 
 | Машина | Конфигурация | Prefill tok/s | Decode tok/s | Замер |
 | --- | --- | --- | --- | --- |
@@ -331,12 +331,12 @@ cmake --build build-cuda --target strata -j8
 
 Ключи с потерями в этих строках: `STRATA_ROUTE_TAIL_SKIP=3` и `STRATA_SPEC_FLY=0.1` на обеих машинах,
 `STRATA_ECHOROUTE=res` на ноутбуке. Без всех них и без лимита RAM: decode 114.1-140.0 tok/s на десктопе (1 запуск)
-и 112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний. Результат гейта тяжёлых задач
-TODO(laptop, hard-task counts) относится к одному tail skip, а не к двум другим ключам.
+и 112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний. Результат на сложных задачах
+TODO(laptop, hard-task counts) получен только с `STRATA_ROUTE_TAIL_SKIP=3`, без двух других ключей.
 
 Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W),
-поэтому держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Строки линии
-v0.2.26 и пары паритета v0.2.28: [FORK.md (англ.)](FORK.md#qwen4-35b-a3b).
+поэтому держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Замеры на базе
+v0.2.26 и сравнение скорости с v0.2.28: [FORK.md (англ.)](FORK.md#qwen4-35b-a3b).
 
 Настройки, которые здесь важны:
 
@@ -345,8 +345,8 @@ v0.2.26 и пары паритета v0.2.28: [FORK.md (англ.)](FORK.md#qwen
   ([QWEN4_35B.md §13, англ.](docs/QWEN4_35B.md#13-dflash2-through-the-server-opt-in-nvidia-drafting-config-chosen-packs-and-the-qwen4-tap)).
   Драфтер форка — чекпойнт RadixArk Qwen4-35B-A3B-Dflash2 с `--draft-tap block-input --draft-conf 0.3`. На ноутбуке:
   decode +9.56 %, [+7.19, +11.94], против драфтера MTP на ~90K; 6 пар ⚠.
-- **Жадный запрет CJK.** `STRATA_SERVE_CJK_BAN=1` защищает жадный запрос, если его последний ход не содержит и не
-  просит текст CJK. Тогда ни модель, ни draft-голова MTP не выбирают токен CJK. `STRATA_BAN_IDS` задаёт файл с id.
+- **Запрет CJK при жадной генерации.** `STRATA_SERVE_CJK_BAN=1` действует, если в последнем сообщении запроса нет
+  иероглифов и их не просят. Тогда ни модель, ни draft-голова MTP не выбирают токен CJK. `STRATA_BAN_IDS` задаёт файл с id.
 - **`STRATA_IQ256_ON_512`.** Строки gate/up экспертов IQ4_XS идут через ядра AVX-2 на процессоре с AVX-512.
   Включается явно; рабочие конфигурации его не включают.
 - **Параметры памяти форка работают и здесь.** Десктоп работает с `STRATA_KV_HOST_LAZY=1 STRATA_KV_HOST_SHRINK=1
@@ -356,9 +356,9 @@ v0.2.26 и пары паритета v0.2.28: [FORK.md (англ.)](FORK.md#qwen
   рабочая форма под лимитом 22 GiB: decode +6.2 %, [+3.2, +9.3], 5 пар; prefill не меняется. Под 16 GiB:
   decode +10.9 %, [−1.5, +23.3], 3 пары; prefill −1.9 %. Форма по умолчанию при 22 GiB ничего не выигрывает
   (−0.5 %, 3 пары). Без лимита переключатель не срабатывает; `--adapt-async 0` или `STRATA_ADAPT_ASYNC=0` оставляют
-  блокирующий ярус. Форма под лимитом подбирает контекст: под 22 GiB `--max-context 262144` сохраняет арену
-  (decode 172 tok/s, prefill 4930 tok/s); полный 371712 уходит на копию в RAM (decode 150 tok/s, prefill 4026
-  tok/s). Строк замеров нет в этом репозитории.
+  блокирующий ярус. Под лимитом важен размер контекста: при 22 GiB и `--max-context 262144` арена помещается
+  (decode 172 tok/s, prefill 4930 tok/s); при полном 371712 движок работает с копией в RAM (decode 150 tok/s,
+  prefill 4026 tok/s). Строк замеров нет в этом репозитории.
 
 ⚠ Замерено на сборке, которая на один коммит движка старше итогового состояния релиза v0.2.26. Этот коммит меняет путь
 черновиков, который при этих настройках не работает (окно lookup больше 8 строк).
@@ -366,16 +366,16 @@ v0.2.26 и пары паритета v0.2.28: [FORK.md (англ.)](FORK.md#qwen
 ### Экономия RAM
 
 От объёма RAM зависит, влезет ли большая модель MoE на машину с 32-48 GB вообще, поэтому форк замеряет память так
-же, как скорость. Каждая строка — пара «до/после» на той же машине, модели и промпте; строка без пары здесь
-ничего не утверждает.
+же, как скорость. В таблице ниже одиночные прогоны: она показывает скорость под каждым лимитом, но не доказывает
+прирост.
 
-Какая модель под какой объём RAM: Qwen3.8-Flash-Next весит 75.8-83.6 GB на диске. Она не влезает в машину на 32
-или 48 GB; механизм, который её впевает, — плавающий ярус ниже. Qwen4-35B-A3B UD-IQ4_XS влезает в ноутбук на 48 GB
-с запасом, и движок обслуживает его и под лимитом RAM.
+Какая модель под какой объём RAM: Qwen3.8-Flash-Next весит 75.8-83.6 GB на диске. Целиком в 32
+или 48 GB она не помещается; работать на такой машине ей позволяет плавающий ярус, о нём ниже. Qwen4-35B-A3B
+UD-IQ4_XS помещается в 48 GB ноутбука с запасом и работает даже под лимитом RAM.
 
-Ноутбук под лимитами, Qwen4-35B-A3B UD-IQ4_XS, reader-форма: рейтинг экспертов из поставки, запас RAM по
-умолчанию 4 GiB. Один прогон на строку, без пар, линия v0.2.34. Рабочий режим — ключи с потерями из раздела Qwen4
-выше. Строгий режим — только tail skip, форма результата гейта тяжёлых задач из раздела Qwen4 выше:
+Ноутбук под лимитами, Qwen4-35B-A3B UD-IQ4_XS. Всё взято из этого репозитория: рейтинг экспертов из поставки и
+запас RAM 4 GiB по умолчанию. Один прогон на строку, без пар, сборка на базе v0.2.34. Рабочий режим — все ключи с
+потерями из раздела Qwen4. Строгий режим — только `STRATA_ROUTE_TAIL_SKIP=3`, как в проверке на сложных задачах:
 
 | Лимит RAM | Режим | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
@@ -395,8 +395,8 @@ v0.2.26 и пары паритета v0.2.28: [FORK.md (англ.)](FORK.md#qwen
 .venv/bin/python serve/server.py --engine strata --config my-config.json --port 8080
 ```
 
-Рычаги RAM лежат в `args` конфига запуска. `--float-extras N` подбирает плавающий ярус под объём RAM, который
-остаётся движку. `--memory-limit-mib` задаёт лимит из таблицы выше.
+Настройки памяти задаются в `args` конфига запуска. `--float-extras N` задаёт размер плавающего яруса: подберите
+его под свободную RAM. `--memory-limit-mib` задаёт лимит из таблицы выше.
 
 #### Плавающий ярус
 
@@ -433,11 +433,11 @@ v0.2.23-scoria.1); после merge v0.2.26 их не переснимали.
 
 ![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, для двух строк coder на 256 экспертов выше](docs/img/scoria-vs-stock.svg)
 
-Первый график этого раздела рисует первые две строки. Большой разрыв в первых двух строках идёт от того, что стоковый
+Первые две строки показаны на графике в начале русской части. Большой разрыв в них возникает потому, что стоковый
 движок читает модель на 512 экспертов с SSD. Модель на 256 экспертов влезает в RAM, и там выигрыш форка — чтение
 промпта на ноутбуке и память на десктопе. Каждое принятое изменение по отдельности, с его парами и интервалом:
-[FORK.md (англ.)](FORK.md#measured-on-the-test-boxes). Изменения, которые в замерах вышли нейтральными или хуже,
-перечислены там же как таковые.
+[FORK.md (англ.)](FORK.md#measured-on-the-test-boxes). Там же перечислены изменения, которые ничего не дали или
+сделали хуже.
 
 Оба варианта замера читают одни и те же веса: тот же GGUF, тот же 8-битный K/V-кэш. Более низкий квант — это выбор под
 объём памяти, и он сдвигает оба варианта одинаково. Точные файлы с их SHA-256, шаг плотного Q6_K на ноутбуке, маски и
@@ -478,12 +478,12 @@ cmake --build build-cuda --target strata -j8
 - **Память и VRAM для карт на 8 и 16 GB.** Ленивая копия K/V в памяти хоста, которая отдаёт страницы обратно, когда
   разговор становится короче (RssAnon −2.12 GiB после хода 200K → 20K, [данные, англ.](docs/bench-results/2026-11-16-kv-host-shrink/README.md));
   арена плавающего яруса, которая укладывается в лимит памяти cgroup; `STRATA_VRAM_ONLY_MIB`, который держит самых
-  горячих кэшированных экспертов в VRAM, чтобы модель IQ3_XXS влезла в карту на 16 GB (без заявки о скорости).
+  горячих кэшированных экспертов в VRAM, чтобы модель IQ3_XXS влезла в карту на 16 GB (прирост скорости не заявлен).
 - **Рычаги скорости.** Нет таблицы RoPE, когда нативный rope сам считает углы (prefill на ноутбуке +8.67 %,
   [+4.11, +13.23]); раздельный скан GDN при чтении промпта на карте меньше 48 SM (prefill на ноутбуке +2.78 %);
   draft-голова грузится рядом с подкачкой экспертов (хвост промпта короче на 7.60 %). У каждого есть своя папка данных.
 - **Serve.** Нижняя граница для токена конца против ранних остановок (`STRATA_EOS_MIN`), блокировка письменности
-  против слов из двух алфавитов (паритет и качество пройдены), дисковый ярус разговоров, запрет CJK, приоритет
+  против слов из двух алфавитов (скорость и качество проверены), дисковый ярус разговоров, запрет CJK, приоритет
   главного клиента и быстрый перезапуск. Клиент сбрасывает свой отложенный разговор по своему ключу
   (`X-Strata-Conversation`, `POST /v1/conversations/drop`); `--conversation-cache-ttl` убирает простаивающие; журнал
   называет каждое вытеснение.
@@ -492,31 +492,30 @@ cmake --build build-cuda --target strata -j8
 
 Каждое изменение с его настройкой, значением на каждой тестовой машине и данными: [FORK.md (англ.)](FORK.md#what-the-fork-changes).
 
-### Как принято изменение
+### Как мы принимаем изменения
 
-Изменение попадает в рабочую конфигурацию только через гейты ниже. Каждый гейт идёт на той же машине, модели и
-промпте, что и рабочая конфигурация, на промпте ~90K токенов.
+Изменение попадает в рабочую конфигурацию, только если прошло проверки ниже. Они идут на той же машине и с той же
+моделью, что и рабочая конфигурация, на промпте ~90K токенов.
 
-- **Пары против рабочей формы.** Кандидат — это рабочая конфигурация плюс одно изменение. Рабочая конфигурация
-  идёт между кандидатами. Вердикт считается по парам: каждый кандидат против среднего соседних эталонных прогонов.
-  Первая пара при убытке выбрасывает кандидата, если у него нет заметного числа ради решения.
+- **Сравнение парами.** Кандидат — это рабочая конфигурация плюс одно изменение. Прогоны кандидатов чередуются с
+  прогонами рабочей конфигурации, и каждый кандидат сравнивается со средним двух соседних. Кандидат, который
+  проиграл первую пару, обычно дальше не идёт.
 - **Пороги.** +1 % для флага: настройка, которая уже есть в движке, переменная окружения, ключ командной строки
   или параметр сборки. +1.8 % для своего кода: патч форка, которого нет в upstream. +5 % для изменения с потерями:
   того, что меняет генерируемые токены.
-- **Интервал 95 % выше 0.** Чтобы изменение приняли, среднее его пар должно доходить до своего порога, а 95 %
-  интервал разностей пар лежать выше 0. Интервал — защита от шума; порог лишь останавливает погоню за мелкими
-  эффектами.
-- **Decode держится.** Изменение, которое держится на чтении промпта, не должно тормозить ответ. Decode держится,
-  когда его центральная оценка не ниже −1 %, а его 95 % верхняя граница не ниже 0. Либо код вовсе не работает
-  в пути ответа.
+- **95 % интервал выше 0.** Чтобы изменение приняли, средний прирост по парам должен дойти до порога, а весь 95 %
+  интервал — лежать выше 0. Интервал защищает от шума, порог — от погони за мелочами.
+- **Генерация не замедляется.** Изменение, которое ускоряет только чтение промпта, не должно тормозить ответ. Средняя
+  разница decode должна быть не ниже −1 %, а верхняя граница 95 % интервала — не ниже 0. Проверка не нужна, если
+  этот код при генерации не работает.
 - **Набор тяжёлых задач.** Фиксированный набор сложных задач по коду, который гоняют против рабочей формы.
   Изменение проходит, пока его частота отказов не хуже рабочей формы. Односторонняя 95 % верхняя граница разности
   лежит ниже 0.10, блоками не более трёх.
-- **Гейт качества по-русски.** Длинные ответы на русском воспроизводятся и оцениваются перед тем, как изменение
-  с потерями уйдёт в живую. Пачка изменений с потерями собирается в одну общую форму. Над ней гоняют один гейт:
-  тяжёлые задачи, русские ответы, смешанные алфавиты и CJK.
-- **Смена движка проходит пару паритета скорости.** Новая сборка читается против живой с вопросом «не медленнее».
-  Decode и prefill читаются отдельно; запас 1 % на ноутбуке и 2 % на десктопе.
+- **Качество русского текста.** Перед включением изменения с потерями модель заново пишет длинные ответы на русском, и
+  их оценивают. Если таких изменений несколько, их проверяют вместе одним набором: сложные задачи, русские ответы,
+  слова из смешанных алфавитов и иероглифы.
+- **Новая версия движка не медленнее старой.** Новая сборка сравнивается парами с рабочей, decode и prefill отдельно.
+  Допуск — 1 % на ноутбуке и 2 % на десктопе.
 
 ### Проверенное железо
 
