@@ -2,7 +2,7 @@
 
 <p align="center"><b>The full 512-expert Qwen3.8-Flash-Next on a 16 GB or 8 GB graphics card and a 32-48 GB box.</b><br>
 A float tier of MoE experts follows the conversation; every speed gain is measured with pairs and a 95 % interval.<br>
-<b>Qwen4-35B-A3B too:</b> decode 88-113 tok/s at a ~90K-token prompt on the same two cards.</p>
+<b>Qwen4-35B-A3B too:</b> decode 120-185 tok/s at a ~90K-token prompt on the same two cards.</p>
 
 <p align="center">
   <a href="https://github.com/dzubakin/strata-scoria/releases"><img src="https://img.shields.io/github/v/release/dzubakin/strata-scoria?include_prereleases&label=release&color=orange" alt="Latest release"></a>
@@ -125,7 +125,8 @@ with `-DSTRATA_GEOMETRY=q4_lite` and prepare the model by upstream's [docs/QWEN4
 40-block trunk view, its pack, and shard 2 as `--ple-gguf`. The float tier and the expert masks are for the
 512-expert model and stay off here.
 
-One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting; measured on the v0.2.26 base:
+One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting; measured on the v0.2.26 base, the last two
+rows on this v0.2.34 line:
 
 | Box | Form | Prefill tok/s | Decode tok/s | Read |
 | --- | --- | --- | --- | --- |
@@ -133,6 +134,12 @@ One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting;
 | RX 7800 XT | plus `STRATA_ATTN_LANECELL=0 STRATA_ATTN_PRE75=1` | 2023-2075 | 101.2-106.1 | decode +11.49 %, [+5.28, +17.71]; prefill −0.75 %, [−4.27, +2.77]; 3 pairs |
 | RX 7800 XT | plus `STRATA_ROUTE_WIN=1`: the served form now | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` alone: decode +4.76 %, 8 pairs |
 | RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | the served form | 1824-1826 ⚠ | 101.5-112.9 ⚠ | rows of one bench, no pair |
+| RX 7800 XT | v0.2.34: the served form now, lossy switches on | 2370-2375 | 119.6-143.0 | 2 starts, 3 answers each, no pair |
+| RTX 5060 Laptop | v0.2.34: the served form now, lossy switches on, `--max-context 131072`, GPU power up to 115 W | 4918-4954 | 141.3-184.5 | 2 starts, 4 answers each, no pair |
+
+The lossy switches of the v0.2.34 rows: `STRATA_ROUTE_TAIL_SKIP=3` and `STRATA_SPEC_FLY=0.1` on both boxes,
+`STRATA_ECHOROUTE=res` on the laptop. With all of them off and no RAM cap: decode 114.1-140.0 tok/s on the desktop
+(1 start), 112.2-130.8 tok/s on the laptop (2 starts); prefill stays.
 
 ⚠ Measured on a build one engine commit older than the v0.2.26 release state. That commit changes a drafting path
 these settings do not take (a lookup window over 8 rows).
@@ -167,8 +174,8 @@ What the fork adds for this model:
   flat. Under 16 GiB: decode +10.9 %, [−1.5, +23.3], 3 pairs; prefill −1.9 %. The default form at 22 GiB gains
   nothing (−0.5 %, 3 pairs). With no cap the switch stays off. `--adapt-async 0` or `STRATA_ADAPT_ASYNC=0` keeps the
   blocking tier. The expert arena's room check counts the lazy K/V copy's growth up to `--max-context`, so a capped
-  form sizes its context: under 22 GiB, `--max-context 262144` keeps the arena (decode 119 tok/s, prefill 2492 tok/s);
-  the full 371712 falls back to the RAM copy (decode 95.5 tok/s, prefill 1891 tok/s). The rows are not in this
+  form sizes its context: under 22 GiB, `--max-context 262144` keeps the arena (decode 172 tok/s, prefill 4930 tok/s);
+  the full 371712 falls back to the RAM copy (decode 166 tok/s, prefill 4494 tok/s). The rows are not in this
   repository.
 
 ## RAM savings
@@ -271,7 +278,7 @@ cleanly.
 
 **Полная Qwen3.8-Flash-Next на 512 экспертов на видеокарте 16 GB или 8 GB и машине с 32-48 GB RAM.** Плавающий
 ярус экспертов MoE следует за разговором. Каждый прирост скорости измерен парами и 95 % интервалом.
-**Qwen4-35B-A3B тоже:** decode 88-113 tok/s на промпте ~90K токенов на тех же двух видеокартах.
+**Qwen4-35B-A3B тоже:** decode 120-185 tok/s на промпте ~90K токенов на тех же двух видеокартах.
 
 ![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, полная модель на 512 экспертов, промпт ~90K токенов: десктоп, ноутбук и ноутбук на файле UD-IQ3_XXS десктопа](docs/img/scoria-hero.svg)
 
@@ -383,7 +390,8 @@ UD-IQ4_XS от Unsloth. Соберите движок с `-DSTRATA_GEOMETRY=q4_l
 [docs/QWEN4_35B.md из upstream (англ.)](docs/QWEN4_35B.md): вид trunk на 40 блоков, его пак и второй шард как
 `--ple-gguf`. Плавающий ярус и маски экспертов сделаны для модели на 512 экспертов, здесь они выключены.
 
-Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2; замерено на базе v0.2.26:
+Один поток на промпте ~90K токенов, UD-IQ4_XS, 8-битный K/V-кэш, черновики DFlash2; замерено на базе v0.2.26, две последние
+строки — на этой линии v0.2.34:
 
 | Машина | Конфигурация | Prefill tok/s | Decode tok/s | Замер |
 | --- | --- | --- | --- | --- |
@@ -391,6 +399,12 @@ UD-IQ4_XS от Unsloth. Соберите движок с `-DSTRATA_GEOMETRY=q4_l
 | RX 7800 XT | плюс `STRATA_ATTN_LANECELL=0 STRATA_ATTN_PRE75=1` | 2023-2075 | 101.2-106.1 | decode +11.49 %, [+5.28, +17.71]; prefill −0.75 %, [−4.27, +2.77]; 3 пары |
 | RX 7800 XT | плюс `STRATA_ROUTE_WIN=1`: рабочая конфигурация сейчас | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` отдельно: decode +4.76 %, 8 пар |
 | RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | рабочая конфигурация | 1824-1826 ⚠ | 101.5-112.9 ⚠ | прогоны одного замера, без пар |
+| RX 7800 XT | v0.2.34: рабочая конфигурация сейчас, ключи с потерями включены | 2370-2375 | 119.6-143.0 | 2 запуска по 3 ответа, без пар |
+| RTX 5060 Laptop | v0.2.34: рабочая конфигурация сейчас, ключи с потерями включены, `--max-context 131072`, мощность GPU до 115 W | 4918-4954 | 141.3-184.5 | 2 запуска по 4 ответа, без пар |
+
+Ключи с потерями в строках v0.2.34: `STRATA_ROUTE_TAIL_SKIP=3` и `STRATA_SPEC_FLY=0.1` на обеих машинах,
+`STRATA_ECHOROUTE=res` на ноутбуке. Без них и без лимита RAM: decode 114.1-140.0 tok/s на десктопе (1 запуск) и
+112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний.
 
 ⚠ Замерено на сборке, которая на один коммит движка старше итогового состояния релиза v0.2.26. Этот коммит меняет путь
 черновиков, который при этих настройках не работает (окно lookup больше 8 строк).
@@ -426,8 +440,8 @@ upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_
   не выигрывает (−0.5 %, 3 пары). Без лимита переключатель не срабатывает. `--adapt-async 0` или
   `STRATA_ADAPT_ASYNC=0` оставляют блокирующий ярус. Проверка места под арену экспертов учитывает рост ленивой копии
   K/V до `--max-context`, поэтому форма под лимитом подбирает контекст: под 22 GiB `--max-context 262144` сохраняет
-  арену (decode 119 tok/s, prefill 2492 tok/s); полный 371712 уходит на копию в RAM (decode 95.5 tok/s, prefill
-  1891 tok/s). Строк замеров нет в этом репозитории.
+  арену (decode 172 tok/s, prefill 4930 tok/s); полный 371712 уходит на копию в RAM (decode 166 tok/s, prefill
+  4494 tok/s). Строк замеров нет в этом репозитории.
 
 ### Экономия RAM
 
