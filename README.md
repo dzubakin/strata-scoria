@@ -175,7 +175,7 @@ What the fork adds for this model:
   nothing (−0.5 %, 3 pairs). With no cap the switch stays off. `--adapt-async 0` or `STRATA_ADAPT_ASYNC=0` keeps the
   blocking tier. The expert arena's room check counts the lazy K/V copy's growth up to `--max-context`, so a capped
   form sizes its context: under 22 GiB, `--max-context 262144` keeps the arena (decode 172 tok/s, prefill 4930 tok/s);
-  the full 371712 falls back to the RAM copy (decode 166 tok/s, prefill 4494 tok/s). The rows are not in this
+  the full 371712 falls back to the RAM copy (decode 150 tok/s, prefill 4026 tok/s). The rows are not in this
   repository.
 
 ## RAM savings
@@ -440,8 +440,8 @@ upstream; в таблице замеры форка на gfx1101. `STRATA_ROUTE_
   не выигрывает (−0.5 %, 3 пары). Без лимита переключатель не срабатывает. `--adapt-async 0` или
   `STRATA_ADAPT_ASYNC=0` оставляют блокирующий ярус. Проверка места под арену экспертов учитывает рост ленивой копии
   K/V до `--max-context`, поэтому форма под лимитом подбирает контекст: под 22 GiB `--max-context 262144` сохраняет
-  арену (decode 172 tok/s, prefill 4930 tok/s); полный 371712 уходит на копию в RAM (decode 166 tok/s, prefill
-  4494 tok/s). Строк замеров нет в этом репозитории.
+  арену (decode 172 tok/s, prefill 4930 tok/s); полный 371712 уходит на копию в RAM (decode 150 tok/s, prefill
+  4026 tok/s). Строк замеров нет в этом репозитории.
 
 ### Экономия RAM
 
