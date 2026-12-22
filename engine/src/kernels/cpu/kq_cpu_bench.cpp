@@ -8,7 +8,7 @@
 //                  [--mb 4096] [--reps 3] [--ram-gbs N] [--part both|gu|down] [--hot K]
 //                  [--n-embd 2560] [--n-ff 640]
 //
-// --n-embd / --n-ff set the expert geometry (#13432).  A Q4_K down needs a n_ff that is a whole number of
+// --n-embd / --n-ff set the expert geometry.  A Q4_K down needs a n_ff that is a whole number of
 // 256-value blocks.  The live form's is 2048 / 512-768, not the default 2560 / 640.  The defaults are unchanged.
 //
 // --part times only the gate/up rows (gu) or only the down rows (down); --hot K walks only K distinct expert blobs over and
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     int mb = 4096, reps = 3, hot = 0;
     double ram = 0;
     std::string part = "both";
-    int64_t nh = kH, nff = kFF;   // the expert geometry; --n-embd / --n-ff move it (#13432)
+    int64_t nh = kH, nff = kFF;   // the expert geometry; --n-embd / --n-ff move it
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const bool more = i + 1 < argc;

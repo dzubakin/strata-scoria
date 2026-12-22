@@ -1,6 +1,6 @@
 # Strata Scoria
 
-This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.29 release. It adds a
+This is a fork of [Strata](https://github.com/Niko1221/Strata) (MIT License) on the v0.2.34 release. It adds a
 "float tier" of MoE experts: the engine keeps a fixed base set of experts a layer and swaps a few more in and out by
 demand. It also carries memory work for 16 GB and 8 GB cards, a few serve features and some fixes. Qwen4-35B-A3B
 runs too: [README](README.md#qwen4-35b-a3b).
@@ -219,7 +219,7 @@ choice: it moves both arms alike.
 - Model: Qwen3.8-Flash-Next UD-IQ3_XXS (desktop) and UD-IQ2_XS with dense projections at Q6_K (laptop), 512
   experts a layer ([Reproduce the served forms](#reproduce-the-served-forms)). The expert mask code runs only for a 512-expert model.
 - The SYCL and Metal builds are not tested.
-- The base is v0.2.26; the measured rows of this page were taken on the v0.2.23 base. The fork takes each upstream
+- The base is v0.2.34; the measured rows of this page were taken on the v0.2.23 base. The fork takes each upstream
   release by a merge ([docs/FORK-SYNC.md](docs/FORK-SYNC.md)).
 
 Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configuration and recommendations:
@@ -228,10 +228,10 @@ Build and run steps: [docs/BUILD-FORK.md](docs/BUILD-FORK.md). Install, configur
 ## What the fork changes
 
 Every row below is a change of the fork's own code, from all its commits over upstream v0.2.23. Each is off until
-you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.26.
+you set its knob, except the rows marked "always on". With no fork knob set, the engine behaves as upstream v0.2.34.
 "Desktop / laptop" shows the knob in the served configuration of each test box ([docs/FORK-GUIDE.md](docs/FORK-GUIDE.md)
-§4). "Proof" links the proof directory of a measured row; "no separate measurement" means the change has none, and
-the fork claims no gain for it. The headline table above measures all rows together.
+§4). "Proof" links the proof directory of a measured row; "no separate measurement" means the change has none;
+"no proof directory" means its rows are not in this repository. The fork claims no gain for either. The headline table above measures all rows together.
 
 ### Speed levers
 
@@ -246,13 +246,25 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | A rows-aware PCIe pick for the missed experts | `STRATA_PCIE_ROWS` | off / off | no separate measurement |
 | Verify: the CPU expert rows of a layer join before the next layer's FFN read; a stats counter | `STRATA_VERIFY_DEFER_CPU`, `STRATA_VERIFY_DEFER_CPU_STATS` | off / off | no separate measurement |
 | CPU pool workers wait by MONITORX/MWAITX (x86-64, GCC or Clang build) | `STRATA_POOL_UMWAIT`, `STRATA_POOL_UMWAIT_C02` | off / off | no separate measurement |
+| Loose verification of the draft: a miss at a high-entropy row is kept when the next rows match; lossy | `STRATA_SPEC_FLY=<theta>` | 0.1 / 0.1 | no proof directory |
+| Core-protected residency routing, a port of upstream PR 9339; lossy | `STRATA_ECHOROUTE=res`, `balanced` or `fast` | off / res | no proof directory |
+| The prompt read pulls its host tables and PLE rows by a kernel, off the expert copy queue | `STRATA_PREFILL_PULL=1` | off / on | no proof directory |
+| The NVFP4 prompt experts run on pipelined bulk-copy kernels (CUDA) | `STRATA_PF_FP4_PIPE=1` | off / on | no proof directory |
+| The prompt GDN runs in 16-token chunks on the tensor cores (CUDA); lossy | `STRATA_GDN_BCHUNK=1` | off / on | no proof directory |
+| INT8 prompt attention on transposed m16n8k32 products, a port of upstream PR 9540 (CUDA) | `STRATA_PA_I8_TR=1` | off / on | no proof directory |
+| The fused Q/K convolution of the prompt GDN, a port of upstream PR 9681 (CUDA) | `STRATA_GDN_FUSE_QK=1` | off / off | no proof directory |
+| The Q6_K decode head on a cp.async path, a port of upstream PR 9443 (CUDA) | `STRATA_Q6K_BM64_DEC=1` | off / off | no proof directory |
+| Two DFlash2 and hyper-connection decode kernels, a port of upstream PR 9620 (CUDA) | `STRATA_DF2_GEMM4_NC=1`, `STRATA_GR_DOWN_W1_CS=1` | off / off | no proof directory |
+| The Q4_K expert down takes the multi-token CPU rows; bit-exact | `STRATA_KQ_DOWN_Q4K=1`, `STRATA_KQ512_DOWN_MIN` | off / off | no proof directory |
 
 ### Memory and VRAM
 
 | Change | Knob | Desktop / laptop | Proof |
 | --- | --- | --- | --- |
 | Lazy K/V host copy: pins the streamed copy only as far as the requests reach; its shrink gives the steps back to a shorter conversation | `STRATA_KV_HOST_LAZY=1`, `STRATA_KV_HOST_SHRINK=1` | on / on; not on Windows | [2026-11-16-kv-host-shrink](docs/bench-results/2026-11-16-kv-host-shrink/README.md) |
+| The K/V staging pool of the prompt read is sized by the request, not by `--max-context` | `STRATA_KV_STAGE_PROMPT=1` | off / on | no proof directory |
 | The float arena fits the room left under a cgroup memory limit | `STRATA_ROOM_CACHE_DIV`, `STRATA_ARENA_AFTER_GIB`, `STRATA_ARENA_LIMIT_HEADROOM_GIB` | always on; the knobs tune it (Linux) | no separate measurement |
+| Under a short RAM budget (a cgroup cap at start, `--memory-limit-mib`, an expert arena that did not fit) the adaptive tier runs asynchronously by itself, as `--adapt-async 1`; the measured self-choice also covers the resident RAM mode | `--adapt-async 0`, `STRATA_ADAPT_ASYNC=0` turn it off | always on; acts only under a RAM cap | laptop, Qwen4 UD-IQ4_XS, ~90K, served form under a 22 GiB cap: decode +6.2 %, [+3.2, +9.3], 5 pairs; rows not in this repository |
 | Arena pages of the hottest cached experts around the predicted pick stay in VRAM only; the rest go back | `STRATA_VRAM_ONLY_MIB=<mib>` | 2300 / off | no speed gain; it makes the IQ3_XXS model fit on 16 GB |
 | `--prefill-head-alias` works with DFlash2; the drafter's experts can be lent to the alias layout; a 2560 MiB margin rung | `STRATA_ALIAS_DRAFT_ROOM`, `STRATA_ALIAS_MARGIN_MIB` | off / flag on, knobs off | no separate measurement |
 | `--prefill-head-alias` keeps the head for a short follow-up read through the decode windows | — | always on with the flag | no separate measurement |
@@ -294,6 +306,7 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | The lazy K/V host copy stops at each registered range | — | always on | — |
 | The ring: an unread prediction frees its slot after its layer; a copy that cannot land in time is dropped; the copy stream syncs every 1024 copies | — | with the ring | — |
 | `verify_parity` checks the deferred CPU verify kernels | — | test tool | — |
+| The host K/V exchange runs on HIP where the lazy host copy is one address; a restore with the exchange on keeps no retained K/V | — | always on | — |
 
 ### Serve and config
 
@@ -302,13 +315,14 @@ the fork claims no gain for it. The headline table above measures all rows toget
 | End-token floor: an end token below `tau` is replaced by the best other token, at most `k` times a request | `STRATA_EOS_MIN=<tau>[,<k>]` | `0.9,8` / `0.9,8` | no separate measurement |
 | Picks that mix two scripts in a word or continue a word in another script are banned | `STRATA_SCRIPT_LOCK=1` | on / on | [2026-11-18-script-lock-universal-rtx5060](docs/bench-results/2026-11-18-script-lock-universal-rtx5060/README.md) (parity and quality, no speed claim) |
 | Conversation disk tier: a parked conversation goes to a session file, a second tier of the RAM cache; an index finds the copy that covers a conversation; a write guard (no park of a continued conversation, a kept copy, the SSD write counter); parks across engine runs and on a service stop; only long replies; no `--mtp` needed | `STRATA_CONV_DISK_DIR`, `STRATA_CONV_DISK_KEEP`, `STRATA_CONV_DISK_MIN_REPLY`, `STRATA_CONV_DISK_BENCH` | off / off | no separate measurement |
+| The conversation cache drops a conversation by a client key (`X-Strata-Conversation`, `POST /v1/conversations/drop`, `DROP <key>`), expires idle images and logs each eviction and re-read | `--conversation-cache-ttl <s>` | 7200 / 7200 | no separate measurement |
 | No park for a prompt that continues the live conversation | `STRATA_PARK_CONTINUE` | 50 / off | no separate measurement |
 | The serve settings below: a CJK ban, the main client first, an eager restart, the extras key, `logit_bias` for the end-token floor | see "Serve settings" | see the configs | no separate measurement |
 | Serve: words-only loop check, a recovery tail, run log times, boolean strings, a doubled `</parameter>` ends at its first close; the STOP of a request that ends early never raises | — | always on | — |
 | Diagnostics: each CPU-expert run runs again over warm caches, cold and hot ms a request | `STRATA_POOL_HOT_PROBE` | off / off | debugging |
 | The tuner (`strata_control/tune_knobs.py`): arms for the fork levers on the cards they were measured on; arms for short follow-up reads judged on the follow-up metric; fixes of its RAM guard, its quick budget, its engine count, its base settings and its lib dirs | — | tool | — |
 
-Besides these rows: 24 commits of tests, docs, proof records and neutral renames (`git log --no-merges v0.2.23..main`).
+Besides these rows: commits of tests, docs, proof records and neutral renames.
 
 The register `terminal/data/settings-register.json` lists every engine setting, ours included;
 [docs/SETTINGS.md](docs/SETTINGS.md) lists the switches meant for people.

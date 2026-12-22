@@ -11587,12 +11587,20 @@ int main(int argc, char** argv) {
             return h;
         }();
         // the RAM the engine takes after the arena, checked in the room left under a hard limit (0.6-0.75 GiB measured
-        // on a 22 GiB group with a 17 GiB arena); STRATA_ARENA_AFTER_GIB changes the 1 GiB
+        // on a 22 GiB group with a 17 GiB arena; at a 90K prompt 0.26 GiB over 1 GiB plus the lazy rest still was
+        // OOM-killed under 20 GiB, so 1.5); STRATA_ARENA_AFTER_GIB changes the 1.5 GiB.  The lazy K/V copy's
+        // unpinned rest also grows in after the arena.  Uncounted, a 20 GiB group admitted a 17.75 GiB arena and was
+        // OOM-killed at a 90K prompt.  Counted, the arena falls back to the RAM copy.
         arena_src.after_arena_bytes = [] {
             const char* v = std::getenv("STRATA_ARENA_AFTER_GIB");
-            const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.0;
+            const double gib = v != nullptr && *v != '\0' && std::atof(v) >= 0.0 ? std::atof(v) : 1.5;
             return (uint64_t) (gib * 1073741824.0);
         }();
+        if (const uint64_t lazy_rest = strata::core::qsa_kv_host_lazy_unpinned_bytes(); lazy_rest > 0) {
+            arena_src.after_arena_bytes += lazy_rest;
+            std::fprintf(stderr, "strata generate: the expert arena counts %.2f GiB more after it for the lazy K/V copy's "
+                                 "growth to --max-context\n", (double) lazy_rest / 1073741824.0);
+        }
         if (o.ram_keep > 0)
             std::fprintf(stderr, "strata generate: --ram-keep-gib %.2f: the expert arena is used only if %.2f GiB of RAM stay available after it; "
                                  "otherwise the RAM copy of the hottest experts leaves %.2f GiB free (the larger of that and the %.0f GiB safety headroom, "
@@ -15268,9 +15276,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: --adapt-async 1 is off (%s): the blocking adaptive tier\n", why);
         o.adapt_async = 0;
     };
-    // Where the asynchronous tier could run on its own (CUDA, one GPU, the expert arena, no batch slots), the engine measures
-    // and chooses during the session: see include/strata/core/adapt_async_default.hpp.  --adapt-async 0 or
-    // STRATA_ADAPT_ASYNC=0 keep the blocking tier; --adapt-async 1 keeps its old meaning.
+    // Where the asynchronous tier could run on its own (CUDA, one GPU, the expert arena or the resident RAM mode, no batch
+    // slots), the engine measures and chooses during the session: see include/strata/core/adapt_async_default.hpp.
+    // --adapt-async 0 or STRATA_ADAPT_ASYNC=0 keep the blocking tier; --adapt-async 1 keeps its old meaning.
     if (o.adapt_async_given < 0) {
         strata::core::AdaptAsyncAuto aa;
         aa.flag = o.adapt_async_given;
@@ -15281,6 +15289,7 @@ int main(int argc, char** argv) {
         aa.serve = o.serve;
         aa.adaptive = o.adapt_every > 0 && o.adapt_swaps > 0;
         aa.arena = srcp == &arena_src;
+        aa.resident = o.resident_cpu_experts && srcp != &arena_src;
         aa.multi_gpu = multi_gpu;
         aa.pipeline_windows = o.pipeline_windows >= 2;
         aa.batch = o.batch > 0;
@@ -15288,7 +15297,17 @@ int main(int argc, char** argv) {
         aa.remote_opt = remote_opt != nullptr;
         aa.adapt_overlap = adapt_overlap();
         aa.fetch = adapt_fetch();   // #5814
-        o.adapt_async_self = strata::core::adapt_async_self_decides(aa);
+        const auto ram = strata::core::sample_host_memory();
+        const bool ram_capped = ram && ram->source != strata::core::MemorySource::meminfo;
+        aa.ram_short = ram_capped || ram_fallback_taken;
+        if (strata::core::adapt_async_ram_short_on(aa)) {
+            std::fprintf(stderr, "strata generate: the RAM budget is short (%s): the asynchronous adaptive tier is on, as with "
+                                 "--adapt-async 1 (--adapt-async 0 keeps the blocking tier)\n",
+                         ram_capped ? "a RAM cap" : "the expert arena did not fit");
+            o.adapt_async = 1;
+        } else {
+            o.adapt_async_self = strata::core::adapt_async_self_decides(aa);
+        }
     }
     if (o.adapt_async) {
         static const bool pl_async = [] {
@@ -15672,17 +15691,24 @@ int main(int argc, char** argv) {
             // --adapt-async: twice the exchange buffers - the second half bounces the copies in whose source is not
             // page-locked (an asynchronous copy instead of the driver's staged, synchronous one)
             const int64_t ex_want = std::min<int64_t>(o.adapt_swaps, 192);
-            if (o.adapt_async && !src.reserve_exchanges(2 * ex_want, err, ex_want)) {
+            // the session's own choice (adapt_async_default.hpp) may turn the asynchronous tier on later: its buffers now
+            auto async_off = [&](const char* why) {
+                if (o.adapt_async) { adapt_async_off(why); return; }
+                std::fprintf(stderr, "strata generate: the asynchronous adaptive tier will not be tried (%s)\n", why);
+                o.adapt_async_self = false;
+            };
+            const bool want_async = o.adapt_async || (o.adapt_async_self && srcp != &arena_src);
+            if (want_async && !src.reserve_exchanges(2 * ex_want, err, ex_want)) {
                 if (ex_want > 96 && src.reserve_exchanges(2 * 96, err, 96)) {
                     if (!o.adapt_swaps_given) o.adapt_swaps = 96;
                 } else {
-                    adapt_async_off(err.c_str());
+                    async_off(err.c_str());
                 }
             }
             // pageable buffers would make every copy of a round synchronous (the driver stages them): that is the
             // blocking tier's cost, so the asynchronous tier is not worth running - said, and the blocking tier stays
-            if (o.adapt_async && !src.exchange_pinned())
-                adapt_async_off("the exchange buffers could not be page-locked");
+            if (want_async && !src.exchange_pinned())
+                async_off("the exchange buffers could not be page-locked");
             if (o.adapt_every > 0 && o.adapt_swaps > 0 &&
                 !src.reserve_exchanges(std::min<int64_t>(o.adapt_swaps, 192), err)) {
                 if (o.adapt_swaps > 96 && src.reserve_exchanges(96, err)) {
@@ -15756,7 +15782,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: the prompt path's expert reads %s\n",
                              pd ? "go unbuffered (STRATA_PROMPT_DIRECT=1)" : ("stay buffered: " + pw).c_str());
             }
-            // #12768: the file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
+            // The file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
             // reader (set_io_prefetch refuses an unbuffered source) and stayed off after the switch to the file cache:
             // no read-ahead, no whole-blob preads on the prompt path.  Start them now under the same rule.  Measured on
             // an 8 GB card (UD-IQ4_XS, 18 GiB memory cap, cold file, 3 pairs): decode 57.9 -> 67.9 tok/s (+17 %, 95 %
@@ -20349,9 +20375,9 @@ int main(int argc, char** argv) {
         const bool a_inline = a_arena && a_env("STRATA_ADAPT_PICK_INLINE", 1) != 0;
         const bool a_wait = a_arena && a_env("STRATA_ADAPT_ASYNC_WAIT", 1) != 0;
         const size_t a_batch = a_arena ? (size_t) std::max(0, a_env("STRATA_ADAPT_ASYNC_BATCH", 0)) : 0;
-        // o.adapt_async_self (arena, one GPU, nothing explicit): the homes are set up, the job thread is created only when the
-        // session's measurement turns the asynchronous tier on (asw_*, in the decode loop)
-        const bool a_self = o.adapt_async_self && !o.adapt_async && a_arena && !drive.d.usage.empty();
+        // o.adapt_async_self (the arena or the resident RAM mode, one GPU, nothing explicit): the homes are set up, the job
+        // thread is created only when the session's measurement turns the asynchronous tier on (asw_*, in the decode loop)
+        const bool a_self = o.adapt_async_self && !o.adapt_async && (a_arena || o.resident_cpu_experts) && !drive.d.usage.empty();
         if ((o.adapt_async || a_self) && !drive.d.usage.empty() &&
             ((src.complement_ready() && src.exchange_capacity() >= 2 * a_cap) || a_arena)) {
             ahomes.push_back({&xcache, adapt_stream, adapt_ev, 0, false});
