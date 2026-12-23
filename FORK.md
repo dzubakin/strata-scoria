@@ -50,6 +50,10 @@ Hard-task gates against the strict form, 11 tasks, 18 passes a side:
   pack, UD-IQ4_XS; the three switches together have no gate on it.
 - Laptop, the tail skip with `STRATA_ECHOROUTE=res`, on UD-IQ4_XS: 171 of 198 against 180. It passes with a small loss:
   the fail rate is 4.5 points higher, the upper bound is 9.8 points.
+- Laptop, one of these tasks again with a varied first line, on the NVFP4 pack: the strict form solves it in 8 of 36
+  passes, the tail skip in 4 of 36, `STRATA_SPEC_FLY=0.1` alone in 3 of 36, all three switches in 3 of 36. The tail
+  skip with `STRATA_ECHOROUTE=res` ran on 18 of these lines: 4 against 6. The gap is not proven: the one-sided p is
+  0.09 or more for each. All four are below the strict form, so a loss is not excluded.
 - Desktop, `STRATA_SPEC_FLY=0.1` alone, on UD-IQ4_XS: the first gate did not pass, 174 of 198 against 188, upper bound
   11.7 points. Over half of that gap is one task. Its greedy passes on this box repeat long parts of each other, so they
   are not 18 independent draws. The task was run again with a varied first line: 2 of 18 passes solve it, the strict
