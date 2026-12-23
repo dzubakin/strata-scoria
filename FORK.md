@@ -45,7 +45,10 @@ Hard-task gates against the strict form, 11 tasks, 18 passes a side:
 - Laptop, the tail skip with `STRATA_ECHOROUTE=res`, on UD-IQ4_XS: 171 of 198 against 180. It passes with a small loss:
   the fail rate is 4.5 points higher, the upper bound is 9.8 points.
 - Desktop, `STRATA_SPEC_FLY=0.1` alone, on UD-IQ4_XS: 174 of 198 against 188. The upper bound is 11.7 points, so it does
-  not pass, and the desktop serves the strict form.
+  not pass, and the desktop serves the strict form. Most of the gap is one task. Its greedy passes on this box repeat
+  long parts of each other, so they are not 18 independent draws. With a varied first line the strict form solves that
+  task in 5 of 18 passes, not in 13. Without the task it is 169 of 180 against 175, upper bound 6.9 points: the loss is
+  not settled.
 
 ⚠ Measured on a build one engine commit older than the v0.2.26 release state. That commit changes a drafting path
 these settings do not take (a lookup window over 8 rows).

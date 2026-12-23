@@ -75,7 +75,10 @@ Hard-task gates against the strict form, 11 tasks, 18 passes a side:
 - Laptop, the tail skip with `STRATA_ECHOROUTE=res`, on UD-IQ4_XS: 171 of 198 against 180. It passes with a small loss:
   the fail rate is 4.5 points higher, the upper bound is 9.8 points.
 - Desktop, `STRATA_SPEC_FLY=0.1` alone, on UD-IQ4_XS: 174 of 198 against 188. The upper bound is 11.7 points, so it does
-  not pass, and the desktop serves the strict form.
+  not pass, and the desktop serves the strict form. Most of the gap is one task. Its greedy passes on this box repeat
+  long parts of each other, so they are not 18 independent draws. With a varied first line the strict form solves that
+  task in 5 of 18 passes, not in 13. Without the task it is 169 of 180 against 175, upper bound 6.9 points: the loss is
+  not settled.
 
 The desktop card runs undervolted (−175 mV GFX offset) under a 190 W power cap (stock 212 W), so it holds higher
 clocks than a stock card. A stock card may read lower; that is not measured. The earlier v0.2.26 rows and the
@@ -350,7 +353,10 @@ cmake --build build-cuda --target strata -j8
 - Ноутбук, `STRATA_ROUTE_TAIL_SKIP=3` и `STRATA_ECHOROUTE=res`, пак UD-IQ4_XS: 171 из 198 против 180. Проверка пройдена
   с небольшой потерей: доля ошибок выше на 4.5 п.п., верхняя граница — 9.8 п.п.
 - Десктоп, только `STRATA_SPEC_FLY=0.1`, пак UD-IQ4_XS: 174 из 198 против 188. Верхняя граница — 11.7 п.п., проверка не
-  пройдена, поэтому десктоп работает в строгом режиме.
+  пройдена, поэтому десктоп работает в строгом режиме. Почти вся разница — одна задача. Её проходы без сэмплинга на
+  этой машине повторяют друг друга большими кусками, это не 18 независимых попыток. Если менять первую строку промпта,
+  строгий режим решает её в 5 проходах из 18, а не в 13. Без этой задачи — 169 из 180 против 175, верхняя граница
+  6.9 п.п.: потеря не доказана и не исключена.
 
 Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W),
 поэтому держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Замеры на базе
