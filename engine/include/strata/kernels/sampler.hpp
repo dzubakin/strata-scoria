@@ -16,17 +16,32 @@
 #define STRATA_SCRIPT_HD
 #endif
 
+#if defined(__CUDACC__) || defined(__HIPCC__)
+#define STRATA_SAMPLER_HD __host__ __device__
+#else
+#define STRATA_SAMPLER_HD
+#endif
+
 namespace strata::kernels {
 
 // STRATA_SCRIPT_LOCK (include/strata/core/script_lock.hpp): a candidate whose first letter has script id `start` is
 // banned by a row whose mask `ban` has bit `start` set.  Bit 0 (no letter of a locked script) is never set.
 STRATA_SCRIPT_HD inline bool script_banned(uint64_t ban, unsigned start) { return start < 64u && ((ban >> start) & 1u) != 0; }
 
+// Greedy: `greedy`, a temperature <= 0, NaN, or below this floor.  A NaN used to fall through `t <= 0` into a uniform draw over the
+// top-k list (`t > 0 ? 1 / t : 0` made inv_t = 0): measured by sampler_parity, 4 of 4 picks were wrong.  Tiny positive values
+// (1e-30, 1e-5) already gave the argmax in that test; the floor only keeps 1 / t away from overflow at denormal scale.
+constexpr float kSamplerMinTemperature = 1e-4f;
+
+/// Whether a temperature asks for the argmax (the rule above).  One function for the four sites in sampler.cu and the host test
+/// (sampler_greedy_rule_test); written as `!(t >= floor)` so that a NaN is greedy.
+STRATA_SAMPLER_HD inline bool sampler_temperature_greedy(float t) { return !(t >= kSamplerMinTemperature); }
+
 struct SamplerParams {
     int top_k = 20;              // sampled path: 1..64 as given; 0 (off) or more than 64 keep the widest list, 64
     float top_p = 0.95f;         // 1.0 disables the filter
     float min_p = 0.0f;          // 0 disables; keeps tokens with p >= min_p * p_max (a prefix of the top_k list)
-    float temperature = 1.0f;    // <= 0 means greedy
+    float temperature = 1.0f;    // <= 0, NaN, or below kSamplerMinTemperature means greedy (sampler_temperature_greedy)
     int min_keep = 1;            // top_p keeps at least this many
     int penalty_last_n = 0;      // 0 disables; the window over `history` to count occurrences in
     float penalty_repeat = 1.0f;
