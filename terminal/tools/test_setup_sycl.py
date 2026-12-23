@@ -109,6 +109,7 @@ class CMakeOption(unittest.TestCase):
 
 class SyclVersion(unittest.TestCase):
     def setUp(self):
+        sys.path.insert(0, str(ROOT.parent / "engine"))    # sycl/ is a package of the engine tree, not of the Terminal's
         from sycl import setup_intel
         self.mod = setup_intel
 

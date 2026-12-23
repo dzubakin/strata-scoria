@@ -38,8 +38,7 @@ def ud_go(folder, run, said=None, warned=None, room=True, busy=False):
     patches = [mock.patch.object(setup, "run", run), mock.patch.object(setup, "qwen4_mtp_repos", lambda probe=True: [D.HF, D.MS]),
                mock.patch.object(setup, "say", lambda *a, **k: said.append(" ".join(map(str, a)))), mock.patch.object(setup, "warn", lambda *a, **k: warned.append(" ".join(map(str, a)))),
                mock.patch.object(setup, "ok", lambda *a, **k: said.append(" ".join(map(str, a)))), mock.patch.object(DS, "in_use", lambda p: busy)]
-    if room is not True:
-        patches.append(mock.patch.object(setup, "free_gb", lambda p: room))
+    patches.append(mock.patch.object(setup, "free_gb", lambda p: 1000.0 if room is True else room))
     with contextlib.ExitStack() as stack:
         for p in patches:
             stack.enter_context(p)

@@ -82,7 +82,8 @@ class UnslothDrafter(unittest.TestCase):
 
     def go(self, folder, run):
         a, b, c = quiet()
-        with a, b, c, mock.patch.object(setup, "run", run), mock.patch.object(setup, "qwen4_mtp_repos", lambda probe=True: [HF, MS]):
+        with a, b, c, mock.patch.object(setup, "free_gb", lambda p: 1000.0), \
+                mock.patch.object(setup, "run", run), mock.patch.object(setup, "qwen4_mtp_repos", lambda probe=True: [HF, MS]):
             return setup.qwen4_gguf_mtp_rt(folder, UD)
 
     def test_an_install_of_the_earlier_weights_is_made_again_once(self):
