@@ -31,12 +31,14 @@ last two rows on this v0.2.34 line:
 | RX 7800 XT | plus `STRATA_ROUTE_WIN=1`: the served form now | | 105.9-111.7 | `STRATA_ROUTE_WIN=1` alone: decode +4.76 %, 8 pairs |
 | RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | the served form | 1824-1826 ⚠ | 101.5-112.9 ⚠ | rows of one bench, no pair |
 | RX 7800 XT | v0.2.34: the served form now, lossy switches on | 2370-2375 | 119.6-143.0 | 2 starts, 3 answers each, no pair |
-| RTX 5060 Laptop | v0.2.34: the served form now, lossy switches on, `--max-context 131072`, GPU power up to 115 W | 4918-4954 | 141.3-184.5 | 2 starts, 4 answers each, no pair |
+| RTX 5060 Laptop | v0.2.34: the served form now, lossy switches on, `--max-context 131072`, GPU power up to 115 W | 4946-4952 | 130.9-161.0 | 2 starts, 4 answers each, no pair |
 
-The lossy switches of the v0.2.34 rows: `STRATA_ROUTE_TAIL_SKIP=3` and `STRATA_SPEC_FLY=0.1` on both boxes,
+The lossy switches of the v0.2.34 rows: `STRATA_ROUTE_TAIL_SKIP=3` on both boxes, `STRATA_SPEC_FLY=0.1` on the desktop,
 `STRATA_ECHOROUTE=res` on the laptop. With all of them off and no RAM cap: decode 114.1-140.0 tok/s on the desktop
-(1 start), 112.2-130.8 tok/s on the laptop (2 starts); prefill stays. The hard-task gate result
-TODO(laptop, hard-task counts) covers the tail skip alone.
+(1 start), 112.2-130.8 tok/s on the laptop (2 starts); prefill stays. Hard-task gate of the laptop form against the
+strict form, 11 tasks, 18 passes a side: 171 of 198 answers are correct, the strict form has 180 of 198. The form
+passes with a small loss: the fail rate is 4.5 points higher, and its one-sided 95 % upper bound is 9.8 points against
+a limit of 10. With the tail skip alone 178 of 198 are correct. The desktop form has no such gate.
 
 ⚠ Measured on a build one engine commit older than the v0.2.26 release state. That commit changes a drafting path
 these settings do not take (a lookup window over 8 rows).
@@ -72,8 +74,8 @@ What the fork adds for this model:
   flat. Under 16 GiB: decode +10.9 %, [−1.5, +23.3], 3 pairs; prefill −1.9 %. The default form at 22 GiB gains
   nothing (−0.5 %, 3 pairs). With no cap the switch stays off. `--adapt-async 0` or `STRATA_ADAPT_ASYNC=0` keeps the
   blocking tier. The expert arena's room check counts the lazy K/V copy's growth up to `--max-context`, so a capped
-  form sizes its context. Under 22 GiB, `--max-context 262144` keeps the arena (decode 172 tok/s, prefill 4930 tok/s);
-  the full 371712 falls back to the RAM copy (decode 150 tok/s, prefill 4026 tok/s). The rows are not in this
+  form sizes its context. Under 22 GiB, `--max-context 262144` keeps the arena (decode 156 tok/s, prefill 4926 tok/s);
+  the full 371712 falls back to the RAM copy (decode 143 tok/s, prefill 4051 tok/s). The rows are not in this
   repository.
 
 ## RAM savings
@@ -328,7 +330,7 @@ you set its knob, except the rows marked "always on". With no fork knob set, the
 | A rows-aware PCIe pick for the missed experts | `STRATA_PCIE_ROWS` | off / off | no separate measurement |
 | Verify: the CPU expert rows of a layer join before the next layer's FFN read; a stats counter | `STRATA_VERIFY_DEFER_CPU`, `STRATA_VERIFY_DEFER_CPU_STATS` | off / off | no separate measurement |
 | CPU pool workers wait by MONITORX/MWAITX (x86-64, GCC or Clang build) | `STRATA_POOL_UMWAIT`, `STRATA_POOL_UMWAIT_C02` | off / off | no separate measurement |
-| Loose verification of the draft: a miss at a high-entropy row is kept when the next rows match; lossy | `STRATA_SPEC_FLY=<theta>` | 0.1 / 0.1 | no proof directory |
+| Loose verification of the draft: a miss at a high-entropy row is kept when the next rows match; lossy | `STRATA_SPEC_FLY=<theta>` | 0.1 / off | no proof directory |
 | Core-protected residency routing, a port of upstream PR 9339; lossy | `STRATA_ECHOROUTE=res`, `balanced` or `fast` | off / res | no proof directory |
 | The prompt read pulls its host tables and PLE rows by a kernel, off the expert copy queue | `STRATA_PREFILL_PULL=1` | off / on | no proof directory |
 | The NVFP4 prompt experts run on pipelined bulk-copy kernels (CUDA) | `STRATA_PF_FP4_PIPE=1` | off / on | no proof directory |

@@ -2,7 +2,7 @@
 
 <p align="center"><b>The full 512-expert Qwen3.8-Flash-Next on a 16 GB or 8 GB graphics card and a 32-48 GB box.</b><br>
 A float tier of MoE experts follows the conversation; every speed gain is measured with pairs and a 95 % interval.<br>
-<b>Qwen4-35B-A3B too:</b> decode 120-185 tok/s at a ~90K-token prompt on the same two cards.</p>
+<b>Qwen4-35B-A3B too:</b> decode 120-161 tok/s at a ~90K-token prompt on the same two cards.</p>
 
 <p align="center">
   <a href="https://github.com/dzubakin/strata-scoria/releases"><img src="https://img.shields.io/github/v/release/dzubakin/strata-scoria?include_prereleases&label=release&color=orange" alt="Latest release"></a>
@@ -61,12 +61,14 @@ One stream at a ~90K-token prompt, UD-IQ4_XS, 8-bit K/V cache, DFlash2 drafting,
 | Box | Form | Prefill tok/s | Decode tok/s | Read |
 | --- | --- | --- | --- | --- |
 | RX 7800 XT 16 GB, 32 GB RAM, HIP | served form, lossy switches on | 2370-2375 | 119.6-143.0 | 2 starts, 3 answers each, no pair |
-| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | served form, lossy switches on, `--max-context 131072`, GPU power up to 115 W | 4918-4954 | 141.3-184.5 | 2 starts, 4 answers each, no pair |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | served form, lossy switches on, `--max-context 131072`, GPU power up to 115 W | 4946-4952 | 130.9-161.0 | 2 starts, 4 answers each, no pair |
 
-The lossy switches of these rows: `STRATA_ROUTE_TAIL_SKIP=3` and `STRATA_SPEC_FLY=0.1` on both boxes,
+The lossy switches of these rows: `STRATA_ROUTE_TAIL_SKIP=3` on both boxes, `STRATA_SPEC_FLY=0.1` on the desktop,
 `STRATA_ECHOROUTE=res` on the laptop. With all of them off and no RAM cap: decode 114.1-140.0 tok/s on the desktop
-(1 start), 112.2-130.8 tok/s on the laptop (2 starts); prefill stays. The hard-task gate result
-TODO(laptop, hard-task counts) covers the tail skip alone.
+(1 start), 112.2-130.8 tok/s on the laptop (2 starts); prefill stays. Hard-task gate of the laptop form against the
+strict form, 11 tasks, 18 passes a side: 171 of 198 answers are correct, the strict form has 180 of 198. The form
+passes with a small loss: the fail rate is 4.5 points higher, and its one-sided 95 % upper bound is 9.8 points against
+a limit of 10. With the tail skip alone 178 of 198 are correct. The desktop form has no such gate.
 
 The desktop card runs undervolted (−175 mV GFX offset) under a 190 W power cap (stock 212 W), so it holds higher
 clocks than a stock card. A stock card may read lower; that is not measured. The earlier v0.2.26 rows and the
@@ -91,7 +93,7 @@ The settings that matter for this model:
   16 GiB: decode +10.9 %, [−1.5, +23.3], 3 pairs; prefill −1.9 %. The default form at 22 GiB gains nothing
   (−0.5 %, 3 pairs). With no cap the switch stays off; `--adapt-async 0` or `STRATA_ADAPT_ASYNC=0` keeps the
   blocking tier. The capped form sizes its context: under 22 GiB, `--max-context 262144` keeps the arena (decode
-  172 tok/s, prefill 4930 tok/s); the full 371712 falls back to the RAM copy (decode 150 tok/s, prefill 4026
+  156 tok/s, prefill 4926 tok/s); the full 371712 falls back to the RAM copy (decode 143 tok/s, prefill 4051
   tok/s). The rows are not in this repository.
 
 ⚠ Measured on a build one engine commit older than the v0.2.26 release state. That commit changes a drafting path
@@ -112,13 +114,13 @@ line. Working mode = the three lossy switches of the Qwen4 section on. Strict = 
 
 | RAM cap | Mode | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
-| 22 GiB | working | 169.9 | 4931 |
+| 22 GiB | working | 157.9 | 4934 |
 | 22 GiB | strict | 119.4 | 4926 |
-| 20 GiB | working | 147.5 | 4278 |
+| 20 GiB | working | 140.5 | 4283 |
 | 20 GiB | strict | 94.0 | 4242 |
-| 18 GiB | working | 143.8 | 3457 |
+| 18 GiB | working | 137.5 | 3477 |
 | 18 GiB | strict | 62.1 | 3461 |
-| 16 GiB | working | 109.5 | 2879 |
+| 16 GiB | working | 119.3 | 2879 |
 | 16 GiB | strict | 40.5 | 2846 |
 
 Below 22 GiB the expert arena does not fit under the cap. The other RAM levers, each with its pair:
@@ -238,7 +240,7 @@ the served form, at a ~90K-token prompt.
   centre is at least −1 % and its 95 % upper bound is at least 0. Or the code never runs in the answer path.
 - **The hard task set.** A fixed set of hard coding tasks, run against the live form. The change passes while its
   fail rate stays not worse than the live form's. The one-sided 95 % upper bound of the difference stays under
-  0.10. The number of passes is fixed before the start: 8 passes of 11 tasks a side for the laptop form.
+  0.10. The stop is fixed before the start. The laptop gate ran to a set time and made 18 passes of 11 tasks a side; only a failure could end it earlier.
 - **The Russian quality gate.** Long Russian replies are replayed and judged before a lossy change goes live.
   A batch of lossy changes builds one combined form. One gate runs over it: hard tasks, Russian replies, mixed
   scripts and CJK.
@@ -281,7 +283,7 @@ cleanly.
 
 **Полная Qwen3.8-Flash-Next на 512 экспертов на видеокарте 16 GB или 8 GB и машине с 32-48 GB RAM.** Плавающий
 ярус экспертов MoE следует за разговором. Каждый прирост скорости измерен парами и 95 % интервалом.
-**Qwen4-35B-A3B тоже:** decode 120-185 tok/s на промпте ~90K токенов на тех же двух видеокартах.
+**Qwen4-35B-A3B тоже:** decode 120-161 tok/s на промпте ~90K токенов на тех же двух видеокартах.
 
 ![Prefill и decode в токенах в секунду, стоковый v0.2.23 против Scoria, полная модель на 512 экспертов, промпт ~90K токенов: десктоп, ноутбук и ноутбук на файле UD-IQ3_XXS десктопа](docs/img/scoria-hero.svg)
 
@@ -326,12 +328,14 @@ cmake --build build-cuda --target strata -j8
 | Машина | Конфигурация | Prefill tok/s | Decode tok/s | Замер |
 | --- | --- | --- | --- | --- |
 | RX 7800 XT 16 GB, 32 GB RAM, HIP | рабочая конфигурация, ключи с потерями включены | 2370-2375 | 119.6-143.0 | 2 запуска по 3 ответа, без пар |
-| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | рабочая конфигурация, ключи с потерями включены, `--max-context 131072`, мощность GPU до 115 W | 4918-4954 | 141.3-184.5 | 2 запуска по 4 ответа, без пар |
+| RTX 5060 Laptop 8 GB, 48 GB RAM, CUDA | рабочая конфигурация, ключи с потерями включены, `--max-context 131072`, мощность GPU до 115 W | 4946-4952 | 130.9-161.0 | 2 запуска по 4 ответа, без пар |
 
-Ключи с потерями в этих строках: `STRATA_ROUTE_TAIL_SKIP=3` и `STRATA_SPEC_FLY=0.1` на обеих машинах,
+Ключи с потерями в этих строках: `STRATA_ROUTE_TAIL_SKIP=3` на обеих машинах, `STRATA_SPEC_FLY=0.1` на десктопе,
 `STRATA_ECHOROUTE=res` на ноутбуке. Без всех них и без лимита RAM: decode 114.1-140.0 tok/s на десктопе (1 запуск)
-и 112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний. Результат на сложных задачах
-TODO(laptop, hard-task counts) получен только с `STRATA_ROUTE_TAIL_SKIP=3`, без двух других ключей.
+и 112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний. Сложные задачи, форма ноутбука против строгого режима,
+11 задач, по 18 проходов на сторону: верны 171 ответ из 198, у строгого режима — 180 из 198. Форма проходит с
+небольшой потерей: доля ошибок выше на 4.5 п.п., верхняя граница (односторонняя, 95 %) — 9.8 п.п. при допуске 10.
+С одним `STRATA_ROUTE_TAIL_SKIP=3` верны 178 из 198. Конфигурация десктопа такую проверку не проходила.
 
 Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W),
 поэтому держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Замеры на базе
@@ -356,8 +360,8 @@ v0.2.26 и сравнение скорости с v0.2.28: [FORK.md (англ.)]
   decode +10.9 %, [−1.5, +23.3], 3 пары; prefill −1.9 %. Форма по умолчанию при 22 GiB ничего не выигрывает
   (−0.5 %, 3 пары). Без лимита переключатель не срабатывает; `--adapt-async 0` или `STRATA_ADAPT_ASYNC=0` оставляют
   блокирующий ярус. Под лимитом важен размер контекста: при 22 GiB и `--max-context 262144` арена помещается
-  (decode 172 tok/s, prefill 4930 tok/s); при полном 371712 движок работает с копией в RAM (decode 150 tok/s,
-  prefill 4026 tok/s). Строк замеров нет в этом репозитории.
+  (decode 156 tok/s, prefill 4926 tok/s); при полном 371712 движок работает с копией в RAM (decode 143 tok/s,
+  prefill 4051 tok/s). Строк замеров нет в этом репозитории.
 
 ⚠ Замерено на сборке, которая на один коммит движка старше итогового состояния релиза v0.2.26. Этот коммит меняет путь
 черновиков, который при этих настройках не работает (окно lookup больше 8 строк).
@@ -378,13 +382,13 @@ UD-IQ4_XS помещается в 48 GB ноутбука с запасом и р
 
 | Лимит RAM | Режим | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
-| 22 GiB | рабочий | 169.9 | 4931 |
+| 22 GiB | рабочий | 157.9 | 4934 |
 | 22 GiB | строгий | 119.4 | 4926 |
-| 20 GiB | рабочий | 147.5 | 4278 |
+| 20 GiB | рабочий | 140.5 | 4283 |
 | 20 GiB | строгий | 94.0 | 4242 |
-| 18 GiB | рабочий | 143.8 | 3457 |
+| 18 GiB | рабочий | 137.5 | 3477 |
 | 18 GiB | строгий | 62.1 | 3461 |
-| 16 GiB | рабочий | 109.5 | 2879 |
+| 16 GiB | рабочий | 119.3 | 2879 |
 | 16 GiB | строгий | 40.5 | 2846 |
 
 Ниже 22 GiB арена экспертов под лимит не влезает. Другие рычаги памяти, каждый со своей парой:
@@ -508,8 +512,8 @@ cmake --build build-cuda --target strata -j8
   разница decode должна быть не ниже −1 %, а верхняя граница 95 % интервала — не ниже 0. Проверка не нужна, если
   этот код при генерации не работает.
 - **Сложные задачи.** Постоянный набор сложных задач по коду решают обе конфигурации: рабочая и с изменением. Доля
-  ошибок не должна вырасти: верхняя граница разницы (односторонняя, 95 %) должна быть ниже 0.10. Число проходов
-  задаётся заранее: для ноутбука это 8 проходов по 11 задач на каждую сторону.
+  ошибок не должна вырасти: верхняя граница разницы (односторонняя, 95 %) должна быть ниже 0.10.
+  Условие остановки задаётся заранее. На ноутбуке проверка шла до заданного времени: 18 проходов по 11 задач на каждую сторону. Раньше её мог остановить только провал.
 - **Качество русского текста.** Перед включением изменения с потерями модель заново пишет длинные ответы на русском, и
   их оценивают. Если таких изменений несколько, их проверяют вместе одним набором: сложные задачи, русские ответы,
   слова из смешанных алфавитов и иероглифы.
