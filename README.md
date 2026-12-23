@@ -110,7 +110,8 @@ to spare. The engine also serves it under a RAM cap.
 
 The laptop under caps, Qwen4-35B-A3B UD-IQ4_XS, with what this repository ships: its expert ranking and the
 default 4 GiB RAM headroom. A ~90K-token prompt, `--max-context 131072`, one run a row, no pair, on the v0.2.34
-line. Working mode = the three lossy switches of the Qwen4 section on. Strict = all three off:
+line. Working mode = the two lossy switches of the laptop on, `STRATA_ROUTE_TAIL_SKIP=3` and
+`STRATA_ECHOROUTE=res`. Strict = both off:
 
 | RAM cap | Mode | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
@@ -240,7 +241,8 @@ the served form, at a ~90K-token prompt.
   centre is at least −1 % and its 95 % upper bound is at least 0. Or the code never runs in the answer path.
 - **The hard task set.** A fixed set of hard coding tasks, run against the live form. The change passes while its
   fail rate stays not worse than the live form's. The one-sided 95 % upper bound of the difference stays under
-  0.10. The stop is fixed before the start. The laptop gate ran to a set time and made 18 passes of 11 tasks a side; only a failure could end it earlier.
+  0.10. The stop is fixed before the start. The laptop gate ran to a set time and made 18 passes of 11 tasks a
+  side; only a failure could end it earlier.
 - **The Russian quality gate.** Long Russian replies are replayed and judged before a lossy change goes live.
   A batch of lossy changes builds one combined form. One gate runs over it: hard tasks, Russian replies, mixed
   scripts and CJK.
@@ -335,7 +337,7 @@ cmake --build build-cuda --target strata -j8
 и 112.2-130.8 tok/s на ноутбуке (2 запуска); prefill прежний. Сложные задачи, форма ноутбука против строгого режима,
 11 задач, по 18 проходов на сторону: верны 171 ответ из 198, у строгого режима — 180 из 198. Форма проходит с
 небольшой потерей: доля ошибок выше на 4.5 п.п., верхняя граница (односторонняя, 95 %) — 9.8 п.п. при допуске 10.
-С одним `STRATA_ROUTE_TAIL_SKIP=3` верны 178 из 198. Конфигурация десктопа такую проверку не проходила.
+С одним `STRATA_ROUTE_TAIL_SKIP=3` верны 178 из 198. Конфигурацию десктопа так не проверяли.
 
 Видеокарта десктопа работает с андервольтом (смещение GFX −175 mV) под лимитом мощности 190 W (сток 212 W),
 поэтому держит частоты выше стоковой карты. Стоковая карта может показать меньше; это не замерено. Замеры на базе
@@ -378,7 +380,8 @@ UD-IQ4_XS помещается в 48 GB ноутбука с запасом и р
 
 Ноутбук под лимитами, Qwen4-35B-A3B UD-IQ4_XS. Всё взято из этого репозитория: рейтинг экспертов из поставки и
 запас RAM 4 GiB по умолчанию. Промпт ~90K токенов, `--max-context 131072`, один прогон на строку, без пар, сборка
-на базе v0.2.34. Рабочий режим — все три ключа с потерями из раздела Qwen4 включены, строгий — все три выключены:
+на базе v0.2.34. Рабочий режим — включены оба ключа ноутбука с потерями, `STRATA_ROUTE_TAIL_SKIP=3` и
+`STRATA_ECHOROUTE=res`; строгий — оба выключены:
 
 | Лимит RAM | Режим | Decode tok/s | Prefill tok/s |
 | --- | --- | --- | --- |
@@ -512,8 +515,9 @@ cmake --build build-cuda --target strata -j8
   разница decode должна быть не ниже −1 %, а верхняя граница 95 % интервала — не ниже 0. Проверка не нужна, если
   этот код при генерации не работает.
 - **Сложные задачи.** Постоянный набор сложных задач по коду решают обе конфигурации: рабочая и с изменением. Доля
-  ошибок не должна вырасти: верхняя граница разницы (односторонняя, 95 %) должна быть ниже 0.10.
-  Условие остановки задаётся заранее. На ноутбуке проверка шла до заданного времени: 18 проходов по 11 задач на каждую сторону. Раньше её мог остановить только провал.
+  ошибок не должна вырасти: верхняя граница разницы (односторонняя, 95 %) должна быть ниже 0.10. Условие
+  остановки задаётся заранее. На ноутбуке проверка шла до заданного времени: 18 проходов по 11 задач на каждую
+  сторону. Раньше её мог остановить только провал.
 - **Качество русского текста.** Перед включением изменения с потерями модель заново пишет длинные ответы на русском, и
   их оценивают. Если таких изменений несколько, их проверяют вместе одним набором: сложные задачи, русские ответы,
   слова из смешанных алфавитов и иероглифы.
