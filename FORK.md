@@ -37,6 +37,12 @@ The lossy switches of the v0.2.34 laptop row: `STRATA_ROUTE_TAIL_SKIP=3`, `STRAT
 `STRATA_ECHOROUTE=res`. The desktop row has all three off. The laptop with all of them off and no RAM cap: decode
 112.2-130.8 tok/s (2 starts); prefill stays.
 
+Strict turns off these three switches and nothing else, so it is not bit-exact. Both boxes keep the 8-bit K/V cache
+and faster kernels whose output differs from the reference: `STRATA_PF_MXFP8`, `STRATA_PF_MXFP8_HCDOWN`,
+`STRATA_PF_R16`, `STRATA_GDN_BCHUNK` and `STRATA_SELECT_F16=2` on the laptop, `STRATA_HIP_WMMA`, `STRATA_PF_GEMM`,
+`STRATA_SELECT_WMMA` and `STRATA_ROUTE_WIN` on the desktop. Both sides of the gates below have them, so the gates do
+not measure their cost.
+
 Hard-task gates against the strict form, 11 tasks, 18 passes a side:
 
 - Laptop, all three switches, on the NVFP4 pack: 169 of 198 answers are correct, the strict form has 172. The fail rate
