@@ -2980,6 +2980,15 @@ class OutputParser:
         """The text so far leaves the next character inside a code fence, inline code or an indented code block."""
         return bool(self.fence) or (self.ticks + self.line.count("`")) % 2 == 1 or self._in_indented_block()
 
+    def _stray_backtick(self) -> bool:
+        """#14622: the answer's current line holds an odd backtick count and prose follows its last backtick,
+        so the mark is stray and not an open span, as #4923 reads a completed line.  A backtick at the line's
+        end or followed by markup still opens a span (#804/#1058); a span carried from an earlier line stays."""
+        line = self.line
+        return (not self.fence and not self._in_indented_block() and not self.ticks % 2
+                and (self.ticks + line.count("`")) % 2
+                and line[line.rfind("`") + 1:].strip()[:1] not in ("", "<"))
+
     def _quoted_think_end(self, i: int) -> bool | None:
         """#537: the `</think>` at self.buf[i] is the model quoting the tag while it thinks, not the end of the
         thinking: written right after an OPENING quote or backtick and followed by anything but a line break, as in
@@ -3814,9 +3823,10 @@ class OutputParser:
                     return out
                 # #1058: an opener inside a code fence or inline code is text (a quoted example), never a call.  The
                 # text before it decides, so streamed and whole outputs agree.  Mid-sentence openers still count.
+                # #14622: a stray backtick of the line itself (#4923's rule) does not quote the tag.
                 snap = self._snap()
                 self._track(self.buf[:i])
-                in_code = self._in_code()
+                in_code = self._in_code() and not self._stray_backtick()
                 self._restore(snap)
                 if in_code:
                     out.append(Event("content", self._track(self.buf[:i + len(CALL_START)])))
