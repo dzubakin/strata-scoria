@@ -140,10 +140,13 @@ int main() {
     Rdna23Props s = navi32("AMD Radeon RX 7800 XT", 0x747e, 60, 16);
     s.totalGlobalMem = 16368ull << 20;   // what the PC reports (report-o9686a)
     CHECK(rdna23_match_props(s) == Rdna23Card::Rx7800Xt);
-    CHECK(rdna23_match_props(navi32("AMD Radeon RX 7700 XT", 0x747f, 54, 12)) == Rdna23Card::None);   // other numbers
+    CHECK(rdna23_match_props(navi32("AMD Radeon RX 7700 XT", 0x747e, 54, 12)) == Rdna23Card::None);   // the RX 7700 XT itself
+    CHECK(rdna23_match_props(navi32("AMD Radeon", 0x747e, 54, 12)) == Rdna23Card::None);              // the same with no model name
+    CHECK(rdna23_match_props(navi32("AMD Radeon RX 7700 XT", 0x747e, 60, 16)) == Rdna23Card::None);   // the name alone refuses
+    CHECK(rdna23_match_props(navi32("AMD Radeon RX 7800 XT", 0x747e, 54, 16)) == Rdna23Card::None);   // the CU count alone refuses
     CHECK(rdna23_match_props(navi32("AMD Radeon RX 7800 XT", 0x747e, 54, 12)) == Rdna23Card::None);   // our name, its numbers
     CHECK(rdna23_match_props(navi32("AMD Radeon RX 7800 XT", 0x747e, 60, 12)) == Rdna23Card::None);   // not its memory
-    CHECK(rdna23_match_props(navi32("AMD Radeon", 0x747f, 60, 16)) == Rdna23Card::None);              // the 7700 XT's ID
+    CHECK(rdna23_match_props(navi32("AMD Radeon", 0x747f, 60, 16)) == Rdna23Card::None);              // another PCI ID
     CHECK(!strata::core::rdna23_is_navi31(Rdna23Card::Rx7800Xt));
     CHECK(!strata::core::rdna23_is_navi22(Rdna23Card::Rx7800Xt));
     // Navi 21, PCI 0x73BF: 6800 XT (36/72) and 6900 XT (40/80) take the RX 6700 XT's path; 6800 (30/60) stays refused
