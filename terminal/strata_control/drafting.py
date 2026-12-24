@@ -2630,12 +2630,17 @@ def apply(cfg: dict[str, Any], *, klass: str = "other", data_dir: str | Path | N
                 conf_val = qwen4_conf_for(backend, archs, vram_mib, held)
                 win_val = qwen4_window_for(backend, archs, vram_mib, held)
                 flags[flags.index("--draft-conf") + 1] = kept_conf if kept_conf is not None else f"{conf_val:g}"
-                flags[flags.index("--spec") + 1] = str(win_val)
-                if _flag_value(mine, "--spec") is None:
+                kept_spec = _flag_value(mine, "--spec")
+                if kept_spec is None:
+                    flags[flags.index("--spec") + 1] = str(win_val)
                     base = _without_flag(base, "--spec")
-                else:
+                elif _flag_value(base, "--spec") == kept_spec:
                     i = flags.index("--spec")
                     del flags[i:i + 2]
+                else:
+                    # #11127: apply the user's --spec pin even when base has no --spec (or a stale one).
+                    base = _without_flag(base, "--spec")
+                    flags[flags.index("--spec") + 1] = kept_spec
                 cfg["args"] = base + flags
                 return decision
             cfg["args"] = clean_args
@@ -2703,12 +2708,17 @@ def apply(cfg: dict[str, Any], *, klass: str = "other", data_dir: str | Path | N
         kept_cap = _flag_value(mine, "--draft-cap")       # the person's own DFlash2 window cap (engine --draft-cap) stays
         if kept_cap is not None:
             flags += ["--draft-cap", kept_cap]
-        flags[flags.index("--spec") + 1] = str(window_for(backend, archs, vram_mib, held))
-        if _flag_value(mine, "--spec") is None:
+        kept_spec = _flag_value(mine, "--spec")
+        if kept_spec is None:
+            flags[flags.index("--spec") + 1] = str(window_for(backend, archs, vram_mib, held))
             base = _without_flag(base, "--spec")              # the DFlash2 window; the person's own --spec stays
-        else:
+        elif _flag_value(base, "--spec") == kept_spec:
             i = flags.index("--spec")
             del flags[i:i + 2]
+        else:
+            # #11127: apply the user's --spec pin even when base has no --spec (or a stale one).
+            base = _without_flag(base, "--spec")
+            flags[flags.index("--spec") + 1] = kept_spec
         cfg["args"] = base + flags
     return decision
 
