@@ -17312,7 +17312,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "strata generate: the prompt path's expert reads %s\n",
                              pd ? "go unbuffered (STRATA_PROMPT_DIRECT=1)" : ("stay buffered: " + pw).c_str());
             }
-            // #12768: the file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
+            // the file tier started unbuffered, so the Linux io defaults at the source's setup found no mapped
             // reader (set_io_prefetch refuses an unbuffered source) and stayed off after the switch to the file cache:
             // no read-ahead, no whole-blob preads on the prompt path.  Start them now under the same rule.  Measured on
             // an 8 GB card (UD-IQ4_XS, 18 GiB memory cap, cold file, 3 pairs): decode 57.9 -> 67.9 tok/s (+17 %, 95 %

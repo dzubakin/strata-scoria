@@ -643,7 +643,7 @@ macro(strata_cpu_native_experts)
              STRATA_FORCE_ISA=avx $<TARGET_FILE:native_arithmetic_parity>)
     add_test(NAME native_arithmetic_parity_kq256 COMMAND ${CMAKE_COMMAND} -E env
              STRATA_KQ256=1 $<TARGET_FILE:native_arithmetic_parity>)
-    # #13432: the Q4_K down's grouped rows, bit for bit against the per-token dot
+    # the Q4_K down's grouped rows, bit for bit against the per-token dot
     add_test(NAME native_arithmetic_parity_kq_down COMMAND ${CMAKE_COMMAND} -E env
              STRATA_KQ_DOWN_Q4K=1 $<TARGET_FILE:native_arithmetic_parity>)
     add_test(NAME native_arithmetic_parity_mt1 COMMAND ${CMAKE_COMMAND} -E env STRATA_IQ_MT_MIN=1 $<TARGET_FILE:native_arithmetic_parity>)

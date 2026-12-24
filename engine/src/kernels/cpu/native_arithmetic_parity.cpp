@@ -117,7 +117,7 @@ int main() {
         if (!check_format(pair.first, pair.second, 64)) return 1;
     // STRATA_KQ256 selects grouped Q4_K/Q5_1/Q8_0 kernels only when their target arithmetic matches.
     if (!check_format(12, 7, 64) || !check_format(12, 8, 64)) return 1;
-    // #13432: the Q4_K down of the live form.  ff is a whole number of Q4_K blocks.  With STRATA_KQ_DOWN_Q4K=1
+    // the Q4_K down of the live form.  ff is a whole number of Q4_K blocks.  With STRATA_KQ_DOWN_Q4K=1
     // the grouped rows take it, and this checks them against the per-token dot bit for bit.  Unset, both sides
     // are the per-token dot, and the case still checks the geometry and the generic loop.
     if (!check_format(12, 12, 256) || !check_format(12, 12, 512)) return 1;

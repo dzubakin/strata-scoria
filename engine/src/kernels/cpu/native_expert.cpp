@@ -968,7 +968,7 @@ void native_down_rows_impl(const NativeFmt& f, const uint8_t* blob, const void* 
         kq256_rows(f.d_type, blob + f.down_off, f.d_row, (int) f.n_ff, hq, nt, out, r0, r1);
         return;
     }
-    // #13432, OPT-IN: STRATA_KQ_DOWN_Q4K=1 gives the Q4_K down of the live form its multi-token rows.
+    // OPT-IN: STRATA_KQ_DOWN_Q4K=1 gives the Q4_K down of the live form its multi-token rows.
     // The 512-bit arm takes kq512_rows' type-12 branch, the gate/up tile.  kq512_ok checks it bit-exact like
     // the gate/up rows.  Its own floor is STRATA_KQ512_DOWN_MIN, default 2.  A down row is 2-3 Q4_K blocks.
     // The gate/up floor of 8 was measured on 20-block rows.  The AVX-2 arm takes kq256_rows from 2 tokens up,

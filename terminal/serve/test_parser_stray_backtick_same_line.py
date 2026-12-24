@@ -1,4 +1,4 @@
-"""#14622: an odd number of backticks on the tag's own line hid the tool call that followed them.
+"""An odd number of backticks on the tag's own line hid the tool call that followed them.
 
 A model quoting a hook message wrote prose with backticks of its own and left the count odd ("...matching `'` ...
 use `"..."`, `$'...'` ..."), then wrote its real call on the same line.  The inline-code parity counted the odd
@@ -62,7 +62,7 @@ class StrayBacktickOnTheTagLine(unittest.TestCase):
                 self.assertNotIn("<tool_call>", answer)
 
     def test_a_call_on_its_own_line_after_a_stray_backtick_line_is_a_call(self):
-        # The #4923 shape with the call on the next line: already a call before #14622, kept.
+        # The #4923 shape with the call on the next line: already a call before the fix, kept.
         text = REPORT_LINE + ":\n" + CALL
         for recover, chunk, (calls, answer) in self.each(text):
             with self.subTest(recover=recover, chunk=chunk):

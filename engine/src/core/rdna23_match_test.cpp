@@ -1,4 +1,4 @@
-// src/core/rdna23_match_test.cpp - which cards STRATA_RDNA23 takes (rdna23_match_props, header only, no GPU): the RX 7900 XT, the RX 7800 XT (#12505),
+// src/core/rdna23_match_test.cpp - which cards STRATA_RDNA23 takes (rdna23_match_props, header only, no GPU): the RX 7900 XT, the RX 7800 XT,
 // the Navi 22 desktop cards (RX 6700 XT, RX 6750 XT, RX 6700), and the RX 6800 XT, by name; the PCI ID only when the runtime gives no model name.
 // The other parts that share the PCI IDs (0x73DF: RX 6800M, RX 6850M XT; 0x744C: RX 7900 XTX, RX 7900 GRE; 0x747E: RX 7700 XT; 0x73BF: RX 6800, RX 6900 XT) are refused.
 #include "strata/core/rdna23_opt.hpp"
@@ -132,7 +132,7 @@ int main() {
     CHECK(!strata::core::rdna23_is_navi31(Rdna23Card::Rx6700Xt));
     CHECK(rdna23_match_props(navi31("AMD Radeon", 0x744c, 84, 20)) == Rdna23Card::Rx7900Xt);
     CHECK(rdna23_match_props(navi31("AMD Radeon", 0x744c, 96, 24)) == Rdna23Card::None);       // the XTX's counts
-    // Navi 32, PCI 0x747E: the RX 7800 XT (#12505); the RX 7700 XT shares the ID with 54 CUs and 12 GB
+    // Navi 32, PCI 0x747E: the RX 7800 XT; the RX 7700 XT shares the ID with 54 CUs and 12 GB
     CHECK(rdna23_match_props(navi32("AMD Radeon RX 7800 XT", 0x747e, 60, 16)) == Rdna23Card::Rx7800Xt);
     CHECK(rdna23_match_props(navi32("AMD Radeon RX 7800 XT", 0x747e, 30, 16)) == Rdna23Card::Rx7800Xt);   // the WGP count
     CHECK(rdna23_match_props(navi32("AMD Radeon", 0x747e, 60, 16)) == Rdna23Card::Rx7800Xt);              // no model name: the PCI ID

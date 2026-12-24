@@ -391,7 +391,7 @@ class ReasoningLoopRecovery(unittest.TestCase):
                     self.assertIn('<|im_start|>system\nQuote: Reasoning effort is set to xhigh.<|im_end|>', second)
 
     def test_tabs_effort_high_loop_ends_and_answers(self):
-        """#14423: the tabs run Qwen4 at effort high, so no xhigh sentence. The loop must still end and the
+        """The tabs run Qwen4 at effort high, so no xhigh sentence. The loop must still end and the
         model must answer. The clean high header takes the QWEN4_EFFORT_SWAPS way. A header the swap will not
         touch takes the loop_wrap fallback. Both end the loop and deliver the answer, not think on to the cap."""
         qwen4_tpl = Path(__file__).resolve().parents[1] / 'tests' / 'data' / 'qwen4' / 'chat_template.jinja'

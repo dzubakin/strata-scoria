@@ -4,7 +4,7 @@
 //
 //     cpu_dispatch_dump [--pairs iq4_xs/q5_0,...] [--nt-max 8] [--experts 3] [--n-embd 2560] [--n-ff 640]
 //
-// --n-embd / --n-ff set the expert geometry (#13432).  A Q4_K down pair needs a n_ff that is a whole number of
+// --n-embd / --n-ff set the expert geometry.  A Q4_K down pair needs a n_ff that is a whole number of
 // 256-value blocks.  The live form's is 2048 / 512-768.  The defaults are unchanged.
 //
 // For every pair: --experts random experts (ggml-quantized random weights, valid scales), nt = 1..nt-max tokens, whole rows and
@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     std::vector<std::string> pairs = split("iq3_xxs/q5_0,iq3_xxs/iq4_nl,iq4_xs/q5_0,iq4_xs/iq4_nl,iq3_s/iq4_nl,iq2_s/iq4_nl,iq4_xs/q8_0,iq2_s/q2_0,iq3_xxs/q2_0");
     int nt_max = 8, experts = 3;
-    int64_t nh = kH, nff = kFF;   // the expert geometry; --n-embd / --n-ff move it (#13432: a Q4_K down pair)
+    int64_t nh = kH, nff = kFF;   // the expert geometry; --n-embd / --n-ff move it (a Q4_K down pair)
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--pairs" && i + 1 < argc) pairs = split(argv[++i]);

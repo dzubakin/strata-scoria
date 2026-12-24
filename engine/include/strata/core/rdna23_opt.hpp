@@ -27,7 +27,7 @@ enum class Rdna23Card : uint8_t {
     Rx6700 = 3,
     Rx6750Xt = 4,
     Rx7900Gre = 5,  // #10593: Navi 31 XL (gfx1100, 80 CUs / mp=40, 16 GB, PCI 0x744C)
-    Rx7800Xt = 6,   // #12505: Navi 32 (gfx1101, 60 CUs / mp=30, 16 GB, PCI 0x747E)
+    Rx7800Xt = 6,   // Navi 32 (gfx1101, 60 CUs / mp=30, 16 GB, PCI 0x747E)
 };
 
 struct Rdna23Props {
@@ -100,7 +100,7 @@ inline Rdna23Card rdna23_match_props(const Rdna23Props& p) noexcept {
         if (name_ok || (rdna23_generic_name(p.name) && p.pci_device_id == 0x744cu)) return Rdna23Card::Rx7900Gre;
     }
 
-    // #12505: Navi 32 RX 7800 XT (gfx1101, 60 CUs, 30 WGPs as HIP counts them on Windows, 16 GB, PCI 0x747E).
+    // Navi 32 RX 7800 XT (gfx1101, 60 CUs, 30 WGPs as HIP counts them on Windows, 16 GB, PCI 0x747E).
     // The RX 7700 XT shares the PCI ID: its 54 CUs and 12 GB fall outside the counts.
     if (arch_eq(p.gcnArchName, "gfx1101") &&
         (p.multiProcessorCount == 30 || p.multiProcessorCount == 60) &&
