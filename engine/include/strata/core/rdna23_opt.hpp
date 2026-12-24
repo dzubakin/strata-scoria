@@ -1,5 +1,5 @@
-// include/strata/core/rdna23_opt.hpp - Phase 1 opt-in optimization guard & helpers for RDNA3 (RX 7900 XT gfx1100)
-// and RDNA2 (Navi 22 gfx1031: RX 6700 XT, RX 6750 XT, RX 6700; RX 6800 XT gfx1030) + Zen 5 AVX-512 host.
+// include/strata/core/rdna23_opt.hpp - Phase 1 opt-in optimization guard & helpers for RDNA3 (RX 7900 XT gfx1100,
+// RX 7800 XT gfx1101) and RDNA2 (Navi 22 gfx1031: RX 6700 XT, RX 6750 XT, RX 6700; RX 6800 XT gfx1030) + Zen 5 AVX-512 host.
 //
 // Master switch: STRATA_RDNA23=1 (OFF by default: when unset or "0", every engine path runs identically to upstream).
 // Exact switch : STRATA_RDNA23_EXACT=1 (the RDNA23 paths whose kernels compute the switch-off bits; the lossy FAST-only paths stay off).  Not bit for bit
@@ -27,6 +27,7 @@ enum class Rdna23Card : uint8_t {
     Rx6700 = 3,
     Rx6750Xt = 4,
     Rx7900Gre = 5,  // #10593: Navi 31 XL (gfx1100, 80 CUs / mp=40, 16 GB, PCI 0x744C)
+    Rx7800Xt = 6,   // #12505: Navi 32 (gfx1101, 60 CUs / mp=30, 16 GB, PCI 0x747E)
 };
 
 struct Rdna23Props {
@@ -99,6 +100,15 @@ inline Rdna23Card rdna23_match_props(const Rdna23Props& p) noexcept {
         if (name_ok || (rdna23_generic_name(p.name) && p.pci_device_id == 0x744cu)) return Rdna23Card::Rx7900Gre;
     }
 
+    // #12505: Navi 32 RX 7800 XT (gfx1101, 60 CUs, 30 WGPs as HIP counts them on Windows, 16 GB, PCI 0x747E).
+    // The RX 7700 XT shares the PCI ID: its 54 CUs and 12 GB fall outside the counts.
+    if (arch_eq(p.gcnArchName, "gfx1101") &&
+        (p.multiProcessorCount == 30 || p.multiProcessorCount == 60) &&
+        p.totalGlobalMem >= (14ull << 30) && p.totalGlobalMem <= (18ull << 30)) {
+        const bool name_ok = p.name != nullptr && std::strstr(p.name, "7800 XT") != nullptr;
+        if (name_ok || (rdna23_generic_name(p.name) && p.pci_device_id == 0x747eu)) return Rdna23Card::Rx7800Xt;
+    }
+
     if (arch_eq(p.gcnArchName, "gfx1031") &&
         (p.multiProcessorCount == 20 || p.multiProcessorCount == 40) &&
         p.totalGlobalMem >= (10ull << 30) && p.totalGlobalMem <= (14ull << 30)) {
@@ -146,6 +156,7 @@ inline const char* rdna23_card_name(Rdna23Card c) noexcept {
     switch (c) {
         case Rdna23Card::Rx7900Xt: return "AMD Radeon RX 7900 XT (gfx1100)";
         case Rdna23Card::Rx7900Gre: return "AMD Radeon RX 7900 GRE (gfx1100)";
+        case Rdna23Card::Rx7800Xt: return "AMD Radeon RX 7800 XT (gfx1101)";
         case Rdna23Card::Rx6700Xt: return "AMD Radeon RX 6700 XT (gfx1031)";
         case Rdna23Card::Rx6700: return "AMD Radeon RX 6700 (gfx1031)";
         case Rdna23Card::Rx6750Xt: return "AMD Radeon RX 6750 XT (gfx1031)";
@@ -231,7 +242,7 @@ inline Rdna23Card rdna23_device_card(int dev) noexcept {
         std::fprintf(stderr,
                      "strata rdna23: STRATA_RDNA23=1 refused on device %d "
                      "(name='%s' arch='%s' warp=%d mp=%d vram=%.2f GiB int=%d pci=0x%04x); "
-                     "only RX 7900 XT, RX 7900 GRE (gfx1100), RX 6700 XT, RX 6750 XT, RX 6700 (gfx1031), RX 6800 XT and RX 6900 XT (gfx1030) are supported\n",
+                     "only RX 7900 XT, RX 7900 GRE (gfx1100), RX 7800 XT (gfx1101), RX 6700 XT, RX 6750 XT, RX 6700 (gfx1031), RX 6800 XT and RX 6900 XT (gfx1030) are supported\n",
                      dev, p.name, p.gcnArchName, p.warpSize, p.multiProcessorCount,
                      (double) p.totalGlobalMem / (double) (1ull << 30), p.integrated, (unsigned) rp.pci_device_id);
     }
@@ -269,7 +280,7 @@ inline Rdna23Card rdna23_device_card(int dev) noexcept {
     static std::atomic<bool> refused_once{false};
     if (!refused_once.exchange(true, std::memory_order_acq_rel)) {
         std::fprintf(stderr,
-                     "strata rdna23: STRATA_RDNA23=1 refused on device %d (requires non-gfx906 AMD HIP build with RX 7900 XT, RX 6700 XT, RX 6750 XT, RX 6700, RX 6800 XT, or RX 6900 XT)\n",
+                     "strata rdna23: STRATA_RDNA23=1 refused on device %d (requires non-gfx906 AMD HIP build with RX 7900 XT, RX 7800 XT, RX 6700 XT, RX 6750 XT, RX 6700, RX 6800 XT, or RX 6900 XT)\n",
                      dev);
     }
     return Rdna23Card::None;
