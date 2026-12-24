@@ -390,6 +390,35 @@ class ReasoningLoopRecovery(unittest.TestCase):
                     # Client's Turn-1 system message quoting xhigh stays untouched.
                     self.assertIn('<|im_start|>system\nQuote: Reasoning effort is set to xhigh.<|im_end|>', second)
 
+    def test_tabs_effort_high_loop_ends_and_answers(self):
+        """#14423: the tabs run Qwen4 at effort high, so no xhigh sentence. The loop must still end and the
+        model must answer. The clean high header takes the QWEN4_EFFORT_SWAPS way. A header the swap will not
+        touch takes the loop_wrap fallback. Both end the loop and deliver the answer, not think on to the cap."""
+        qwen4_tpl = Path(__file__).resolve().parents[1] / 'tests' / 'data' / 'qwen4' / 'chat_template.jinja'
+        ct = ChatTemplate(qwen4_tpl)
+        ids = self.tok.encode(ct.render([{'role': 'user', 'content': 'Solve this task.'}],
+                                        reasoning_effort='high'), parse_special=True)
+        engine = RecordingEngine(self.tok, [self.loop, 'Checked.\n</think>\nThe answer is seven.'])
+        service = Service(engine, self.tok, ct)
+        service.answer_room = False
+        service.reasoning_loop_recovery = 'recover'
+        events = list(service.run(ids, True, [], 40000, {}, threading.Event()))
+        self.assertEqual(len(engine.calls), 2)
+        self.assertEqual(events[-1][1]['reasoning_recoveries'], 1)
+        content = ''.join(e.text or '' for kind, e in events if kind == 'event' and e.kind == 'content')
+        self.assertIn('The answer is seven.', content)
+        ids2 = self.qwen4_ids('high', after=' Please think carefully.')
+        engine2 = RecordingEngine(self.tok, [self.loop, 'The answer is seven.'])
+        service2 = Service(engine2, self.tok, None)
+        service2.answer_room = False
+        service2.reasoning_loop_recovery = 'recover'
+        events2 = list(service2.run(ids2, True, [], 40000, {}, threading.Event()))
+        self.assertEqual(len(engine2.calls), 2)
+        self.assertEqual(events2[-1][1]['reasoning_recoveries'], 1)
+        self.assertTrue(self.tok.decode(engine2.calls[1][0]).endswith(REASONING_WRAP_UP))
+        content2 = ''.join(e.text or '' for kind, e in events2 if kind == 'event' and e.kind == 'content')
+        self.assertIn('The answer is seven.', content2)
+
 
 if __name__ == '__main__':
     unittest.main()
